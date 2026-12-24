@@ -154,7 +154,7 @@ export class GeoPen extends Base {
     this.#scroll?.disconnect();
     this.#darkQuery?.removeEventListener("change", this.#onTheme);
     removeEventListener("resize", this.#onResize);
-    removeEventListener("beforeprint", this.#drawNow);
+    removeEventListener("beforeprint", this.#onPrint);
     for (const k of CLIPBOARD) document.removeEventListener(k, this.#onClipboard);
     document.removeEventListener("pointerdown", this.#away, true);
     cancelAnimationFrame(this.#frame);
@@ -284,7 +284,7 @@ export class GeoPen extends Base {
     this.#darkQuery ??= matchMedia("(prefers-color-scheme: dark)");
     this.#darkQuery.addEventListener("change", this.#onTheme);
     addEventListener("resize", this.#onResize); // also when the pixel density changes
-    addEventListener("beforeprint", this.#drawNow);
+    addEventListener("beforeprint", this.#onPrint);
     for (const k of CLIPBOARD) document.addEventListener(k, this.#onClipboard);
     document.addEventListener("pointerdown", this.#away, true);
   }
@@ -298,6 +298,11 @@ export class GeoPen extends Base {
   };
   #onTheme = (): void => {
     if (this.#alive) this.#configure("theme");
+  };
+  /** All figures as they are now: far away ones were not drawn yet, and the sizes may have changed a moment ago. */
+  #onPrint = (): void => {
+    this.#onResize();
+    this.#drawNow();
   };
   #onResize = (): void => {
     this.#resize();
@@ -686,7 +691,6 @@ export class GeoPen extends Base {
       this.#drawNow();
     });
   }
-  /** Figures far outside the window wait until they come closer, but not until after printing. */
   #drawNow = (): void => {
     if (!this.#alive) return;
     this.#views.forEach((v, i) => {

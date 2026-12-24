@@ -273,6 +273,20 @@ test("figures below the window are there when the page is printed", async (t) =>
   }
 }, { html: `<!doctype html><script type="module" src="geopen.js"></script><div style="height:4000px"></div><geo-pen view="2d" style="width:500px;height:260px">${TWO}</geo-pen>` });
 
+test("a figure that was made wider right before printing is printed wide", async (t) => {
+  const at = (w) => t.p.evaluate((w) => {
+    const g = document.querySelector("geo-pen"), c = g.shadowRoot.querySelector("canvas");
+    if (w) g.style.width = w + "px";
+    dispatchEvent(new Event("beforeprint"));
+    const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+    let right = 0;
+    for (let y = 0; y < c.height; y++) right += d[(y * c.width + c.width - 20) * 4 + 3] > 0 ? 1 : 0;
+    return [Math.round(c.width / devicePixelRatio), right > 0];
+  }, w);
+  eq(await at(), [300, true]);
+  eq(await at(620), [620, true]);
+}, { html: `<!doctype html><script type="module" src="geopen.js"></script><div style="height:4000px"></div><geo-pen view="2d" readonly controls="off" style="width:300px;height:260px;border:0">${TWO}</geo-pen>` });
+
 test("gallery", async (t) => {
   await t.p.waitForFunction(() => {
     const all = [...document.querySelectorAll("article geo-pen")];
