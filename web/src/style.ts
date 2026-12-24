@@ -3,7 +3,7 @@ export const CSS = `
   display: block; position: relative; height: 480px; min-width: 0; contain: layout paint; container-type: inline-size;
   --bg: #fff; --bar: #f7f8fa; --ink: #1f2733; --soft: #5b6675; --line: #d9dee5; --hover: #e9edf3; --on: #dbe8fd; --accent: #1a66d6; --bad: #b3261e;
   color: var(--ink); background: var(--bg); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  -webkit-text-size-adjust: 100%; text-align: left; letter-spacing: normal; direction: ltr; text-transform: none; text-indent: 0; white-space: normal; word-spacing: normal; text-shadow: none; contain-intrinsic-inline-size: 640px; max-width: 100%; color-scheme: light;
+  -webkit-text-size-adjust: 100%; text-align: left; letter-spacing: normal; direction: ltr; text-transform: none; text-indent: 0; white-space: normal; word-spacing: normal; text-shadow: none; contain-intrinsic-inline-size: min(640px, 92vw); max-width: 100%; color-scheme: light;
 }
 :host([hidden]) { display: none; }
 :host(.dark) {

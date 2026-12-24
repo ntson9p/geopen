@@ -167,11 +167,11 @@ test("layouts that give no width", async (t) => {
   ok(w.every((x) => x === 640), String(w));
   await t.p.setViewportSize({ width: 390, height: 700 });
   await t.settle();
-  const n = await t.p.evaluate(() => [...document.querySelectorAll("div > geo-pen")].map((g) => g.clientWidth));
+  const n = await t.p.evaluate(() => [...document.querySelectorAll("geo-pen")].map((g) => g.clientWidth));
   ok(n.every((x) => x > 300 && x <= 390), String(n));
 }, {
   html: doc(["display:flex", "display:flex;justify-content:center", "display:flex;flex-direction:column;align-items:center", "display:grid;place-items:center"].map((s) => `<div style="${s}"><geo-pen lang="en" style="height:200px"></geo-pen></div>`).join("") +
-    '<geo-pen lang="en" style="height:200px;display:inline-block"></geo-pen>', "<style>body{margin:0}</style>"),
+    '<geo-pen lang="en" style="height:200px;display:inline-block"></geo-pen><table><tr><td><geo-pen lang="en" style="height:200px"></geo-pen></td></tr></table>', "<style>body{margin:0}</style>"),
 });
 
 test("page zoom and page direction", async (t) => {
