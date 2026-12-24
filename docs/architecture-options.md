@@ -240,7 +240,7 @@ Option 1, from the kernel to the finished editor. [README](../README.md) describ
 | 4. 3D tool | Points, lines, planes, spheres, prisms, pyramids, regular solids, cones, cylinders, frustums, cross-sections, divided solids, nets | Hidden lines and the order of opaque bodies compared with a slow independent method on random scenes |
 | 5. Hardening | Chromium, Firefox and WebKit on every change; compiles for iOS on every change | GitHub Actions |
 
-The finished editor downloads **320 KB** (brotli), a tenth of GeoGebra's embed. In a drawing with 602 objects, one
+The finished editor downloads **330 KB** (brotli), about a ninth of GeoGebra's embed. In a drawing with 602 objects, one
 step of dragging takes 0.6 ms in the kernel. Painting is the browser's work: 130 objects at normal density ran at 60
 frames per second on the test machine, which has no graphics card, and 602 objects at 20.
 
@@ -254,6 +254,9 @@ use. This is not legal advice.
 
 - Drawing speed on real graphics hardware and on phones. The test machine has no graphics card.
 - A real iPhone, iPad or Android device. Touch was tested with emulated events.
+- Safari on a Mac with an Apple chip, drawing on its graphics chip. On GitHub's virtual machines of this kind, WebKit
+  stops drawing any canvas after a few pages, also on a page with one rectangle and without GeoPen. There the tests
+  run with canvases in main memory and pass. On Macs with an Intel chip they run unchanged and pass.
 - Real screen readers. Names, roles and contrast were checked with an automatic tool (axe-core), which finds nothing.
 - Vietnamese texts by a native speaker.
 - WebGPU output of the alternatives. Software WebGPU is broken on the test machine: a
