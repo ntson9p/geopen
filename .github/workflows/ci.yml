@@ -68,7 +68,7 @@ jobs:
           - { os: ubuntu-latest, browser: chromium }
           - { os: ubuntu-latest, browser: firefox }
           - { os: ubuntu-latest, browser: webkit }
-          - { os: macos-latest, browser: webkit }
+          - { os: macos-15-intel, browser: webkit } # waits less often than the ARM machines
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
