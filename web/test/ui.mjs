@@ -471,6 +471,24 @@ test("readers can tick a box", async (t) => {
 {"name":"A","def":"(0,0)"},{"name":"show","def":"false","caption":"Circle"},{"name":"r","def":"1.5"},{"name":"c","def":"Circle(A, r)","when":"show && r > 1"}]}</script></geo-pen>`,
 });
 
+test("fitting leaves room for sliders and check boxes", async (t) => {
+  const free = async () => {
+    const b = await t.el(".low").boundingBox();
+    const out = [];
+    for (const [x, y] of [[-4, -3], [4, -3], [-4, 3]]) out.push(await t.at(x, y));
+    return out.every(([x, y]) => x > b.x + b.width || y < b.y);
+  };
+  ok(await free(), "after the start");
+  await t.g((g) => { g.style.width = "360px"; });
+  await t.p.waitForTimeout(100);
+  ok(await free(), "narrow");
+  await t.g((g) => { g.run("s2 = true\ns3 = 4"); g.fit(); });
+  ok(await free(), "more of them");
+}, {
+  html: `<!doctype html><script type="module" src="geopen.js"></script>
+<geo-pen lang="en" readonly style="height:400px;width:700px">P = (-4,-3); Q = (4,-3); R = (-4,3); r = 1; s = true</geo-pen>`,
+});
+
 test("reading a figure: no editing, sliders work, page scrolls", async (t) => {
   eq(await t.names(), ["A", "r", "c", "B"]);
   eq(await t.el(".top").isVisible(), false);

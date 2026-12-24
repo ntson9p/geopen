@@ -127,9 +127,9 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
 .facts h3 { margin: 0 0 4px; font-size: 15px; } .facts p { margin: 4px 0; display: grid; grid-template-columns: 24px 1fr; } .facts b { font-weight: 600; }
 .facts .yes i { color: #1b7f3b; } .facts .now i { color: #a15c00; } .facts .no { color: var(--soft); } .facts i { font-style: normal; font-weight: 700; } .facts small { color: var(--soft); }
 :host(.dark) .facts .yes i { color: #7ddc98; } :host(.dark) .facts .now i { color: #ffc074; }
-.sliders { display: grid; gap: 6px; max-width: min(280px, 100%); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; opacity: .95; }
+.sliders { display: flex; flex-wrap: wrap; gap: 2px 16px; max-width: min(320px, 100%); box-sizing: border-box; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; opacity: .95; }
 .sliders:empty { display: none; }
-.sliders label { display: grid; grid-template-columns: minmax(64px, auto) 1fr; gap: 10px; align-items: center; } .sliders input { width: 100%; accent-color: var(--accent); min-height: 26px; }
+.sliders label { display: grid; grid-template-columns: minmax(64px, auto) 1fr; gap: 10px; align-items: center; flex: 1 0 min(200px, 100%); } .sliders .tick { flex: 0 1 auto; } .sliders input { width: 100%; accent-color: var(--accent); min-height: 26px; }
 
 /* The tools get a row of their own as soon as they do not fit beside the other buttons. */
 @container (max-width: 800px) {

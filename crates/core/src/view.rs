@@ -530,9 +530,30 @@ pub fn extent(doc: &Doc, keep: impl Fn(&Node, &Value) -> bool) -> Vec<(V3, f64)>
     out
 }
 
-/// Scale at which a frame, given by half its width and height, just fits into the window.
-pub fn framed(f: [f64; 2], w: f64, h: f64) -> f64 {
-    (w / (2.0 * f[0]).max(1e-300)).min(h / (2.0 * f[1]).max(1e-300))
+/// The part of the drawing that stays in the window when its size changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    pub mid: V3,
+    /// Half of the width and the height
+    pub half: [f64; 2],
+    /// Width and height in pixels of the controls that cover the lower left corner
+    pub cover: [f64; 2],
+}
+
+impl Frame {
+    /// The scale, and how far the middle of the frame is to the right of and above the middle
+    /// of the window, in pixels.
+    pub fn place(&self, w: f64, h: f64) -> (f64, [f64; 2]) {
+        let k = |w: f64, h: f64| (w / (2.0 * self.half[0]).max(1e-300)).min(h / (2.0 * self.half[1]).max(1e-300));
+        let [cw, ch] = self.cover;
+        // The drawing goes above the controls or beside them, wherever there is more room.
+        let (above, beside) = (k(w, h - ch), k(w - cw, h));
+        match (ch > 0.0 && ch < 0.5 * h, cw > 0.0 && cw < 0.5 * w) {
+            (true, b) if !b || above >= beside => (above, [0.0, ch / 2.0]),
+            (_, true) => (beside, [cw / 2.0, 0.0]),
+            _ => (k(w, h), [0.0, 0.0]),
+        }
+    }
 }
 
 /// Bounding ball of all visible bounded objects, `None` for an empty construction.

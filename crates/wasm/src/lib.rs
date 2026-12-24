@@ -90,8 +90,9 @@ impl Figure {
     pub fn look(&mut self, yaw: f64, pitch: f64) {
         self.e.look(yaw, pitch);
     }
-    pub fn fit(&mut self, view: usize) {
-        self.e.fit(view);
+    /// `w` and `h`: size of the controls that cover the lower left corner.
+    pub fn fit(&mut self, view: usize, w: f64, h: f64) {
+        self.e.fit_beside(view, [w, h]);
     }
     pub fn home(&mut self, view: usize) {
         self.e.home(view);

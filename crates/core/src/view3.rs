@@ -22,7 +22,7 @@ pub struct View3 {
     pub h: f64,
     pub perspective: bool,
     /// See [`View3::resize`]
-    pub frame: Option<P2>,
+    pub frame: Option<Frame>,
     // Derived from the angles
     e: V3,
     r: V3,
@@ -80,6 +80,10 @@ impl View3 {
         self.e = v3(cp * cy, cp * sy, sp);
         self.r = v3(-sy, cy, 0.0);
         self.u = self.e.cross(self.r);
+        // What was fitted turns around its own middle.
+        if self.frame.is_some_and(|f| f.cover != [0.0, 0.0]) {
+            self.aim();
+        }
     }
     pub fn orbit(&mut self, dx: f64, dy: f64) {
         self.set(self.yaw - dx * 0.008, self.pitch + dy * 0.008);
@@ -87,8 +91,13 @@ impl View3 {
     /// What was fitted or loaded stays in the window when its size changes, until somebody moves the view.
     pub fn resize(&mut self, w: f64, h: f64) {
         (self.w, self.h) = (w, h);
+        self.aim();
+    }
+    fn aim(&mut self) {
         if let Some(f) = self.frame {
-            self.scale = framed(f, w, h).clamp(1e-5, 1e7);
+            let (k, off) = f.place(self.w, self.h);
+            self.scale = k.clamp(1e-5, 1e7);
+            self.target = f.mid - self.r * (off[0] / self.scale) - self.u * (off[1] / self.scale);
         }
     }
     pub fn pan(&mut self, dx: f64, dy: f64) {
@@ -111,7 +120,8 @@ impl View3 {
         (self.target, self.scale, self.frame) = (ORIGIN, 50.0, None);
         self.set(PI / 6.0, PI / 9.0);
     }
-    pub fn fit(&mut self, doc: &Doc) {
+    /// Shows everything. Controls cover the lower left corner of the size `cover`.
+    pub fn fit(&mut self, doc: &Doc, cover: P2) {
         let Some((c, r)) = bounds(doc, |_, _| true) else {
             (self.target, self.scale, self.frame) = (ORIGIN, 50.0, None);
             return;
@@ -131,7 +141,7 @@ impl View3 {
         let ((x, hw), (y, hh)) = (span(self.r), span(self.u));
         self.target = c + self.r * x + self.u * y;
         // Turning must not push much of it out of the window.
-        self.frame = Some([1.2 * hw.max(0.6 * r), 1.2 * hh.max(0.6 * r)]);
+        self.frame = Some(Frame { mid: self.target, half: [1.2 * hw.max(0.6 * r), 1.2 * hh.max(0.6 * r)], cover });
         self.resize(self.w, self.h);
     }
 

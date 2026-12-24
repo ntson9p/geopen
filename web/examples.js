@@ -1,4 +1,5 @@
 // Drawings of gallery.html: [view, commands, looks and places, English title and text, Vietnamese title and text].
+// A caption is given in both languages.
 const quiet = { label: "none" };
 const helper = { color: "#8a94a6", width: 1.5, dash: 1, label: "none" };
 const red = "#d33a2c", blue = "#2563c9", green = "#1f8a4c", orange = "#d97706", violet = "#7c3aed";
@@ -14,8 +15,21 @@ H = Orthocenter(A, B, C)
 G = Centroid(A, B, C)
 c = Circle(O, A)
 g = Line(O, H)
-"HG : GO = {Distance(H, G) / Distance(G, O)}"`,
-    { t: { color: blue, fill: 0.08 }, c: { ...helper }, g: { color: red, width: 3, label: "none" }, "O,H,G": { color: red }, text1: { at: [-4.6, 3.6] } },
+"HG : GO = {Distance(H, G) / Distance(G, O)}"
+circle = true
+medians = false
+altitudes = false
+m1 = Segment(A, Midpoint(B, C))
+m2 = Segment(B, Midpoint(C, A))
+m3 = Segment(C, Midpoint(A, B))
+h1 = Line(A, H)
+h2 = Line(B, H)
+h3 = Line(C, H)`,
+    {
+      t: { color: blue, fill: 0.08 }, c: { ...helper, when: "circle" }, g: { color: red, width: 3, label: "none" }, "O,H,G": { color: red }, text1: { at: [-4.6, 3.6] },
+      "m1,m2,m3": { ...helper, color: green, when: "medians" }, "h1,h2,h3": { ...helper, color: violet, when: "altitudes" },
+      circle: { caption: ["Circumcircle", "Đường tròn ngoại tiếp"] }, medians: { caption: ["Medians", "Trung tuyến"] }, altitudes: { caption: ["Altitudes", "Đường cao"] },
+    },
     "The Euler line", "The centre of the circumcircle, the centre of gravity and the common point of the altitudes lie on one line, whatever the triangle. Drag a corner.",
     "Đường thẳng Euler", "Tâm đường tròn ngoại tiếp, trọng tâm và trực tâm luôn thẳng hàng. Hãy kéo một đỉnh của tam giác."],
 

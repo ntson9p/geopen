@@ -500,9 +500,16 @@ export class GeoPen extends Base {
   }
   /** Shows all objects. */
   fit(): void {
-    this.#fig.fit(0);
-    this.#fig.fit(1);
+    this.#fit(0);
+    this.#fit(1);
     this.#sync();
+  }
+  #fit(view: number): void {
+    // Sliders and check boxes in the corner must not cover the drawing.
+    const [a, b] = [this.#views[view]!.box, this.#ui.low].map((e) => e.getBoundingClientRect()) as [DOMRect, DOMRect];
+    const k = a.width / this.#views[view]!.w || 1;
+    const over = b.height > 0 && b.left < a.right && b.right > a.left && b.top < a.bottom && b.bottom > a.top;
+    this.#fig.fit(view, over ? (b.right - a.left) / k : 0, over ? (a.bottom - b.top) / k : 0);
   }
   /** Direction of the spatial view in degrees. */
   look(yaw: number, pitch: number, smooth = false): void {
@@ -758,7 +765,7 @@ export class GeoPen extends Base {
       };
       const corner = h("div", { class: "corner" },
         this.#button("plus", zoom(1.4), "zoomIn"), this.#button("minus", zoom(1 / 1.4), "zoomOut"),
-        this.#button("fit", act(() => this.#fig.fit(i))), this.#button("home", act(() => this.#fig.home(i))));
+        this.#button("fit", act(() => this.#fit(i))), this.#button("home", act(() => this.#fig.home(i))));
       const up = h("div", { class: "corner up" });
       if (i) up.append(this.#button("views", (e) => this.#viewMenu(e.currentTarget as Element)));
       const perspective = i ? this.#button("perspective", () => (this.settings = { perspective: !this.settings.perspective })) : undefined;
@@ -1861,7 +1868,7 @@ export class GeoPen extends Base {
       null,
       ...(clip && !this.readOnly ? [{ label: this.#t("paste"), run: () => this.#paste(clip) }] : []),
       ...(this.#state!.traces ? [{ label: this.#t("clearTraces"), run: () => this.#act(() => this.#fig.clearTraces()) }] : []),
-      { icon: "fit", label: this.#t("fit"), run: () => this.#act(() => this.#fig.fit(i)) },
+      { icon: "fit", label: this.#t("fit"), run: () => this.#act(() => this.#fit(i)) },
       { icon: "home", label: this.#t("home"), run: () => this.#act(() => this.#fig.home(i)) },
     ]);
   }

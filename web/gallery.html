@@ -55,8 +55,9 @@
   async function fill(figure, [, commands, looks]) {
     await figure.ready;
     figure.run(commands.trim());
-    for (const [names, { at, ...look }] of Object.entries(looks)) {
+    for (const [names, { at, caption, ...look }] of Object.entries(looks)) {
       if (at) figure.set(names, at);
+      if (caption) look.caption = caption[lang === "vi" ? 1 : 0];
       figure.setStyle(names.split(","), look);
     }
     figure.fit();

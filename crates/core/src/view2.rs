@@ -18,7 +18,7 @@ pub struct View2 {
     pub w: f64,
     pub h: f64,
     /// See [`View2::resize`]
-    pub frame: Option<P2>,
+    pub frame: Option<Frame>,
 }
 
 impl Default for View2 {
@@ -74,7 +74,9 @@ impl View2 {
     pub fn resize(&mut self, w: f64, h: f64) {
         (self.w, self.h) = (w, h);
         if let Some(f) = self.frame {
-            self.scale = framed(f, w, h).clamp(1e-6, 1e10);
+            let (k, off) = f.place(w, h);
+            self.scale = k.clamp(1e-6, 1e10);
+            (self.x, self.y) = (f.mid.x - off[0] / self.scale, f.mid.y - off[1] / self.scale);
         }
     }
     pub fn pan(&mut self, dx: f64, dy: f64) {
@@ -91,7 +93,8 @@ impl View2 {
         self.x = (self.x + p.x - q.x).clamp(-1e12, 1e12);
         self.y = (self.y + p.y - q.y).clamp(-1e12, 1e12);
     }
-    pub fn fit(&mut self, doc: &Doc) {
+    /// Shows everything. Controls cover the lower left corner of the size `cover`.
+    pub fn fit(&mut self, doc: &Doc, cover: P2) {
         let all = extent(doc, |_, v| is_flat(v));
         let range = |k: fn(V3) -> f64| all.iter().map(|p| k(p.0)).fold((f64::MAX, f64::MIN), |m, v| (m.0.min(v), m.1.max(v)));
         let ((x0, x1), (y0, y1)) = (range(|p| p.x), range(|p| p.y));
@@ -105,7 +108,7 @@ impl View2 {
             return;
         }
         // A tenth of the window stays free on every side.
-        self.frame = Some([1.25 * rx, 1.25 * ry]);
+        self.frame = Some(Frame { mid: v3(self.x, self.y, 0.0), half: [1.25 * rx, 1.25 * ry], cover });
         self.resize(self.w, self.h);
     }
     pub fn reset(&mut self) {
