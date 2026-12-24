@@ -44,6 +44,9 @@ impl Proj for View3 {
     fn at(&self, p: V3) -> P2 {
         self.project(p)
     }
+    fn sees(&self, p: V3) -> bool {
+        self.in_front(p)
+    }
     fn window(&self) -> P2 {
         [self.w, self.h]
     }
@@ -176,13 +179,17 @@ impl View3 {
     pub fn in_front(&self, p: V3) -> bool {
         self.depth(p) < self.depth_limit()
     }
+    /// How far a point is behind the place where the drawing begins. That is a little before
+    /// the limit, so that new corners there pass the test as well.
+    fn room(&self, p: V3) -> f64 {
+        if self.perspective { 0.949 * self.dist() - self.depth(p) } else { f64::MAX }
+    }
     /// The part of a polygon that is in front of the viewer.
     pub fn front_part(&self, pts: Vec<V3>) -> Vec<V3> {
         if pts.iter().all(|&p| self.in_front(p)) {
             return pts;
         }
-        // A little before the limit, so that the new corners pass the test as well
-        let d = |p: V3| 0.949 * self.dist() - self.depth(p);
+        let d = |p: V3| self.room(p);
         let mut out = Vec::with_capacity(pts.len() + 2);
         for i in 0..pts.len() {
             let (p, q) = (pts[i], pts[(i + 1) % pts.len()]);
@@ -491,7 +498,11 @@ impl View3 {
                 }
                 out.ball(p.color, p.alpha, self.project(*c), r * self.px(*c));
             }
-            Surface::Ball(..) => out.fill(p.color, p.alpha * 0.4),
+            Surface::Ball(c, r, _) => {
+                // From outside the near side lies over it.
+                let k = if self.ball_outline(*c, *r).is_some() { 0.4 } else { 1.0 };
+                out.fill(p.color, p.alpha * k);
+            }
             s => {
                 // Faces that are turned away from the light are a little darker.
                 let n = match s {
@@ -659,6 +670,14 @@ impl View3 {
                         }
                     }
                     ink(Path::Conic(o, 0.0, TAU), width, 1);
+                } else if alpha > 0.0 {
+                    // The viewer is inside and sees the far side everywhere.
+                    let pl = Plane { p: self.target, n: self.e };
+                    let window = [[0.0, 0.0], [self.w, 0.0], [self.w, self.h], [0.0, self.h]].into_iter().filter_map(|s| {
+                        let l = self.ray(s);
+                        line_plane(&l, &pl).map(|t| l.at(t))
+                    });
+                    patches.push(Patch::new(self, window.collect(), Surface::Ball(*c, *r, false), color, alpha));
                 }
                 // The horizontal great circle makes it look round.
                 ink(Path::Conic(Conic::circle(*c, *r, Z), 0.0, TAU), width * 0.5, 1);
@@ -693,24 +712,48 @@ impl View3 {
     /// Near and far part of the curved surface of a cone or cylinder.
     fn sides(&self, s: &Solid, color: u32, alpha: f32, patches: &mut Vec<Patch>) {
         const N: usize = 40;
-        let parts = match ruling_params(self, s) {
+        let limits = ruling_params(self, s);
+        let parts = match limits {
             Some((a, b)) => vec![(a, b), (b, a + TAU)],
             None => vec![(0.0, TAU)],
         };
+        // The part of a ruling that is in front of the viewer. The surface is curved, so that the
+        // whole outline cannot be cut at once.
+        let front = |l: Line| {
+            let (p, q) = (l.p, l.p + l.d);
+            let (x, y) = (self.room(p), self.room(q));
+            match (x >= 0.0, y >= 0.0) {
+                (true, true) => Some((p, q)),
+                (true, false) => Some((p, l.at(x / (x - y)))),
+                (false, true) => Some((l.at(x / (x - y)), q)),
+                _ => None,
+            }
+        };
         for (a, b) in parts {
-            let arc = |c: &Conic| (0..=N).map(|i| c.at(a + (b - a) * i as f64 / N as f64)).collect::<Vec<_>>();
+            let mut runs = vec![vec![]];
+            for i in 0..=N {
+                match s.ruling(a + (b - a) * i as f64 / N as f64).and_then(front) {
+                    Some(x) => runs.last_mut().into_iter().for_each(|r| r.push(x)),
+                    None => runs.push(vec![]),
+                }
+            }
+            // All around, the last piece goes on with the first one.
+            if limits.is_none() && runs.len() > 1 {
+                let mut last = runs.pop().unwrap_or_default();
+                last.append(&mut runs[0]);
+                runs[0] = last;
+            }
             let m = 0.5 * (a + b);
             let (rims, Some(l)) = (s.rims(), s.ruling(m)) else { return };
-            let mut pts = arc(&rims[0]);
-            match rims.get(1) {
-                Some(top) => pts.extend(arc(top).iter().rev()),
-                None => pts.extend(s.tip()),
-            }
             // Outward normal at the middle of the part.
             let normal = (rims[0].at(m + 1e-3) - rims[0].at(m - 1e-3)).cross(l.d);
             let out = if normal.dot(l.p - rims[0].c) < 0.0 { -normal } else { normal };
             let near = out.dot(self.toward(l.at(0.5))) > 0.0;
-            patches.push(Patch::new(self, pts, Surface::Round(s.clone(), near), color, alpha));
+            for r in runs.iter().filter(|r| r.len() > 1) {
+                let mut pts: Vec<V3> = r.iter().map(|x| x.0).chain(r.iter().rev().map(|x| x.1)).collect();
+                pts.dedup_by(|a, b| a.dist(*b) < 1e-9 * l.d.len());
+                patches.push(Patch::new(self, pts, Surface::Round(s.clone(), near), color, alpha));
+            }
         }
     }
 

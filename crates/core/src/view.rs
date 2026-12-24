@@ -92,6 +92,10 @@ pub trait Proj {
     fn at(&self, p: V3) -> [f64; 2];
     /// Pixels per unit near a point
     fn px(&self, p: V3) -> f64;
+    /// Is a point in front of the viewer?
+    fn sees(&self, _: V3) -> bool {
+        true
+    }
     /// Part of a line that is visible, as parameters
     fn clip(&self, l: &Line, margin: f64) -> Option<(f64, f64)>;
     /// Width and height of the window
@@ -155,7 +159,15 @@ pub fn angle_outline(a: &Angle, r: f64) -> Vec<V3> {
 /// Screen position and alignment of a label before the user's own offset.
 pub fn label_place(pr: &impl Proj, n: &Node, v: &Value) -> Option<([f64; 2], Anchor)> {
     let beside = |p: V3, q: V3| {
-        // Next to the middle of a segment, on its upper or left side.
+        // Next to the middle of a segment, on its upper or left side. If it ends behind the
+        // viewer, next to the middle of the part in the window.
+        let (p, q) = if pr.sees(p) && pr.sees(q) {
+            (p, q)
+        } else {
+            let l = Line { p, d: q - p, ext: Extent::Segment };
+            let (a, b) = pr.clip(&l, 0.0)?;
+            (l.at(a), l.at(b))
+        };
         let (a, b) = (pr.at(p), pr.at(q));
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
         let l = hypot(dx, dy).max(1e-9);
@@ -163,30 +175,30 @@ pub fn label_place(pr: &impl Proj, n: &Node, v: &Value) -> Option<([f64; 2], Anc
         if ny > 0.05 || (ny.abs() <= 0.05 && nx < 0.0) {
             (nx, ny) = (-nx, -ny);
         }
-        ([(a[0] + b[0]) / 2.0 + nx * 14.0, (a[1] + b[1]) / 2.0 + ny * 13.0], Anchor::Middle)
+        Some(([(a[0] + b[0]) / 2.0 + nx * 14.0, (a[1] + b[1]) / 2.0 + ny * 13.0], Anchor::Middle))
     };
     let near = |p: V3, dx: f64, dy: f64| {
         let q = pr.at(p);
-        ([q[0] + dx, q[1] + dy], Anchor::Left)
+        pr.sees(p).then_some(([q[0] + dx, q[1] + dy], Anchor::Left))
     };
-    let mid = |p: V3| (pr.at(p), Anchor::Middle);
+    let mid = |p: V3| pr.sees(p).then(|| (pr.at(p), Anchor::Middle));
     Some(match v {
         Value::Undef | Value::Bool(_) => return None,
-        Value::Point(p) => near(*p, 4.0 + n.style.size as f64 * 0.8, -6.0 - n.style.size as f64 * 0.8),
+        Value::Point(p) => near(*p, 4.0 + n.style.size as f64 * 0.8, -6.0 - n.style.size as f64 * 0.8)?,
         Value::Text { at, .. } => (pr.at(*at), Anchor::Left),
         Value::Num(k) => match n.op {
-            Op::Distance => near(k.at?, 6.0, -12.0),
-            _ => mid(k.at?),
+            Op::Distance => near(k.at?, 6.0, -12.0)?,
+            _ => mid(k.at?)?,
         },
-        Value::Line(l) if l.ext == Extent::Segment => beside(l.p, l.p + l.d),
+        Value::Line(l) if l.ext == Extent::Segment => beside(l.p, l.p + l.d)?,
         Value::Line(l) => {
             let (a, b) = pr.clip(l, -24.0)?;
             // Near the upper end.
             let (p, q) = (pr.at(l.at(a)), pr.at(l.at(b)));
             let t = if p[1] < q[1] { a + (b - a) * 0.04 } else { b - (b - a) * 0.04 };
-            near(l.at(t), 8.0, 0.0)
+            near(l.at(t), 8.0, 0.0)?
         }
-        Value::Vector { at, v } => beside(*at, *at + *v),
+        Value::Vector { at, v } => beside(*at, *at + *v)?,
         Value::Conic(c) => {
             let t = match (c.kind, c.arc) {
                 (_, Some((s, w))) => s + w / 2.0,
@@ -194,20 +206,20 @@ pub fn label_place(pr: &impl Proj, n: &Node, v: &Value) -> Option<([f64; 2], Anc
                 (ConicKind::Parabola, _) => 1.0,
                 _ => PI * 0.3,
             };
-            near(c.at(t), 5.0, -10.0)
+            near(c.at(t), 5.0, -10.0)?
         }
-        Value::Polygon(p) => mid(middle_of(p)),
+        Value::Polygon(p) => mid(middle_of(p))?,
         Value::Curve { runs, .. } => {
             let r = runs.iter().max_by_key(|r| r.len())?;
-            near(*r.get(r.len() / 3)?, 6.0, -10.0)
+            near(*r.get(r.len() / 3)?, 6.0, -10.0)?
         }
         Value::Angle(a) => {
             let r = (11.0 / (a.v / 2.0).sin().abs().max(0.05)).clamp(ANGLE_R + 15.0, ANGLE_R + 50.0);
-            mid(a.at + a.u.rotated(a.n, a.v / 2.0) * (r / pr.px(a.at)))
+            mid(a.at + a.u.rotated(a.n, a.v / 2.0) * (r / pr.px(a.at)))?
         }
         Value::Plane(_) => return None,
-        Value::Sphere { c, r } => near(*c, r * pr.px(*c) * 0.72, -r * pr.px(*c) * 0.72),
-        Value::Solid(s) => mid(s.center()),
+        Value::Sphere { c, r } => near(*c, r * pr.px(*c) * 0.72, -r * pr.px(*c) * 0.72)?,
+        Value::Solid(s) => mid(s.center())?,
     })
 }
 

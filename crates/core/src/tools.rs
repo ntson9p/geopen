@@ -138,9 +138,13 @@ pub static TOOLS: &[Tool] = tools! {
         (P, P) => "Distance($1, $2)";
         (P, L) => "Distance($1, $2)";
         (L, L) => "Distance($1, $2)";
+        // From a face the distance is measured at right angles, not from its nearest side.
+        [space] (P, G) => "Distance($1, Plane($2))";
         [space] (P, F) => "Distance($1, $2)";
-        [space] (L, F) => "Distance($1, $2)";
-        [space] (F, F) => "Distance($1, $2)";
+        [space] (L, Pl) => "Distance($1, $2)";
+        [space] (L, F) => "Distance($1, Plane($2))";
+        [space] (Pl, Pl) => "Distance($1, $2)";
+        [space] (F, F) => "Distance(Plane($1), Plane($2))";
     }
     "area" Form !yes {
         (G) => "Area($1)";

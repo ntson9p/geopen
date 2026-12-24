@@ -452,10 +452,10 @@ impl Doc {
 
         // The same graph with other values.
         let mut work = Doc { nodes: self.nodes.clone(), vals: self.vals.clone(), pos: self.pos.clone(), digits: self.digits };
-        let mut at = |s: f64| -> Option<V3> {
+        let mut spot = |part: usize, s: f64| -> Option<V3> {
             work.vals[ip] = match &path {
                 Value::Num(n) => Value::Num(Num { v: s, ..*n }),
-                _ => place(&path, false, [pos(s), 0.0, 0.0]).map_or(Value::Undef, Value::Point),
+                _ => place(&path, false, [pos(s), part as f64, 0.0]).map_or(Value::Undef, Value::Point),
             };
             for &i in &chain {
                 work.vals[i] = work.compute(i);
@@ -463,32 +463,43 @@ impl Doc {
             if let Value::Point(p) = q.eval(&work) { Some(p) } else { None }
         };
 
-        const N: usize = 240;
-        let samples: Vec<(f64, Option<V3>)> = (0..=N)
-            .map(|i| {
-                let s = a + (b - a) * i as f64 / N as f64;
-                (s, at(s))
-            })
-            .collect();
-        let mut steps: Vec<f64> =
-            samples.windows(2).filter_map(|w| Some(w[0].1?.dist(w[1].1?))).collect();
-        steps.sort_by(f64::total_cmp);
-        let typical = steps.get(steps.len() / 2).copied().unwrap_or(0.0).max(1e-9);
+        // A section or a net may have several parts.
+        let parts = if let Value::Curve { runs, .. } = &path { runs.len() } else { 1 };
         let mut runs: Vec<Vec<V3>> = vec![];
-        let mut run: Vec<V3> = vec![];
-        for w in samples.windows(2) {
-            if let Some(p) = w[0].1
-                && run.is_empty()
-            {
-                run.push(p);
+        for part in 0..parts {
+            let mut at = |s: f64| spot(part, s);
+            // Every corner of the path is among the samples.
+            let sides = match &path {
+                Value::Polygon(v) => v.len(),
+                Value::Curve { runs, closed } => runs[part].len().saturating_sub(usize::from(!closed)),
+                _ => 1,
+            };
+            let count = (240 / parts).max(60).div_ceil(sides.max(1)) * sides.max(1);
+            let samples: Vec<(f64, Option<V3>)> = (0..=count)
+                .map(|i| {
+                    let s = a + (b - a) * i as f64 / count as f64;
+                    (s, at(s))
+                })
+                .collect();
+            let mut steps: Vec<f64> =
+                samples.windows(2).filter_map(|w| Some(w[0].1?.dist(w[1].1?))).collect();
+            steps.sort_by(f64::total_cmp);
+            let typical = steps.get(steps.len() / 2).copied().unwrap_or(0.0).max(1e-9);
+            let mut run: Vec<V3> = vec![];
+            for w in samples.windows(2) {
+                if let Some(p) = w[0].1
+                    && run.is_empty()
+                {
+                    run.push(p);
+                }
+                let broken = refine(&mut at, w[0], w[1], typical, 0, &mut run, &mut runs);
+                if broken && !run.is_empty() {
+                    runs.push(std::mem::take(&mut run));
+                }
             }
-            let broken = refine(&mut at, w[0], w[1], typical, 0, &mut run, &mut runs);
-            if broken && !run.is_empty() {
-                runs.push(std::mem::take(&mut run));
+            if !run.is_empty() {
+                runs.push(run);
             }
-        }
-        if !run.is_empty() {
-            runs.push(run);
         }
         runs.retain(|r| r.len() > 1);
         (!runs.is_empty()).then_some(Value::Curve { runs, closed: false })

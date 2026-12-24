@@ -506,7 +506,7 @@ fn position(x: &Value, inside: bool, p: V3) -> Option<[f64; 3]> {
             let h = (*apex - base.c).dot(n);
             let up = ((p - base.c).dot(n) / h).clamp(0.0, cut.min(0.999));
             let q = *apex + (p - *apex) * (1.0 / (1.0 - up));
-            let t = base.nearest(q);
+            let t = near_ruling(k, base.nearest(q), p);
             let l = Line { p: base.at(t), d: *apex - base.at(t), ext: Extent::Segment };
             let end = match &k.rims()[..] {
                 [_, top] if up > 0.5 * cut => on_end(top, *cut, p),
@@ -514,11 +514,13 @@ fn position(x: &Value, inside: bool, p: V3) -> Option<[f64; 3]> {
             };
             nearer(x, p, [t, l.param(p).clamp(0.0, *cut), 0.0], end)
         }
-        Value::Solid(Solid::Cylinder { base, h }) => {
+        Value::Solid(s @ Solid::Cylinder { base, h }) => {
             let n = base.n();
             let k = ((p - base.c).dot(n) / h.dot(n)).clamp(0.0, 1.0);
             let end = if k < 0.5 { on_end(base, 0.0, p) } else { on_end(&Conic { c: base.c + *h, ..*base }, 1.0, p) };
-            nearer(x, p, [base.nearest(p - *h * k), k, 0.0], end)
+            let t = near_ruling(s, base.nearest(p - *h * k), p);
+            let l = s.ruling(t)?;
+            nearer(x, p, [t, l.clamp(l.param(p)), 0.0], end)
         }
         Value::Solid(Solid::Poly { verts, faces }) => {
             let near = |(i, f): (usize, &Vec<u32>)| {
@@ -538,6 +540,28 @@ fn on_end(c: &Conic, k: f64, p: V3) -> Option<[f64; 3]> {
     let (x, y) = (x / c.a, y / c.b);
     let r = hypot(x, y);
     (r < 1.0).then(|| [y.atan2(x), k, 1.0 - r])
+}
+/// Parameter of the ruling nearest to `p`. The one at `t`, on which `p` lies or which it is
+/// closest to at its height, is right for upright circular bodies.
+fn near_ruling(s: &Solid, t: f64, p: V3) -> f64 {
+    let far = |t: f64| s.ruling(t).map_or(f64::MAX, |l| l.at(l.clamp(l.param(p))).dist(p));
+    let (base, axis) = match s {
+        Solid::Cone { base, apex, .. } => (base, *apex - base.c),
+        Solid::Cylinder { base, h } => (base, *h),
+        Solid::Poly { .. } => return t,
+    };
+    if base.is_circle() && parallel(axis, base.n()) {
+        return t;
+    }
+    let step = TAU / 72.0;
+    let start = (0..72).map(|i| t + i as f64 * step).min_by(|a, b| far(*a).total_cmp(&far(*b))).unwrap_or(t);
+    let (mut a, mut b) = (start - step, start + step);
+    for _ in 0..60 {
+        let (x, y) = (a + (b - a) * 0.382, b - (b - a) * 0.382);
+        if far(x) < far(y) { b = y } else { a = x }
+    }
+    let best = 0.5 * (a + b);
+    if far(best) < far(t) { best } else { t }
 }
 fn nearer(x: &Value, p: V3, side: [f64; 3], end: Option<[f64; 3]>) -> [f64; 3] {
     let far = |s: [f64; 3]| place(x, false, s).map_or(f64::MAX, |q| q.dist(p));
@@ -564,6 +588,16 @@ fn on_sides(p: &[V3], closed: bool, q: V3) -> Option<(f64, f64)> {
 
 // ---------------------------------------------------------------------------------------
 // Evaluation
+
+/// Point of an object that is closest to `p`; for solids and regions on the boundary.
+fn closest(x: &Value, p: V3) -> Option<V3> {
+    let Value::Solid(s @ Solid::Poly { faces, .. }) = x else { return place(x, false, project(x, false, p)?) };
+    let near = (0..faces.len()).filter_map(|i| {
+        let f = Value::Polygon(s.face(i)?);
+        place(&f, true, project(&f, true, p)?)
+    });
+    near.min_by(|a, b| a.dist(p).total_cmp(&b.dist(p)))
+}
 
 fn point(v: &Value) -> Option<V3> {
     if let Value::Point(p) = v { Some(*p) } else { None }
@@ -720,7 +754,6 @@ fn regular((verts, faces): Regular, a: V3, b: V3) -> Option<Value> {
     Some(Value::Solid(Solid::Poly { verts, faces: faces.iter().map(|f| f.to_vec()).collect() }))
 }
 
-/// The part of a body on the side of a plane that `side` tells. The cut has to be in one piece.
 /// Part of a cone or cylinder on one side of a plane parallel to its base.
 fn slice(s: &Solid, pl: &Plane, side: f64) -> Option<Value> {
     let (base, axis) = match s {
@@ -759,66 +792,24 @@ fn cone(base: Conic, apex: V3, cut: f64) -> Option<Value> {
     ok.then_some(Value::Solid(Solid::Cone { base, apex, cut }))
 }
 
+/// The part of a body on the side of a plane that `side` tells. It may be in several pieces.
 fn half(s: &Solid, pl: &Plane, side: f64) -> Option<Value> {
-    /// A corner twice, or the ends of the edge that is cut
-    type Key = (u32, u32);
     let Solid::Poly { verts, faces } = s else { return slice(s, pl, side) };
-    let size = verts.iter().map(|p| p.dist(verts[0])).fold(0.0, f64::max);
-    let d = |i: u32| {
-        let p = verts[i as usize];
-        let x = pl.dist(p) * side;
-        if x.abs() <= 1e-9 * (size + p.mag()) { 0.0 } else { x }
-    };
-    let all = || 0..verts.len() as u32;
-    if all().all(|i| d(i) >= 0.0) {
-        return all().any(|i| d(i) > 0.0).then(|| Value::Solid(s.clone()));
+    let d: Vec<f64> = heights(verts, pl).iter().map(|d| d * side).collect();
+    if d.iter().all(|&d| d >= 0.0) {
+        return d.iter().any(|&d| d > 0.0).then(|| Value::Solid(s.clone()));
     }
-    let mut parts: Vec<Vec<Key>> = vec![];
-    // Sides of the new face, against the direction of the old faces
-    let mut rim: Vec<(Key, Key)> = vec![];
-    for f in faces.iter().filter(|f| f.iter().any(|&i| d(i) > 0.0)) {
-        let mut g: Vec<Key> = vec![];
-        for (k, &a) in f.iter().enumerate() {
-            let b = f[(k + 1) % f.len()];
-            if d(a) >= 0.0 {
-                g.push((a, a));
-            }
-            if d(a) * d(b) < 0.0 {
-                g.push((a.min(b), a.max(b)));
-            }
-        }
-        let on: Vec<usize> = (0..g.len()).filter(|&k| g[k].0 != g[k].1 || d(g[k].0) == 0.0).collect();
-        match on[..] {
-            [] | [_] => {}
-            [i, j] if j == i + 1 => rim.push((g[j], g[i])),
-            [0, j] if j == g.len() - 1 => rim.push((g[0], g[j])),
-            _ => return None,
-        }
-        parts.push(g);
-    }
-    let mut cap = vec![rim.first()?.0];
-    while cap.len() <= rim.len() {
-        let mut to = rim.iter().filter(|r| r.0 == cap[cap.len() - 1]);
-        match (to.next(), to.next()) {
-            (Some(r), None) if r.1 == cap[0] => break,
-            (Some(r), None) => cap.push(r.1),
-            _ => return None,
-        }
-    }
-    if cap.len() != rim.len() || cap.len() < 3 {
+    let (mut parts, rim) = above(verts, faces, &d)?;
+    if parts.is_empty() {
         return None;
     }
-    parts.push(cap);
+    parts.extend(rings(rim)?);
     // Old corners first, then the new ones
-    let mut keys: Vec<Key> = parts.iter().flatten().copied().collect();
+    let mut keys: Vec<Spot> = parts.iter().flatten().copied().collect();
     keys.sort_unstable_by_key(|k| (k.0 != k.1, *k));
     keys.dedup();
     let faces = parts.iter().map(|f| f.iter().filter_map(|k| Some(keys.iter().position(|q| q == k)? as u32)).collect()).collect();
-    let verts = keys
-        .iter()
-        .map(|&(a, b)| if a == b { verts[a as usize] } else { verts[a as usize].lerp(verts[b as usize], d(a) / (d(a) - d(b))) })
-        .collect();
-    Some(Value::Solid(Solid::Poly { verts, faces }))
+    Some(Value::Solid(Solid::Poly { verts: keys.iter().map(|&k| spot(verts, &d, k)).collect(), faces }))
 }
 
 fn centroid(p: &[V3]) -> Option<V3> {
@@ -1003,7 +994,11 @@ fn compute(op: Op, a: &[Value], st: [f64; 3]) -> Option<Value> {
         }
         // Only the chosen side has to exist.
         Op::If => match v(0)? {
-            Value::Bool(b) => v(if *b { 1 } else { 2 }).cloned(),
+            Value::Bool(b) => v(if *b { 1 } else { 2 }).map(|x| match x {
+                // The number of a measured angle, not its arc
+                Value::Angle(a) => Value::Num(Num { v: a.v, unit: Unit::Angle, at: None }),
+                x => x.clone(),
+            }),
             _ => None,
         },
         Op::AxisX => full(ORIGIN, X),
@@ -1081,18 +1076,10 @@ fn compute(op: Op, a: &[Value], st: [f64; 3]) -> Option<Value> {
                 _ => return None,
             };
             match x {
-                Value::Solid(Solid::Poly { faces, .. }) => {
-                    let s = solid(x)?;
-                    let near = (0..faces.len()).filter_map(|i| {
-                        let f = Value::Polygon(s.face(i)?);
-                        place(&f, true, project(&f, true, q)?)
-                    });
-                    pt(near.min_by(|a, b| a.dist(q).total_cmp(&b.dist(q)))?)
-                }
                 // The foot of the perpendicular, also outside of a segment, is what
                 // "projection" means in a geometry class.
                 Value::Line(l) => pt(l.p + l.d * l.param(q)),
-                _ => pt(place(x, false, project(x, false, q)?)?),
+                _ => pt(closest(x, q)?),
             }
         }
 
@@ -1404,7 +1391,13 @@ fn compute(op: Op, a: &[Value], st: [f64; 3]) -> Option<Value> {
 
         // Measurements
         Op::Distance => {
-            let (d, x, y) = distance(v(0)?, v(1)?)?;
+            let (d, x, y) = match (v(0)?, v(1)?) {
+                (Value::Point(p), k @ Value::Solid(_)) | (k @ Value::Solid(_), Value::Point(p)) => {
+                    let q = closest(k, *p)?;
+                    (p.dist(q), *p, q)
+                }
+                (a, b) => distance(a, b)?,
+            };
             measure(d, Unit::Length, Some(x.lerp(y, 0.5)))
         }
         Op::Length | Op::Perimeter => match v(0)? {

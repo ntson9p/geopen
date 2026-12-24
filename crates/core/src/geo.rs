@@ -419,7 +419,9 @@ pub fn tangents(p: V3, c: &Conic) -> Option<[Line; 2]> {
     let q = c.implicit();
     let f = q[0] * x * x + q[2] * y * y + q[3] * x + q[5];
     let grad = |x: f64, y: f64| (2.0 * q[0] * x + q[3], 2.0 * q[2] * y);
-    if f.abs() <= 1e-9 * (1.0 + (x / c.a).powi(2)) || on_conic(c, p) {
+    // The equation of a parabola is in units of length.
+    let unit = if c.kind == ConicKind::Parabola { c.a * c.a } else { 1.0 };
+    if f.abs() <= 1e-9 * (1.0 + (x / c.a).powi(2)) * unit || on_conic(c, p) {
         let (gx, gy) = grad(x, y);
         let d = (c.v * gx - c.u * gy).unit()? * c.a;
         return Some([Line { p, d, ext: Extent::Line }; 2]);
@@ -467,7 +469,7 @@ pub fn polar(p: V3, c: &Conic) -> Option<Line> {
     let (a, b) = (q[0] * x + q[3] / 2.0, q[2] * y);
     let k = q[3] / 2.0 * x + q[5];
     let nn = a * a + b * b;
-    if nn.sqrt() * c.a.max(c.b) < 1e-12 {
+    if c.kind != ConicKind::Parabola && nn.sqrt() * c.a.max(c.b) < 1e-12 {
         return None;
     }
     let o = c.c + (c.u * a + c.v * b) * (-k / nn);
@@ -594,58 +596,133 @@ pub fn conic_from(q: [f64; 6]) -> Option<Conic> {
     }
 }
 
+/// A corner of a body, twice, or the ends of an edge that a plane cuts, the smaller one first
+pub type Spot = (u32, u32);
+pub type Side = (Spot, Spot);
+
+/// How far the corners are above a plane. In the plane it is exactly 0.
+pub fn heights(verts: &[V3], pl: &Plane) -> Vec<f64> {
+    let size = verts.iter().map(|v| v.dist(verts[0])).fold(0.0, f64::max);
+    let near = |p: V3| 1e-9 * size + 1e-12 * p.mag().max(pl.p.mag());
+    verts.iter().map(|&p| Some(pl.dist(p)).filter(|d| d.abs() > near(p)).unwrap_or(0.0)).collect()
+}
+pub fn spot(verts: &[V3], h: &[f64], (a, b): Spot) -> V3 {
+    let (a, b) = (a as usize, b as usize);
+    if a == b { verts[a] } else { verts[a].lerp(verts[b], h[a] / (h[a] - h[b])) }
+}
+
+/// The parts of all faces above a plane, and the sides in the plane that they leave open,
+/// against the direction of the faces.
+pub fn above(verts: &[V3], faces: &[Vec<u32>], h: &[f64]) -> Option<(Vec<Vec<Spot>>, Vec<Side>)> {
+    let d = |i: u32| h[i as usize];
+    let (mut parts, mut rim) = (vec![], vec![]);
+    for f in faces.iter().filter(|f| f.iter().any(|&i| d(i) > 0.0)) {
+        if f.iter().all(|&i| d(i) >= 0.0) && f.iter().filter(|&&i| d(i) == 0.0).count() < 2 {
+            parts.push(f.iter().map(|&i| (i, i)).collect());
+            continue;
+        }
+        // Pieces of the outline above the plane, each from the plane to the plane
+        let from = f.iter().position(|&i| d(i) <= 0.0)?;
+        let mut open: Vec<Vec<Spot>> = vec![];
+        for k in from..from + f.len() {
+            let (a, b) = (f[k % f.len()], f[(k + 1) % f.len()]);
+            let cross = (a.min(b), a.max(b));
+            if d(b) > 0.0 && d(a) <= 0.0 {
+                open.push(vec![if d(a) == 0.0 { (a, a) } else { cross }]);
+            }
+            if d(a) > 0.0 || d(b) > 0.0 {
+                let end = if d(b) < 0.0 { cross } else { (b, b) };
+                open.last_mut()?.push(end);
+            }
+        }
+        // Next to the plane the face lies between the first and the second end, the third and the fourth …
+        let mut ends: Vec<(usize, bool)> = (0..open.len()).flat_map(|i| [(i, false), (i, true)]).collect();
+        let at = |&(i, last): &(usize, bool)| spot(verts, h, if last { open[i][open[i].len() - 1] } else { open[i][0] });
+        let o = at(ends.first()?);
+        let u = ends.iter().map(|e| at(e) - o).max_by(|x, y| x.len().total_cmp(&y.len()))?;
+        ends.sort_by(|x, y| (at(x) - o).dot(u).total_cmp(&(at(y) - o).dot(u)));
+        // Two pieces may touch in a corner of the plane: one of them ends where the other begins.
+        for k in (1..ends.len() - 1).step_by(2) {
+            if ends[k].1 == ends[k - 1].1 {
+                ends.swap(k, k + 1);
+            }
+        }
+        let mut left: Vec<usize> = (0..open.len()).collect();
+        while let Some(first) = left.pop() {
+            let (mut g, mut i) = (vec![], first);
+            loop {
+                g.extend(&open[i]);
+                let next = ends[ends.iter().position(|e| *e == (i, true))? ^ 1];
+                if next.1 {
+                    return None;
+                }
+                let (x, y) = (open[i][open[i].len() - 1], open[next.0][0]);
+                if x == y { g.pop(); } else { rim.push((y, x)); }
+                i = next.0;
+                if i == first {
+                    break;
+                }
+                left.retain(|&k| k != i);
+            }
+            parts.push(g);
+        }
+    }
+    Some((parts, rim))
+}
+
+/// Joins sides to closed outlines that pass every corner once.
+pub fn rings(mut rim: Vec<Side>) -> Option<Vec<Vec<Spot>>> {
+    // There is nothing between two sides that run along each other.
+    while let Some((i, j)) = (0..rim.len()).find_map(|i| Some((i, rim[i + 1..].iter().position(|r| *r == (rim[i].1, rim[i].0))? + i + 1))) {
+        rim.remove(j);
+        rim.remove(i);
+    }
+    let (mut out, mut way) = (vec![], Vec::<Spot>::new());
+    while let Some(k) = way.last().map_or(rim.len().checked_sub(1), |e| rim.iter().position(|r| r.0 == *e)) {
+        let (a, b) = rim.remove(k);
+        if way.is_empty() {
+            way.push(a);
+        }
+        if let Some(i) = way.iter().position(|w| *w == b) {
+            out.push(way.split_off(i));
+            if i > 0 {
+                way.push(b);
+            }
+        } else {
+            way.push(b);
+        }
+    }
+    way.is_empty().then_some(out)
+}
+
 /// Cross-section of a solid with a plane.
 pub fn section(pl: &Plane, s: &Solid) -> Option<Value> {
     match s {
         Solid::Poly { verts, faces } => {
+            let h = heights(verts, pl);
+            let (_, mut rim) = above(verts, faces, &h)?;
+            // Faces in the plane with the body below them belong to the section, too.
+            let flat = |f: &&Vec<u32>| f.iter().all(|&i| h[i as usize] == 0.0);
+            let corners = |f: &[u32]| f.iter().map(|&i| verts[i as usize]).collect::<Vec<_>>();
+            for f in faces.iter().filter(flat).filter(|f| newell(&corners(f)).dot(pl.n) > 0.0) {
+                rim.extend((0..f.len()).map(|k| (f[(k + 1) % f.len()], f[k])).map(|(a, b)| ((a, a), (b, b))));
+            }
             let size = verts.iter().map(|v| v.dist(verts[0])).fold(0.0, f64::max);
-            let tol = 1e-9 * (size + pl.p.mag());
-            // Points in the plane count as above it, which keeps every outline closed.
-            let h: Vec<f64> = verts.iter().map(|&v| pl.dist(v)).map(|d| if d.abs() <= tol { 0.0 } else { d }).collect();
-            let cut = |i: u32, j: u32| {
-                let (i, j) = (i.min(j) as usize, i.max(j) as usize);
-                verts[i].lerp(verts[j], h[i] / (h[i] - h[j]))
-            };
-            let mut seg: Vec<((u32, u32), (u32, u32))> = vec![];
-            for f in faces {
-                // Crossed edges, sorted along the line of the face, pair up into chords.
-                let mut hits: Vec<(u32, u32)> = vec![];
-                for k in 0..f.len() {
-                    let (i, j) = (f[k], f[(k + 1) % f.len()]);
-                    if (h[i as usize] >= 0.0) != (h[j as usize] >= 0.0) {
-                        hits.push((i.min(j), i.max(j)));
-                    }
-                }
-                if hits.len() > 2 {
-                    let n = newell(&f.iter().map(|&k| verts[k as usize]).collect::<Vec<_>>());
-                    let d = n.cross(pl.n);
-                    hits.sort_by(|a, b| cut(a.0, a.1).dot(d).total_cmp(&cut(b.0, b.1).dot(d)));
-                }
-                seg.extend(hits.as_chunks::<2>().0.iter().map(|c| (c[0], c[1])));
-            }
             let mut loops: Vec<Vec<V3>> = vec![];
-            while let Some((first, mut cur)) = seg.pop() {
-                let mut ring = vec![first, cur];
-                while let Some(k) = seg.iter().position(|e| e.0 == cur || e.1 == cur) {
-                    let e = seg.swap_remove(k);
-                    cur = if e.0 == cur { e.1 } else { e.0 };
-                    if cur == first {
-                        break;
-                    }
-                    ring.push(cur);
+            for r in rings(rim)? {
+                let mut p: Vec<(Spot, V3)> = r.into_iter().map(|k| (k, spot(verts, &h, k))).collect();
+                p.dedup_by(|a, b| a.1.dist(b.1) <= 1e-9 * size);
+                while p.len() > 1 && p[0].1.dist(p[p.len() - 1].1) <= 1e-9 * size {
+                    p.pop();
                 }
-                let mut pts: Vec<V3> = ring.into_iter().map(|e| cut(e.0, e.1)).collect();
-                pts.dedup_by(|a, b| a.dist(*b) <= tol);
-                while pts.len() > 1 && pts[0].dist(pts[pts.len() - 1]) <= tol {
-                    pts.pop();
-                }
-                if pts.len() >= 3 && polygon_area(&pts) > 1e-12 * size * size {
-                    loops.push(pts);
-                }
+                // Where the outline goes straight through a corner of the body, it has none itself.
+                let n = p.len();
+                let bent = |k: usize| !parallel(p[k].1 - p[(k + n - 1) % n].1, p[(k + 1) % n].1 - p[k].1);
+                loops.push((0..n).filter(|&k| p[k].0.0 != p[k].0.1 || bent(k)).map(|k| p[k].1).collect());
             }
+            loops.retain(|p| p.len() >= 3 && polygon_area(p) > 1e-12 * size * size);
             match loops.len() {
-                // The plane only touches the body, perhaps along a face.
-                0 => faces.iter().find(|f| f.iter().all(|&k| h[k as usize] == 0.0)).map(|f| Value::Polygon(f.iter().map(|&k| verts[k as usize]).collect())),
+                0 => None,
                 1 => loops.pop().map(Value::Polygon),
                 _ => Some(Value::Curve { runs: loops, closed: true }),
             }
@@ -685,9 +762,11 @@ pub fn section(pl: &Plane, s: &Solid) -> Option<Value> {
             let mut pts: Vec<V3> = vec![];
             for (i, &a) in cuts.iter().enumerate() {
                 let b = cuts.get(i + 1).copied().unwrap_or(cuts[0] + TAU);
-                let on = |t: f64| line_plane(&ruling(t), pl).filter(|k| (-1e-9..=1.0 + 1e-9).contains(k)).map(|k| ruling(t).at(k.clamp(0.0, 1.0)));
-                if on(0.5 * (a + b)).is_some() {
-                    pts.extend((0..=N).filter_map(|i| on(a + (b - a) * i as f64 / N as f64)));
+                let on = |t: f64| line_plane(&ruling(t), pl);
+                // From one crossing of a rim to the next, all rulings meet the plane or none does.
+                if on(0.5 * (a + b)).is_some_and(|k| (0.0..=1.0).contains(&k)) {
+                    let at = |t: f64| on(t).map(|k| ruling(t).at(k.clamp(0.0, 1.0)));
+                    pts.extend((0..=N).filter_map(|i| at(a + (b - a) * i as f64 / N as f64)));
                 }
             }
             if pts.is_empty() {

@@ -132,6 +132,72 @@ fn planes_divide_bodies() {
 }
 
 #[test]
+fn planes_divide_bodies_with_notches() {
+    let mut r = Rng(0x1234_5678_9abc_def1);
+    let mut cuts = 0;
+    for round in 0..3000 {
+        // A star with corners at whole numbers, so that the plane often passes corners and sides
+        let n = 4 + round % 6;
+        let base: Vec<String> = (0..n)
+            .map(|i| {
+                let (w, l) = (std::f64::consts::TAU * i as f64 / n as f64, if i % 2 == 0 { 6.0 } else { 1.0 + 3.0 * r.next() });
+                format!("({},{})", (l * w.cos()).round(), (l * w.sin()).round())
+            })
+            .collect();
+        let mut p = || (0..3).map(|_| (r.next() * 9.0 - 4.0).round().to_string()).collect::<Vec<_>>().join(",");
+        let body = ["Prism(t, (1,1,4))", "Pyramid(t, (1,0,4))"][round % 2];
+        let d = doc(&format!("t = Polygon({}); k = {body}; p = Plane(({}),({}),({})); c = Cut(k, p)", base.join(","), p(), p(), p()));
+        if !val(&d, "p").is_defined() || num(&d, "Volume(k)").is_nan() {
+            continue;
+        }
+        let parts: Vec<&Value> = ["c_1", "c_2"].into_iter().map(|n| val(&d, n)).filter(|v| v.is_defined()).collect();
+        let volume = |v: &Value| if let Value::Solid(s) = v { s.volume() } else { 0.0 };
+        near(parts.iter().map(|v| volume(v)).sum(), num(&d, "Volume(k)"));
+        if parts.len() < 2 {
+            continue;
+        }
+        cuts += 1;
+        let (Value::Plane(p), Value::Solid(k)) = (val(&d, "p"), val(&d, "k")) else { unreachable!() };
+        // A face in the plane belongs to the cross-section, but is new on one side only.
+        let Solid::Poly { faces, .. } = k else { unreachable!() };
+        let flat: f64 = (0..faces.len()).filter_map(|i| k.face(i)).filter(|f| f.iter().all(|&q| p.contains(q))).map(|f| polygon_area(&f)).sum();
+        near(num(&d, "Area(c_1)") + num(&d, "Area(c_2)") + 2.0 * flat, num(&d, "Area(k)") + 2.0 * num(&d, "Area(Section(p, k))"));
+        for (v, side) in parts.iter().zip([1.0, -1.0]) {
+            let Value::Solid(Solid::Poly { verts, faces }) = v else { unreachable!() };
+            assert!(verts.iter().all(|&q| p.dist(q) * side > -1e-7));
+            // The surface is closed: it goes along every edge as often in one direction as in the other.
+            let edges: Vec<(u32, u32)> = faces.iter().flat_map(|f| (0..f.len()).map(move |i| (f[i], f[(i + 1) % f.len()]))).collect();
+            assert!(edges.iter().all(|&(a, b)| a != b && edges.iter().filter(|&&e| e == (a, b)).count() == edges.iter().filter(|&&e| e == (b, a)).count()));
+        }
+    }
+    assert!(cuts > 1500, "{cuts}");
+}
+
+#[test]
+fn cross_sections_with_faces_in_the_plane() {
+    // Steps up and down, two feet, and a notch whose corner the plane passes
+    let step = "Polygon((0,0),(2,0),(2,1),(3,1),(3,2),(1,2),(1,1),(0,1))";
+    let gate = "Polygon((0,0),(1,0),(1,2),(3,2),(3,0),(4,0),(4,3),(0,3))";
+    let notch = "Polygon((0,0),(4,0),(4,3),(2,1),(0,3))";
+    for (base, y, area, corners) in [(step, "1", 6.0, 4), (step, "0", 4.0, 4), (step, "2", 4.0, 4), (gate, "0", 4.0, 8), (gate, "2", 8.0, 4), (gate, "3", 8.0, 4), (gate, "1", 4.0, 8), (notch, "1", 8.0, 4), (notch, "2", 4.0, 8)] {
+        for (a, b) in [("(1,Y,0)", "(0,Y,1)"), ("(0,Y,1)", "(1,Y,0)")] {
+            let d = doc(&format!("k = Prism({base}, 2); s = Section(Plane((0,Y,0),{a},{b}), k)").replace('Y', y));
+            let n: usize = match val(&d, "s") {
+                Value::Polygon(p) => p.len(),
+                Value::Curve { runs, .. } => runs.iter().map(Vec::len).sum(),
+                v => panic!("{v:?}"),
+            };
+            near(num(&d, "Area(s)"), area);
+            assert_eq!(n, corners, "{base} at {y}");
+        }
+    }
+    // Only an edge or a corner in the plane
+    for plane in ["Plane((0,3,0),(0,3,1),(1,3,0))", "Plane((0,3,0),(1,3,0),(0,4,1))"] {
+        assert!(!val(&doc(&format!("k = Prism({notch}, 2); s = Section({plane}, k)")), "s").is_defined(), "{plane}");
+    }
+}
+
+#[test]
 fn special_positions_of_the_plane() {
     let base = "A = (0,0,0); B = (2,0,0); k = Cube(A,B)";
     for (plane, volumes) in [
@@ -157,10 +223,13 @@ fn special_positions_of_the_plane() {
             a.zip(b).into_iter().for_each(|(a, b)| near(a, b));
         }
     }
-    // An arrow head falls into three pieces, or into two.
+    // An arrow head falls into three pieces, two of them on the same side, or into two.
     let arrow = "k = Prism(Polygon((0,0),(3,-2),(1,0),(3,2)), 1)";
     let d = doc(&format!("{arrow}; p = Plane((2,0,0),(2,1,0),(2,0,1)); c = Cut(k, p)"));
-    assert!(!val(&d, "c_1").is_defined() && !val(&d, "c_2").is_defined());
+    let mut got = [num(&d, "Volume(c_1)"), num(&d, "Volume(c_2)")];
+    got.sort_by(f64::total_cmp);
+    near(got[0], 1.0 / 3.0);
+    near(got[1], 5.0 / 3.0);
     let d = doc(&format!("{arrow}; p = Plane((0,0,0),(1,0,0),(0,0,1)); c = Cut(k, p)"));
     near(num(&d, "Volume(c_1)"), num(&d, "Volume(k)") / 2.0);
 }

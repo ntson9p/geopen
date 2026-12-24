@@ -44,7 +44,7 @@ plane it lies in, and a segment, ray or vector mostly for a line.
 | `Intersect(f, c)` | Common points of two lines or curves, or of a line and a surface |
 | `Centroid(t)`, `Centroid(A, B, C)` | Centre of gravity |
 | `Circumcenter(A, B, C)`, `Incenter(A, B, C)`, `Orthocenter(A, B, C)` | Centres of a triangle |
-| `ClosestPoint(c, A)`, `Projection(A, f)` | Point of an object that is closest to a point, foot of the perpendicular |
+| `ClosestPoint(c, A)`, `Projection(A, f)` | Point of an object that is closest to a point, foot of the perpendicular. Of a figure it is a point of the outline; `Projection(A, Plane(t))` is the foot on the plane of `t` |
 | `Vertex(t)`, `Vertex(k, 1)`, `Vertex(Ellipse(A, B, C))` | Corners of a polygon or solid, vertices of a conic |
 | `Focus(c)` | Foci of a conic |
 
@@ -94,7 +94,7 @@ plane it lies in, and a segment, ray or vector mostly for a line.
 | `Frustum(t, D, 0.5)`, `Frustum(c, D, 0.5)` | Pyramid or cone without its top: cut parallel to the base at this part of the way to the apex |
 | `Frustum(A, B, 3, 1)` | Truncated cone with the centres of its ends and their radii |
 | `Cube(A, B)`, `Tetrahedron(A, B)`, `Octahedron(A, B)`, `Dodecahedron(A, B)`, `Icosahedron(A, B)` | The five regular solids over an edge |
-| `Cut(k, p)`, `Cut(k, p, 1)` | The two parts into which a plane divides a solid; the solid itself is hidden. Cones and cylinders are divided only parallel to their base |
+| `Cut(k, p)`, `Cut(k, p, 1)` | The two parts into which a plane divides a solid; the solid itself is hidden. A part of a body with notches may be in several pieces. Cones and cylinders are divided only parallel to their base |
 | `Cone(A, D, 2)`, `Cone(c, D)`, `Cone(c, 3)` | Centre of the base, apex and radius; circle and apex; circle and height |
 | `Cylinder(A, D, 2)`, `Cylinder(c, D)`, `Cylinder(c, 3)` | The same for cylinders |
 | `Sphere(A, B)`, `Sphere(A, 2)`, `Sphere(A, B, C, D)` | Centre and point, centre and radius, four points |
@@ -107,7 +107,7 @@ plane it lies in, and a segment, ray or vector mostly for a line.
 
 | Command | Result |
 |---|---|
-| `Distance(A, f)` | Shortest distance of any two objects |
+| `Distance(A, f)`, `Distance(f, g)` | Shortest distance from a point to any object (to the outline of a figure), or between lines and planes |
 | `Length(s)`, `Length(u)`, `Length(c)`, `Perimeter(t)`, `Radius(c)` | Lengths |
 | `Area(t)`, `Area(c)`, `Area(k)`, `Volume(k)`, `Volume(b)` | Area, surface and volume |
 | `Angle(A, B, C)`, `ReflexAngle(A, B, C)` | Angle at `B`, below or above 180° |

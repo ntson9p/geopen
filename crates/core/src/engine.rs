@@ -13,6 +13,7 @@ use crate::value::*;
 use crate::view::*;
 use crate::view2::*;
 use crate::view3::*;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// 0 is the flat view, 1 the spatial one.
@@ -208,9 +209,10 @@ impl Engine {
 
     // -------------------------------------------------------------------- playing the construction
 
-    /// Objects in the order in which they appear; parts come with their whole.
+    /// Objects in the order in which they appear; parts come with their whole, even if that is hidden.
     fn stages(&self) -> Vec<Id> {
-        self.doc.iter().filter(|(n, _)| n.style.visible && n.owner.is_none()).map(|(n, _)| n.id).collect()
+        let seen: HashSet<Id> = self.doc.iter().filter(|(n, _)| n.style.visible).map(|(n, _)| n.owner.unwrap_or(n.id)).collect();
+        self.doc.iter().map(|(n, _)| n.id).filter(|i| seen.contains(i)).collect()
     }
     /// The construction up to the current step.
     fn shown(&self) -> std::borrow::Cow<'_, Doc> {
@@ -349,6 +351,8 @@ impl Engine {
     fn after_restore(&mut self) {
         let doc = &self.doc;
         self.selected.retain(|&i| doc.get(i).is_some());
+        // The next object may get the number of one that is gone.
+        self.traces.retain(|t| doc.get(t.0).is_some_and(|n| n.style.trace));
         self.hover = None;
         self.vertical = None;
         self.style_from = None;
@@ -1721,6 +1725,9 @@ fn corners(d: &mut Doc, ids: &[Id]) {
         }
         if n.op == Op::Half {
             // The parts take the place of the whole and are told apart by their colours.
+            if !ids.iter().any(|&i| d.value(i).is_defined()) {
+                continue;
+            }
             let whole = n.args.iter().find_map(|a| if let Expr::Ref(k) = a { Some(*k).filter(|&k| d.get(k).is_some_and(|k| k.kind == Kind::Solid)) } else { None });
             whole.into_iter().for_each(|k| d.set_style(k, |s| s.visible = false));
             if ids.len() == 2 && id == ids[1] {
