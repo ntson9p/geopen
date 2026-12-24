@@ -2,8 +2,7 @@ export const CSS = `
 :host {
   display: block; position: relative; height: 480px; min-width: 0; min-height: 0; contain: layout paint; container-type: inline-size;
   --bg: #fff; --bar: #f7f8fa; --ink: #1f2733; --soft: #5b6675; --line: #d9dee5; --hover: #e9edf3; --on: #dbe8fd; --accent: #1a66d6; --bad: #b3261e;
-  color: var(--ink); background: var(--bg); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  -webkit-text-size-adjust: 100%; text-align: left; letter-spacing: normal; direction: ltr; text-transform: none; text-indent: 0; white-space: normal; word-spacing: normal; text-shadow: none; word-break: normal; hyphens: manual; writing-mode: horizontal-tb; contain-intrinsic-inline-size: min(640px, 92vw); max-width: 100%; color-scheme: light;
+  background: var(--bg); direction: ltr; writing-mode: horizontal-tb; contain-intrinsic-inline-size: min(640px, 92vw); max-width: 100%; color-scheme: light;
 }
 :host([hidden]) { display: none; }
 /* Holds the figure open where a page gives it no height, such as 100% of a parent without one. */
@@ -14,7 +13,12 @@ export const CSS = `
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-.root { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden; }
+/* The text is set here and not above, where rules of the page such as * { line-height: 2 } come first. */
+.root {
+  position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden;
+  color: var(--ink); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; -webkit-text-size-adjust: 100%; text-align: left; letter-spacing: normal;
+  text-transform: none; text-indent: 0; white-space: normal; word-spacing: normal; text-shadow: none; word-break: normal; hyphens: manual; direction: ltr;
+}
 button, input, select, textarea { font: inherit; color: inherit; margin: 0; letter-spacing: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; border-radius: 8px; }
 button:disabled { opacity: .35; cursor: default; }
@@ -86,7 +90,11 @@ canvas:focus-visible { outline-offset: -3px; }
 .short .corner { flex-direction: row; } .short .corner.up { inset: 8px 8px auto auto; } .tiny .corner { display: none; }
 .corner .b { width: 36px; height: 36px; background: var(--bg); border: 1px solid var(--line); opacity: .92; } .corner .b svg { width: 20px; height: 20px; }
 .corner .b:hover { background: var(--hover); } .corner .b[aria-pressed=true] { background: var(--on); }
-.hint { position: absolute; left: 10px; top: 10px; max-width: calc(100% - 150px); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; pointer-events: none; opacity: .94; }
+/* In a low view, what is told about the objects goes on over the things below. */
+.tips { position: absolute; z-index: 1; inset: 10px 10px auto; display: grid; justify-items: start; gap: 8px; pointer-events: none; }
+/* Beside the buttons if there is room */
+.hint { max-width: max(100% - 90px, min(100%, 200px)); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; opacity: .94; }
+.corner.up:empty ~ .tips .hint { max-width: 100%; }
 .hint b { font-weight: 600; } .hint span { color: var(--soft); } .hint:empty { display: none; }
 .hint button { pointer-events: auto; color: var(--accent); font-weight: 600; padding: 4px 8px; margin-left: 6px; }
 
@@ -119,18 +127,19 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
 .fail { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: max-content; max-width: 90%; padding: 8px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); text-align: center; pointer-events: none; z-index: 1; }
 .fail.part { position: static; transform: none; width: auto; max-width: none; border: 0; border-radius: 0; flex: none; max-height: 30%; overflow: auto; pointer-events: auto; padding: 8px 12px; background: var(--bg); color: var(--bad); border-top: 1px solid var(--line); white-space: pre-line; text-align: left; overflow-wrap: anywhere; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.low { position: absolute; left: 10px; bottom: 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; justify-items: start; max-width: calc(100% - 70px); pointer-events: none; }
+/* Many sliders scroll and leave room for the drawing. */
+.low { position: absolute; left: 10px; bottom: 10px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; max-width: calc(100% - 70px); max-height: max(60%, 100px); pointer-events: none; }
 .low > * { pointer-events: auto; }
-.steps { display: flex; align-items: center; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 2px; max-width: 100%; opacity: .95; }
+.steps { flex: none; display: flex; align-items: center; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 2px; max-width: 100%; opacity: .95; }
 .steps .b { width: 34px; height: 34px; } .steps .b svg { width: 20px; height: 20px; }
 .steps span { padding: 0 6px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .steps em { font-style: normal; color: var(--soft); padding-right: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .row.later { opacity: .4; }
-.facts { left: 10px; top: 52px; width: min(300px, calc(100% - 20px)); max-height: calc(100% - 110px); padding: 10px 14px; pointer-events: none; animation: none; z-index: 1; }
+.facts { position: static; width: min(300px, 100%); max-height: none; padding: 10px 14px; animation: none; }
 .facts .head { font-weight: 700; margin: 0 0 4px; font-size: 15px; } .facts p { margin: 4px 0; display: grid; grid-template-columns: 24px 1fr; } .facts b { font-weight: 600; }
 .facts .yes i { color: #1b7f3b; } .facts .now i { color: #a15c00; } .facts .no { color: var(--soft); } .facts i { font-style: normal; font-weight: 700; } .facts small { color: var(--soft); }
 :host(.dark) .facts .yes i { color: #7ddc98; } :host(.dark) .facts .now i { color: #ffc074; }
-.sliders { display: flex; flex-wrap: wrap; gap: 2px 16px; max-width: min(320px, 100%); box-sizing: border-box; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; opacity: .95; }
+.sliders { display: flex; flex-wrap: wrap; gap: 2px 16px; max-width: min(320px, 100%); box-sizing: border-box; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; opacity: .95; min-height: 0; overflow: auto; }
 .sliders:empty { display: none; }
 .sliders label { display: grid; grid-template-columns: minmax(64px, auto) 1fr; gap: 10px; align-items: center; flex: 1 0 min(200px, 100%); } .sliders .tick { flex: 0 1 auto; } .sliders input { width: 100%; accent-color: var(--accent); min-height: 26px; }
 
@@ -146,10 +155,9 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
   .panel { width: 100%; height: 42%; border-right: 0; border-top: 1px solid var(--line); }
   .views { flex-direction: column; }
   .view:not([hidden]) + .view { border-left: 0; border-top: 1px solid var(--line); }
-  .hint { max-width: calc(100% - 20px); }
+  .hint { max-width: 100%; }
   .corner.up { top: auto; bottom: 8px; right: 52px; }
   .view:not(.short) > .corner.up:not(:empty) ~ .low { bottom: 52px; }
-  .cmd input, .ask input, .ask textarea, .edit { font-size: 16px; }
 }
 /* The system's own colours: what is chosen has to stay visible, and colours that are offered have to be themselves. */
 @media (forced-colors: active) {
@@ -158,8 +166,10 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
   .b[aria-pressed=true], .b[aria-checked=true], .b[aria-expanded=true], .seg button[aria-checked=true], .item.pick[aria-checked=true], .sugg button.hot, .row.sel {
     forced-color-adjust: none; background: Highlight; color: HighlightText; --accent: HighlightText; --soft: HighlightText; --ink: HighlightText; }
 }
+/* Phones zoom the page when a field with smaller letters gets the focus. */
+@media (pointer: coarse) { input, select, textarea { font-size: 16px; } }
 /* Two fingers do it better. */
 @media (hover: none) { .corner [data-key^=zoom] { display: none; } }
 @media (prefers-reduced-motion: no-preference) { .pop { animation: in .1s ease-out; } @keyframes in { from { opacity: 0; } } }
-@media print { .top, .panel, .corner, .hint, .pop { display: none !important; } canvas { object-fit: contain; } }
+@media print { .top, .panel, .corner, .hint, .steps, .pop { display: none !important; } canvas { object-fit: contain; } }
 `;

@@ -66,7 +66,7 @@
   /** The full editor in a dialog. `prepare` gets it when it is ready. */
   function edit(title, view, prepare) {
     const large = document.createElement("geo-pen");
-    large.setAttribute("view", view);
+    if (view) large.setAttribute("view", view);
     large.setAttribute("lang", lang);
     large.setAttribute("theme", "auto");
     $("dialog span").textContent = title;
@@ -78,7 +78,7 @@
   // The drawing of the visitor stays in this browser. index.html shows the same one.
   const key = "geopen";
   $("dialog button").onclick = () => $("dialog").close();
-  $("#own").onclick = () => edit(say[lang].own, "2d", (g) => {
+  $("#own").onclick = () => edit(say[lang].own, "", (g) => {
     try {
       const old = localStorage.getItem(key);
       if (old) g.load(old);

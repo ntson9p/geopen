@@ -1724,7 +1724,8 @@ fn corners(d: &mut Doc, ids: &[Id]) {
             continue;
         }
         if n.op == Op::Half {
-            // The parts take the place of the whole and are told apart by their colours.
+            // The parts take the place of the whole and are told apart by their colours. Without any
+            // part, for example of a cone that is cut askew, the whole has to stay.
             if !ids.iter().any(|&i| d.value(i).is_defined()) {
                 continue;
             }
@@ -2149,6 +2150,19 @@ mod tests {
         assert!(r.0.save().contains("path2") && !r.0.save().contains("\"visible\":false"));
         r.0.command("Z = (9, 9)").unwrap();
         assert_eq!(r.0.step, None);
+
+        // The corners stay when the parts take the place of the whole solid.
+        let mut r = Rig::new(&["q = Cube((0,0,0), (2,0,0))", "p = Plane((0,0,1), xOyPlane)", "d = Cut(q, p)"]);
+        let seen = |r: &Rig| r.0.shown().iter().filter(|(n, _)| n.style.visible).map(|(n, _)| n.id).collect::<Vec<_>>();
+        let all = seen(&r);
+        assert_eq!(r.0.stages().len(), 4);
+        r.0.set_step(Some(4));
+        assert_eq!(seen(&r), all);
+        r.0.set_step(Some(1));
+        assert!(!seen(&r).is_empty() && seen(&r).len() + 3 == all.len());
+        // A cone that cannot be divided askew stays.
+        let r = Rig::new(&["k = Cone((0,0,0), (0,0,4), 2)", "p = Plane((0,0,1), (1,0,1.5), (0,1,1))", "d = Cut(k, p)"]);
+        assert!(r.0.doc.get(r.0.doc.find("k").unwrap()).unwrap().style.visible);
 
         // The net of a cube is flat, has six squares and the surface of the cube.
         let mut r = Rig::new(&["q = Cube((0,0,0), (2,0,0))", "t = 1", "k = Net(q, t)", "a = Area(k)"]);

@@ -86,7 +86,7 @@ same calls as messages: `frame.contentWindow.postMessage({ geopen: "run", args: 
 
 With React, Vue, Svelte or Angular, import `geopen.js` once and write `<geo-pen>` like any other element.
 
-`gallery.html` shows twelve drawings, `index.html` is the editor as a full page that remembers the drawing.
+`gallery.html` shows fourteen drawings, `index.html` is the editor as a full page that remembers the drawing.
 
 ## Build
 

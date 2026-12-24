@@ -122,7 +122,7 @@ export class GeoPen extends Base {
   #ui!: {
     root: HTMLElement; top: HTMLElement; tools: HTMLElement; undo: HTMLButtonElement; redo: HTMLButtonElement; main: HTMLElement;
     panel: HTMLElement; rows: HTMLElement; cmd: HTMLInputElement; err: HTMLElement; sugg: HTMLElement; views: HTMLElement;
-    hint: HTMLElement; card: HTMLElement; ask: HTMLElement; sliders: HTMLElement; steps: HTMLElement; low: HTMLElement; facts: HTMLElement; layout: HTMLElement; list: HTMLElement; style: HTMLElement;
+    tips: HTMLElement; hint: HTMLElement; card: HTMLElement; ask: HTMLElement; sliders: HTMLElement; steps: HTMLElement; low: HTMLElement; facts: HTMLElement; layout: HTMLElement; list: HTMLElement; style: HTMLElement;
   };
 
   constructor() {
@@ -389,7 +389,7 @@ export class GeoPen extends Base {
     if (on("readonly")) {
       this.#fig.readOnly(this.readOnly);
       // Readers may take back their own steps, but not those of the author.
-      if (only && this.readOnly) this.#fig.forget();
+      if (only && this.readOnly) this.#fig.forget(), this.#cancel?.();
       if (only) this.#showRows();
     }
     if (on("view")) {
@@ -653,7 +653,10 @@ export class GeoPen extends Base {
   }
   #error(s: string): GeoPenError {
     const i = s.indexOf("|");
-    const [key, d] = [s.slice(0, i), s.slice(i + 1)];
+    const key = s.slice(0, i);
+    let d = s.slice(i + 1);
+    // The kernel names kinds of objects in English.
+    if (["type", "arguments", "condition"].includes(key)) d = d.replace(/\b[a-z]+\b/g, (k) => (this.#t("k." + k) === "k." + k ? k : this.#t("k." + k).toLowerCase()));
     return new GeoPenError(key, d, this.#t("e." + key, { d }));
   }
 
@@ -743,7 +746,7 @@ export class GeoPen extends Base {
 
     const cmd = h("input", {
       type: "text", autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: "false", enterkeyhint: "go", role: "combobox",
-      "aria-autocomplete": "list", "aria-expanded": "false",
+      "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": "sugg",
       keydown: (e: KeyboardEvent) => this.#cmdKey(e), input: () => this.#suggest(),
       // The field has one line, so several are joined in a way that can be read again.
       paste: (e: ClipboardEvent) => {
@@ -754,7 +757,7 @@ export class GeoPen extends Base {
       }, blur: () => setTimeout(() => this.#suggest(false), 150),
     });
     const err = h("div", { class: "err", role: "alert" });
-    const sugg = h("div", { class: "sugg", role: "listbox" });
+    const sugg = h("div", { class: "sugg", id: "sugg", role: "listbox" });
     sugg.hidden = true;
     const rows = h("div", { class: "rows", role: "list" });
     const panel = h("section", { class: "panel" }, rows, h("div", { class: "cmd" }, sugg, cmd, err));
@@ -767,6 +770,7 @@ export class GeoPen extends Base {
     const low = h("div", { class: "low" }, sliders, steps);
     const facts = h("div", { class: "pop facts", role: "status" });
     facts.hidden = true;
+    const tips = h("div", { class: "tips" }, hint, facts);
     const card = h("div", { class: "pop card", role: "dialog" });
     const ask = h("div", { class: "pop ask", role: "dialog" });
     card.hidden = ask.hidden = true;
@@ -795,7 +799,7 @@ export class GeoPen extends Base {
       });
     }
     root.append(all);
-    this.#ui = { root: all, top, tools, undo, redo, main, panel, rows, cmd, err, sugg, views, hint, card, ask, sliders, steps, low, facts, layout, list, style };
+    this.#ui = { root: all, top, tools, undo, redo, main, panel, rows, cmd, err, sugg, views, tips, hint, card, ask, sliders, steps, low, facts, layout, list, style };
 
     for (const i of [0, 1] as const) {
       const canvas = h("canvas", { tabindex: "0", role: "application" });
@@ -823,7 +827,7 @@ export class GeoPen extends Base {
       this.#views.push({ box, canvas, ctx, w: 0, h: 0, dirty: true, ...(perspective && { perspective }) });
       this.#listen(canvas, i);
     }
-    this.#views[0]!.box.append(hint, facts, low);
+    this.#views[0]!.box.append(tips, low);
     this.#relabel();
   }
 
@@ -844,6 +848,7 @@ export class GeoPen extends Base {
     this.#ui.cmd.placeholder = this.#t("input");
     this.#ui.cmd.setAttribute("aria-label", this.#t("input"));
     this.#ui.rows.setAttribute("aria-label", this.#t("list"));
+    this.#ui.sugg.setAttribute("aria-label", this.#t("commands"));
     this.#ui.steps.setAttribute("aria-label", this.#t("steps"));
     this.#ui.steps.replaceChildren();
     this.#factsKey = "";
@@ -874,7 +879,7 @@ export class GeoPen extends Base {
     this.#draw();
   }
   #activate(i: 0 | 1): void {
-    this.#views[i]!.box.append(this.#ui.hint, this.#ui.facts, this.#ui.low);
+    this.#views[i]!.box.append(this.#ui.tips, this.#ui.low);
     if (this.#active === i && this.#ui.tools.childElementCount) return;
     this.#active = i;
     if (this.#state && !this.#groups.some((g) => g.tools.includes(this.tool))) this.#fig.tool("move");
@@ -937,6 +942,11 @@ export class GeoPen extends Base {
     // A menu may only hold things to choose. With fields in it, it is a small dialog.
     const form = items.some((i) => i?.more);
     const el = h("div", { class: "pop menu", role: form ? "dialog" : "menu", "aria-label": at instanceof Element ? at.getAttribute("aria-label") : null, keydown: (e: KeyboardEvent) => {
+      if ((e.target as Element).matches("input, select")) {
+        // The arrows belong to the field, but Escape closes the menu from there, too.
+        if (e.key === "Escape" && this.#close()) e.preventDefault();
+        return;
+      }
       const all = [...el.querySelectorAll<HTMLElement>("button")];
       const i = all.indexOf(this.shadowRoot!.activeElement as HTMLElement);
       const d = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
@@ -958,7 +968,7 @@ export class GeoPen extends Base {
       if (it.on && !it.icon) lead.replaceChildren(icon("check"));
       if (it.run) {
         el.append(h("button", {
-          type: "button", class: it.icon ? "item pick" : "item", role: form ? null : it.on === undefined ? "menuitem" : "menuitemradio",
+          type: "button", class: it.icon ? "item pick" : "item", role: form ? null : it.on === undefined ? "menuitem" : it.icon ? "menuitemradio" : "menuitemcheckbox",
           [form ? "aria-pressed" : "aria-checked"]: it.on === undefined ? null : String(it.on),
           click: () => {
             this.#close();
@@ -974,9 +984,17 @@ export class GeoPen extends Base {
     const R = this.#ui.root.getBoundingClientRect();
     const k = R.width / this.#ui.root.offsetWidth || 1; // the page may be scaled
     const r = from?.getBoundingClientRect();
-    const [x, y] = r ? [(r.left - R.left) / k, (r.bottom - R.top) / k + 4] : [(at as { x: number }).x, (at as { y: number }).y];
-    el.style.left = Math.max(8, Math.min(x, R.width / k - el.offsetWidth - 8)) + "px";
-    el.style.top = Math.max(8, Math.min(y, R.height / k - el.offsetHeight - 8)) + "px";
+    const [W, H, w] = [R.width / k - 8, R.height / k - 8, el.offsetWidth];
+    let [x, y] = r ? [(r.left - R.left) / k, (r.bottom - R.top) / k + 4] : [(at as { x: number }).x, (at as { y: number }).y];
+    if (r && y + el.offsetHeight > H) {
+      // Never over its button, where the second press of a double click would choose something.
+      const right = (r.right - R.left) / k + 4;
+      if (right + w <= W) x = right;
+      else if (x - w - 4 >= 8) x -= w + 4;
+      else el.style.maxHeight = Math.max(H - y, 120) + "px";
+    }
+    el.style.left = Math.max(8, Math.min(x, W - w)) + "px";
+    el.style.top = Math.max(8, Math.min(y, H - el.offsetHeight)) + "px";
     if (from ? from.matches(":focus-visible") : false) el.querySelector<HTMLElement>("button")?.focus();
   }
   #close(): boolean {
@@ -1020,7 +1038,13 @@ export class GeoPen extends Base {
         if (i.value) this.settings = { [key]: +i.value };
         i.value = String(this.settings[key]); // the kernel knows the limits
       } });
-    const lang = h("select", { change: (e: Event) => this.setAttribute("lang", (e.target as HTMLSelectElement).value) },
+    const lang = h("select", { change: (e: Event) => {
+      this.setAttribute("lang", (e.target as HTMLSelectElement).value);
+      // The menu itself in the new language
+      this.#close();
+      this.#mainMenu(b);
+      this.#pop?.el.querySelector("select")?.focus();
+    } },
       ...Object.entries(LANGS).map(([k, l]) => h("option", { value: k, selected: k === this.#lang }, l.name)));
     this.#menu(b, [
       ...(this.readOnly ? [] : [{ label: t("new"), run: () => this.clear() }, { label: t("open"), run: () => this.#open() }]),
@@ -1028,7 +1052,7 @@ export class GeoPen extends Base {
       { label: t("png"), run: () => void this.png({ scale: 3 }).then((x) => saveFile(name + ".png", x)) },
       { label: t("svg"), run: () => saveFile(name + ".svg", new Blob([this.svg()], { type: "image/svg+xml" })) },
       { label: t("tikz"), run: () => saveFile(name + ".tex", new Blob([this.tikz()], { type: "text/x-tex" })) },
-      { label: t("embed"), run: () => void copy(this.embedCode()).then((ok) => ok && this.#say(t("copied"))) },
+      { label: t("embed"), run: () => void copy(this.embedCode(), this.#ui.root).then((ok) => ok && this.#say(t("copied"))) },
       null,
       { label: t("axes"), on: s[ax], run: () => (this.settings = { [ax]: !s[ax] }) },
       { label: t("grid"), on: s[gr], run: () => (this.settings = { [gr]: !s[gr] }) },
@@ -1068,6 +1092,8 @@ export class GeoPen extends Base {
 
   // ------------------------------------------------------------------ forms
 
+  /** Closes the form that is open. */
+  #cancel?: () => void;
   /** Small form over the drawing. `submit` may throw a text to show. */
   #form(title: string, fields: { key: string; label?: string; value: string; long?: boolean }[], submit: (v: Record<string, string>) => void, note?: string, cancel?: () => void): void {
     // Only the question of a tool can be cancelled. Any other form ends that question.
@@ -1075,9 +1101,11 @@ export class GeoPen extends Base {
     const box = this.#ui.ask;
     const err = h("div", { class: "err", role: "alert" });
     const done = () => {
+      const inside = box.contains(this.shadowRoot!.activeElement);
+      this.#cancel = undefined;
       box.hidden = true;
       box.replaceChildren();
-      this.#focus();
+      if (inside) this.#focus();
     };
     const inputs = fields.map((f) => {
       const el = f.long ? h("textarea", { rows: 3, "aria-label": f.label ?? title }) : h("input", { type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: "false", "aria-label": f.label ?? title });
@@ -1099,6 +1127,8 @@ export class GeoPen extends Base {
       done();
       cancel?.();
     };
+    this.#cancel = stop;
+    box.setAttribute("aria-label", title);
     box.replaceChildren(
       h("label", {}, title),
       ...inputs.map((el, i) => (fields.length > 1 ? h("div", { class: "field" }, h("span", {}, fields[i]!.label ?? ""), el) : el)),
@@ -1126,12 +1156,13 @@ export class GeoPen extends Base {
     this.#askKey = key;
     if (!s.ask) {
       const inside = this.#ui.ask.contains(this.shadowRoot!.activeElement);
+      this.#cancel = undefined;
       this.#ui.ask.hidden = true;
       if (inside) this.#focus();
       return;
     }
     const text = s.ask === "text";
-    this.#form(this.#t("ask." + s.ask), [{ key: "v", value: s.default ?? "", long: text }], ({ v }) => this.#try(() => this.#fig.answer(v!)),
+    this.#form(this.#t("ask." + s.ask), [{ key: "v", value: s.default ?? "", long: text }], ({ v }) => this.#try(() => this.#fig.answer(text ? v! : point(v!))),
       text ? this.#t("ask.textHint") : undefined, () => {
         this.#fig.escape();
         this.#sync();
@@ -1144,7 +1175,7 @@ export class GeoPen extends Base {
   /** A box that shows and hides the selected objects */
   #newCheck(): void {
     const t = this.#t;
-    const list = this.#state!.selected.flatMap((i) => this.#nameOf(i) ?? []).filter((o) => o.kind !== "boolean");
+    const list = this.#state!.selected.flatMap((i) => this.#nameOf(i) ?? []).filter((o) => !isInput(o));
     this.#form(t("checkbox").split("|")[0]!, [{ key: "caption", label: t("caption"), value: "" }], ({ caption }) => {
       const [id] = this.#try(() => this.#fig.command("true"));
       this.#fig.style(new Uint32Array([id!]), JSON.stringify({ caption: caption!.trim() }), false);
@@ -1266,7 +1297,8 @@ export class GeoPen extends Base {
       this.#rows.forEach((r) => r.el.classList.remove("later"));
       return;
     }
-    const list = this.#objects.filter((o) => o.visible && o.owner === undefined);
+    // Parts come with their whole, also if only they are visible, like the corners of a divided solid.
+    const list = [...new Set(this.#objects.filter((o) => o.visible).map((o) => o.owner ?? o.id))].map((id) => this.#nameOf(id)!);
     const later = new Set(list.slice(k).map((o) => o.id));
     this.#rows.forEach((r, id) => r.el.classList.toggle("later", later.has(id) || later.has(this.#nameOf(id)?.owner ?? -1)));
     if (!box.childElementCount) {
@@ -1345,7 +1377,7 @@ export class GeoPen extends Base {
     const box = this.#ui.rows;
     if (!this.#objects.length) {
       this.#rows.clear();
-      box.replaceChildren(h("div", { class: "empty" }, this.#t("empty")));
+      box.replaceChildren(h("div", { class: "empty", role: "listitem" }, this.#t("empty")));
       return;
     }
     if (!this.#rows.size) box.replaceChildren();
@@ -1358,10 +1390,13 @@ export class GeoPen extends Base {
     }
     let last: Element | null = null;
     for (const o of this.#objects) {
-      const key = [o.name, o.free && o.kind !== "text" ? "" : o.def, o.color, o.visible, o.range, o.kind, o.free, o.when, o.kind === "boolean" && o.caption, this.readOnly].join();
+      const key = [o.name, o.free && o.kind !== "text" ? "" : o.def, o.color, o.visible, o.range, o.kind, o.free, o.when, isInput(o) && o.caption, this.readOnly].join();
       let r = this.#rows.get(o.id);
-      if (r && r.key !== key && r.el.querySelector(".edit")) this.#late = true; // not while somebody types in it
-      else if (!r || r.key !== key) {
+      if (r && (r.key !== key || this.#late) && r.el.querySelector(".edit")) {
+        this.#late = true; // not while somebody types in it
+        r.el.classList.toggle("off", !o.visible);
+        r.el.querySelector(".eye")!.setAttribute("aria-pressed", String(o.visible));
+      } else if (!r || r.key !== key) {
         const el = this.#row(o);
         if (r) r.el.replaceWith(el.el);
         this.#rows.set(o.id, (r = { ...el, key }));
@@ -1410,8 +1445,8 @@ export class GeoPen extends Base {
         else this.#act(() => this.#fig.select(new Uint32Array([o.id])));
       }
     });
-    const eye = h("button", { type: "button", class: "eye", disabled: this.readOnly, "aria-pressed": String(o.visible), "aria-label": `${this.#t(o.visible ? "hideObject" : "showObject")} ${o.name}`, "--c": o.color, title: o.when && `${this.#t("when")} ${o.when}`,
-      click: () => this.#act(() => this.#fig.style(new Uint32Array([o.id]), `{"visible":${!o.visible}}`, true)) }, h("i"));
+    const eye = h("button", { type: "button", class: "eye", disabled: this.readOnly, "aria-pressed": String(o.visible), "aria-label": `${this.#t("showObject")} ${o.name}`, "--c": o.color, title: o.when && `${this.#t("when")} ${o.when}`,
+      click: () => this.#act(() => this.#fig.style(new Uint32Array([o.id]), `{"visible":${!this.#nameOf(o.id)?.visible}}`, true)) }, h("i"));
     const more = h("button", { type: "button", class: "b", style: "width:34px;height:34px", "aria-label": `${this.#t("menu")} ${o.name}`, click: (e: Event) => this.#objectMenu(o.id, e.currentTarget as Element) }, icon("more"));
     const el = h("div", { class: "row" + (o.visible ? "" : " off"), role: "listitem", contextmenu: (e: MouseEvent) => {
       e.preventDefault();
@@ -1442,14 +1477,14 @@ export class GeoPen extends Base {
   #range(o: ObjectInfo): HTMLInputElement {
     const [min, max, step] = o.range!;
     let fresh = true;
-    const input = h("input", { type: "range", min, max, step: "any", "aria-label": o.name });
+    const input = h("input", { type: "range", min, max, step: "any", "aria-label": o.caption || o.name });
+    const fit = (v: number) => Number(Math.min(+input.max, Math.max(+input.min, v)).toPrecision(12));
     slide(input, o);
     input.addEventListener("input", () => {
       // One undo step for the whole movement.
       if (fresh) this.#fig.mark();
       fresh = false;
-      const v = Math.min(max, Math.max(min, min + Math.round((+input.value - min) / step) * step));
-      this.#act(() => this.#fig.set(o.id, Number(v.toPrecision(12)), 0, 0, false));
+      this.#act(() => this.#fig.set(o.id, fit(min + Math.round((+input.value - min) / step) * step), 0, 0, false));
     });
     input.addEventListener("change", () => {
       fresh = true;
@@ -1461,7 +1496,7 @@ export class GeoPen extends Base {
       e.preventDefault();
       e.stopPropagation();
       const now = this.#fig.numbers(o.id)?.[0] ?? 0;
-      this.#act(() => this.#fig.set(o.id, Number(Math.min(max, Math.max(min, now + d * step)).toPrecision(12)), 0, 0, true));
+      this.#act(() => this.#fig.set(o.id, fit(now + d * step), 0, 0, true));
     });
     return input;
   }
@@ -1469,10 +1504,10 @@ export class GeoPen extends Base {
   #showSliders(): void {
     const box = this.#ui.sliders;
     const list = this.#ui.panel.hidden ? this.#objects.filter((o) => o.free && (o.range || o.on !== undefined) && o.visible) : [];
-    const key = JSON.stringify(list.map((o) => [o.id, o.name, o.range, o.on !== undefined && o.caption]));
+    const key = JSON.stringify(list.map((o) => [o.id, o.name, o.range, o.caption]));
     if (box.dataset["key"] !== key) {
       box.dataset["key"] = key;
-      box.replaceChildren(...list.map((o) => o.on !== undefined ? this.#check(o) : h("label", {}, h("span", {}, ...rich(o.name), " = ", h("span", { class: "now" })), this.#range(o))));
+      box.replaceChildren(...list.map((o) => o.on !== undefined ? this.#check(o) : h("label", {}, h("span", {}, ...(o.caption ? [o.caption] : rich(o.name)), " = ", h("span", { class: "now" })), this.#range(o))));
     }
     // The inputs stay, so that a movement or the focus is not lost.
     list.forEach((o, n) => {
@@ -1503,7 +1538,7 @@ export class GeoPen extends Base {
       if (!open) return;
       if (input.value.trim() === o.def) return end();
       try {
-        this.#try(() => this.#fig.redefine(id, input.value));
+        this.#try(() => this.#fig.redefine(id, point(input.value)));
         end();
       } catch (e) {
         err.textContent = (e as Error).message;
@@ -1548,13 +1583,13 @@ export class GeoPen extends Base {
     this.#menu(at, [
       { label: h("b", {}, `${t("k." + o.kind)} `, ...rich(o.name)) },
       ...(this.readOnly ? [] : [
-        { label: t("showLabel"), on: lab, run: style({ label: lab ? "none" : "name" }) },
+        ...(isInput(o) || o.kind === "text" ? [] : [{ label: t("showLabel"), on: lab, run: style({ label: lab ? "none" : "name" }) }]),
         { label: t("showObject"), on: o.visible, run: style({ visible: !o.visible }) },
-        ...(o.movable || o.fixed ? [{ label: t("fixed"), on: o.fixed, run: style({ fixed: !o.fixed }) }] : []),
+        ...((o.movable || o.fixed) && !isInput(o) ? [{ label: t("fixed"), on: o.fixed, run: style({ fixed: !o.fixed }) }] : []),
         ...(canTrace(o) ? [{ label: t("trace"), on: o.trace, run: style({ trace: !o.trace }) }] : []),
         null,
         { label: t("rename") + "…", run: () => this.#form(t("rename"), [{ key: "v", value: o.name }], ({ v }) => this.#try(() => this.#fig.rename(id, v!))) },
-        { label: t("redefine") + "…", run: () => this.#form(t("redefine"), [{ key: "v", value: o.def }], ({ v }) => this.#try(() => this.#fig.redefine(id, v!))) },
+        { label: t("redefine") + "…", run: () => this.#form(t("redefine"), [{ key: "v", value: o.def }], ({ v }) => this.#try(() => this.#fig.redefine(id, point(v!)))) },
         { label: t("properties"), run: () => {
           this.#styleOpen = true;
           this.#showCard();
@@ -1566,7 +1601,7 @@ export class GeoPen extends Base {
           this.#act(() => this.#fig.select(new Uint32Array(ids)));
         } }] : []),
         null,
-        { label: t("copyIt"), run: () => void copy((clip = this.#fig.copy(new Uint32Array(ids)))) },
+        { label: t("copyIt"), run: () => void copy((clip = this.#fig.copy(new Uint32Array(ids))), this.#ui.root) },
         { label: t("duplicate"), run: () => this.#paste(this.#fig.copy(new Uint32Array(ids))) },
         { label: t("delete2"), run: () => this.#act(() => this.#fig.delete(new Uint32Array(ids))) },
       ]),
@@ -1628,7 +1663,7 @@ export class GeoPen extends Base {
       }
       return box;
     };
-    const has = (f: (o: ObjectInfo) => boolean) => list.some(f);
+    const has = (f: (o: ObjectInfo) => boolean) => list.some((o) => !isInput(o) && f(o));
     const area = (k: ObjectInfo) => ["polygon", "circle", "arc", "conic", "plane", "sphere", "solid", "angle", "curve"].includes(k.kind);
     const custom = h("input", { type: "color", "aria-label": t("color"), input: () => set({ color: custom.value }, true), change: () => (fresh = true) });
     custom.value = o.color;
@@ -1674,16 +1709,16 @@ export class GeoPen extends Base {
       colors,
       has((k) => k.kind === "point") && field("size", range("size", 2, 12, 0.5)),
       has((k) => k.kind === "text") && !has((k) => k.kind === "point") && field("textSize", range("size", 2, 16, 0.5)),
-      has((k) => !["point", "text", "number", "boolean"].includes(k.kind)) && field("width", range("width", 0.5, 8, 0.5)),
+      has((k) => !["point", "text", "number"].includes(k.kind)) && field("width", range("width", 0.5, 8, 0.5)),
       has(area) && field("fill", range("fill", 0, 1, 0.05)),
-      has((k) => !["point", "text", "number", "boolean", "angle"].includes(k.kind)) && field("dash", seg("dash", [[0, "—", t("d.0")], [1, "- -", t("d.1")], [2, "···", t("d.2")]], o.dash)),
+      has((k) => !["point", "text", "number", "angle"].includes(k.kind)) && field("dash", seg("dash", [[0, "—", t("d.0")], [1, "- -", t("d.1")], [2, "···", t("d.2")]], o.dash)),
       has((k) => k.kind === "segment" || k.kind === "angle") && field("ticks", seg("ticks", [[0, "0"], [1, "1"], [2, "2"], [3, "3"]], o.ticks)),
-      o.kind !== "text" && o.kind !== "boolean" && field("showLabel", label),
+      o.kind !== "text" && !isInput(o) && field("showLabel", label),
       list.length === 1 && o.kind !== "text" && field("caption", caption),
       ...(list.length === 1 && o.range ? limits() : []),
-      has((k) => k.kind !== "boolean" && (k.movable || k.fixed)) && field("fixed", fixed),
+      has((k) => k.movable || k.fixed) && field("fixed", fixed),
       has(canTrace) && field("trace", trace),
-      has((k) => !["number", "boolean"].includes(k.kind)) && field("when", when), wrong,
+      has(() => true) && field("when", when), wrong,
     ];
     card.replaceChildren(...kids.filter((k): k is Node => !!k));
   }
@@ -1698,6 +1733,7 @@ export class GeoPen extends Base {
     const hits = show && word ? this.#forms.filter((f) => f.name.toLowerCase().startsWith(word)).slice(0, 14) : [];
     sugg.hidden = !hits.length;
     cmd.setAttribute("aria-expanded", String(!!hits.length));
+    cmd.removeAttribute("aria-activedescendant");
     sugg.replaceChildren(...hits.map((f) =>
       h("button", { type: "button", role: "option", tabindex: "-1", pointerdown: (e: Event) => e.preventDefault(), click: () => this.#complete(f.name, word!) },
         f.name, h("small", {}, ` (${f.args.split(",").map((a) => this.#argName(a)).join(", ")})`))));
@@ -1743,8 +1779,12 @@ export class GeoPen extends Base {
       e.preventDefault();
       if (!sugg.hidden) {
         opts[hot]?.classList.remove("hot");
-        const n = opts[(hot + d + opts.length) % opts.length]!;
+        // The first press upwards goes to the last one.
+        const n = opts[hot < 0 && d < 0 ? opts.length - 1 : (hot + d + opts.length) % opts.length]!;
         n.classList.add("hot");
+        // The focus stays in the field; this is how screen readers know what is chosen.
+        opts.forEach((o) => (o.id = o === n ? "hot" : "", o.setAttribute("aria-selected", String(o === n))));
+        cmd.setAttribute("aria-activedescendant", "hot");
         n.scrollIntoView({ block: "nearest" });
       } else {
         this.#back = Math.max(0, Math.min(this.#history.length, this.#back + d));
@@ -1783,6 +1823,7 @@ export class GeoPen extends Base {
     if (e.altKey) return;
     if (k === "Escape") {
       if (this.#close()) e.preventDefault(); // not the dialog of the page as well
+      else if (this.#cancel) e.preventDefault(), this.#cancel();
       else run(() => this.#fig.escape());
       return;
     }
@@ -1999,12 +2040,19 @@ const spot = (e: MouseEvent): [number, number] => {
   const k = zoomOf(e.currentTarget as Element);
   return [e.offsetX / k, e.offsetY / k];
 };
+/** Many languages write 2,5 for 2.5. */
+const point = (s: string): string => s.replace(/^(\s*-?\d+),(\d+\s*°?\s*)$/, "$1.$2");
 /** Puts a slider where its number is. */
 const slide = (i: HTMLInputElement, o: ObjectInfo): void => {
+  // A number may be outside of its range, as in `r = 20`. It must not jump as soon as somebody touches the slider.
+  if (o.num! > +i.max) i.max = String(o.num);
+  if (o.num! < +i.min) i.min = String(o.num);
   if (Number(i.value) !== o.num) i.value = String(o.num);
   i.setAttribute("aria-valuetext", o.value);
 };
-const canTrace = (o: ObjectInfo): boolean => !["number", "boolean", "text", "plane", "solid"].includes(o.kind);
+/** Sliders and check boxes are not drawn, so most of the style means nothing for them. */
+const isInput = (o: ObjectInfo): boolean => o.num !== undefined || o.on !== undefined;
+const canTrace = (o: ObjectInfo): boolean => !isInput(o) && !["number", "text", "plane", "solid"].includes(o.kind);
 
 /** Lines and `;` separate commands, except inside brackets and quotes. `//` starts a comment. */
 export function splitCommands(text: string): string[] {

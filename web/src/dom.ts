@@ -30,7 +30,8 @@ export function saveFile(name: string, data: Blob): void {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-export async function copy(text: string): Promise<boolean> {
+/** `near`: a place in the page that can have the focus. Behind an open dialog, nothing can. */
+export async function copy(text: string, near: Element): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
     return true;
@@ -38,10 +39,13 @@ export async function copy(text: string): Promise<boolean> {
     // Frames without clipboard permission still allow the old way.
     const t = h("textarea", { style: "position:fixed;opacity:0" });
     t.value = text;
-    document.body.append(t);
+    const root = near.getRootNode() as ShadowRoot;
+    const before = root.activeElement as HTMLElement | null;
+    near.append(t);
     t.select();
-    const ok = document.execCommand("copy");
+    const ok = root.activeElement === t && document.execCommand("copy");
     t.remove();
+    before?.focus({ preventScroll: true });
     return ok;
   }
 }
