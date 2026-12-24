@@ -260,7 +260,7 @@ impl View3 {
     }
 
     pub fn render(&self, sc: &Scene, out: &mut DrawList) {
-        let shown: Vec<_> = sc.doc.iter().filter(|(n, v)| n.style.visible && v.is_defined()).collect();
+        let shown: Vec<_> = sc.doc.iter().filter(|(n, v)| sc.doc.is_shown(n) && v.is_defined()).collect();
         let reach = self.reach(sc.doc);
         let eps = 1e-7 * (reach.1 + reach.0.mag() * 1e-3);
 
@@ -815,7 +815,7 @@ impl View3 {
         let reach = self.reach(doc);
         let ray = self.ray(s);
         let mut out: Vec<Hit> = vec![];
-        for (n, v) in doc.iter().filter(|(n, v)| n.style.visible && v.is_defined()) {
+        for (n, v) in doc.iter().filter(|(n, v)| doc.is_shown(n) && v.is_defined()) {
             let r = tol * 0.65 + n.style.width as f64 / 2.0;
             let hit = |rank: u8, d: f64, at: V3, part: Option<(Op, u32)>| Hit { id: n.id, rank, d, at, depth: self.depth(at), part };
             let curve = |p: Option<V3>, part: Option<(Op, u32)>| {
@@ -898,7 +898,7 @@ impl View3 {
 
     /// Point or measurement whose label is under the pointer.
     pub fn label_at(&self, doc: &Doc, set: &Settings, s: P2) -> Option<(u32, [f32; 2])> {
-        let mut all: Vec<_> = doc.iter().filter(|(n, v)| n.style.visible && n.kind != Kind::Text && v.is_defined()).collect();
+        let mut all: Vec<_> = doc.iter().filter(|(n, v)| doc.is_shown(n) && n.kind != Kind::Text && v.is_defined()).collect();
         let strokes = Strokes::new(self, &self.axis_lines(set), all.iter().copied());
         all.reverse();
         all.iter().find_map(|(n, v)| {

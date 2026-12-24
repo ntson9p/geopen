@@ -21,7 +21,7 @@ const FUNCS: &[(&str, Func, usize)] = &[
 
 /// Names that objects cannot have.
 pub fn reserved(name: &str) -> bool {
-    matches!(name, "pi" | "π" | "e" | "x" | "y" | "z" | "xy" | "yz" | "xz") || FUNCS.iter().any(|f| f.0 == name)
+    matches!(name, "true" | "false" | "pi" | "π" | "e" | "x" | "y" | "z" | "xy" | "yz" | "xz") || FUNCS.iter().any(|f| f.0 == name)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +34,9 @@ pub enum Expr {
     /// Coordinates `x`, `y`, `z` in an equation
     Var(u8),
     Neg(Box<Expr>),
+    Bool(bool),
+    Not(Box<Expr>),
+    /// `+ - * / ^`, comparisons `< > ≤ ≥ ≡ ≠` (`≡` is written `==`) and `∧ ∨`
     Bin(char, Box<Expr>, Box<Expr>),
     Fn(Func, Vec<Expr>),
     Tuple(Vec<Expr>),
@@ -67,7 +70,7 @@ impl Expr {
                     out.push(*i);
                 }
             }
-            Expr::Deg(a) | Expr::Neg(a) => a.deps(out),
+            Expr::Deg(a) | Expr::Neg(a) | Expr::Not(a) => a.deps(out),
             Expr::Bin(_, a, b) => {
                 a.deps(out);
                 b.deps(out);
@@ -81,7 +84,7 @@ impl Expr {
     pub fn rename(&mut self, f: &impl Fn(Id) -> Id) {
         match self {
             Expr::Ref(i) => *i = f(*i),
-            Expr::Deg(a) | Expr::Neg(a) => a.rename(f),
+            Expr::Deg(a) | Expr::Neg(a) | Expr::Not(a) => a.rename(f),
             Expr::Bin(_, a, b) => {
                 a.rename(f);
                 b.rename(f);
@@ -94,7 +97,7 @@ impl Expr {
     pub fn has_vars(&self) -> bool {
         match self {
             Expr::Var(_) => true,
-            Expr::Deg(a) | Expr::Neg(a) => a.has_vars(),
+            Expr::Deg(a) | Expr::Neg(a) | Expr::Not(a) => a.has_vars(),
             Expr::Bin(_, a, b) => a.has_vars() || b.has_vars(),
             Expr::Fn(_, v) | Expr::Tuple(v) | Expr::Cmd(_, _, v) => v.iter().any(Expr::has_vars),
             _ => false,
@@ -104,7 +107,7 @@ impl Expr {
     /// Picks solution 1 for commands that were written without a solution index.
     pub fn first_solution(&mut self, s: &dyn Scope) {
         match self {
-            Expr::Deg(a) | Expr::Neg(a) => a.first_solution(s),
+            Expr::Deg(a) | Expr::Neg(a) | Expr::Not(a) => a.first_solution(s),
             Expr::Bin(_, a, b) => {
                 a.first_solution(s);
                 b.first_solution(s);
@@ -129,6 +132,11 @@ impl Expr {
         Ok(match self {
             Expr::Num(_) | Expr::Pi | Expr::E | Expr::Var(_) => K::Num,
             Expr::Deg(_) => K::Angle,
+            Expr::Bool(_) => K::Bool,
+            Expr::Not(a) => match a.kind(s)? {
+                K::Bool => K::Bool,
+                k => return err("type", format!("! {}", k.name())),
+            },
             Expr::Ref(i) => s.kind(*i),
             Expr::Neg(a) => match a.kind(s)? {
                 k if vecs(k) || nums(k) => k,
@@ -137,6 +145,20 @@ impl Expr {
             Expr::Bin(op, a, b) => {
                 let (x, y) = (a.kind(s)?, b.kind(s)?);
                 match op {
+                    '∧' | '∨' if x == K::Bool && y == K::Bool => K::Bool,
+                    '<' | '>' | '≤' | '≥' | '≡' | '≠' if nums(x) && nums(y) => {
+                        // `α > 30` instead of `α > 30°` would compare with 30 radians.
+                        for (k, e) in [(x, b), (y, a)] {
+                            if let (K::Angle, Expr::Num(v)) = (k, &**e)
+                                && *v != 0.0
+                            {
+                                return err("type", format!("{} {} {}?", x.name(), shown_op(*op), if k == x { format!("{v}°") } else { y.name().into() }));
+                            }
+                        }
+                        K::Bool
+                    }
+                    '≡' | '≠' if vecs(x) && x == y || x == K::Bool && y == K::Bool => K::Bool,
+                    '<' | '>' | '≤' | '≥' | '≡' | '≠' | '∧' | '∨' => return err("type", format!("{} {} {}", x.name(), shown_op(*op), y.name())),
                     '+' | '-' if x == K::Point && y == K::Point && *op == '-' => K::Vector,
                     '+' | '-' if vecs(x) && vecs(y) => {
                         if x == K::Point || y == K::Point { K::Point } else { K::Vector }
@@ -198,6 +220,11 @@ impl Expr {
             Expr::Pi => n(PI),
             Expr::E => n(std::f64::consts::E),
             Expr::Var(i) => n([at.x, at.y, at.z][*i as usize]),
+            Expr::Bool(b) => Some(Value::Bool(*b)),
+            Expr::Not(a) => match a.calc(s, at)? {
+                Value::Bool(b) => Some(Value::Bool(!b)),
+                _ => None,
+            },
             Expr::Ref(i) => Some(s.value(*i).clone()).filter(Value::is_defined),
             Expr::Neg(a) => match a.calc(s, at)? {
                 Value::Num(k) => Some(Value::Num(Num { v: -k.v, at: None, ..k })),
@@ -206,6 +233,48 @@ impl Expr {
                 Value::Vector { at, v } => Some(Value::Vector { at, v: -v }),
                 _ => None,
             },
+            Expr::Bin(op @ ('∧' | '∨'), a, b) => {
+                let side = |e: &Expr| if let Some(Value::Bool(b)) = e.calc(s, at) { Some(b) } else { None };
+                // One side can be enough: `false ∧ ?` is false.
+                let strong = *op == '∨';
+                match (side(a), side(b)) {
+                    (Some(x), _) | (_, Some(x)) if x == strong => Some(Value::Bool(strong)),
+                    (Some(_), Some(_)) => Some(Value::Bool(!strong)),
+                    _ => None,
+                }
+            }
+            Expr::Bin(op @ ('<' | '>' | '≤' | '≥' | '≡' | '≠'), a, b) => {
+                let (x, y) = (a.calc(s, at)?, b.calc(s, at)?);
+                let real = |v: &Value| match v {
+                    Value::Num(n) => Some(n.v),
+                    Value::Angle(a) => Some(a.v),
+                    _ => None,
+                };
+                // Rounding errors do not count: 0.1 + 0.2 is 0.3.
+                let same = |x: f64, y: f64| (x - y).abs() <= 1e-10 * x.abs().max(y.abs()).max(1.0);
+                let place = |v: &Value| match v {
+                    Value::Point(p) => Some(*p),
+                    Value::Vector { v, .. } => Some(*v),
+                    _ => None,
+                };
+                let (order, eq) = if let (Some(x), Some(y)) = (real(&x), real(&y)) {
+                    (x < y, same(x, y))
+                } else if let (Some(p), Some(q)) = (place(&x), place(&y)) {
+                    (false, same(p.x, q.x) && same(p.y, q.y) && same(p.z, q.z))
+                } else if let (Value::Bool(x), Value::Bool(y)) = (&x, &y) {
+                    (false, x == y)
+                } else {
+                    return None;
+                };
+                Some(Value::Bool(match op {
+                    '<' => order && !eq,
+                    '>' => !order && !eq,
+                    '≤' => order || eq,
+                    '≥' => !order || eq,
+                    '≡' => eq,
+                    _ => !eq,
+                }))
+            }
             Expr::Bin(op, a, b) => {
                 enum T { N(f64, bool), V(V3, bool) }
                 let split = |v: Value| match v {
@@ -384,19 +453,24 @@ impl Expr {
         };
         let list = |v: &[Expr]| v.iter().map(|e| e.show(s)).collect::<Vec<_>>().join(", ");
         match self {
-            Expr::Num(v) => (show_num(*v), if *v < 0.0 { 1 } else { 9 }),
+            Expr::Num(v) => (show_num(*v), if *v < 0.0 { 4 } else { 9 }),
             Expr::Deg(e) => (format!("{}°", wrap(e, 9)), 8),
             Expr::Pi => ("pi".into(), 9),
             Expr::E => ("e".into(), 9),
             Expr::Var(i) => (["x", "y", "z"][*i as usize].into(), 9),
             Expr::Ref(i) => (s.name(*i).into(), 9),
-            Expr::Neg(e) => (format!("-{}", wrap(e, 3)), 1),
+            Expr::Neg(e) => (format!("-{}", wrap(e, 6)), 4),
+            Expr::Bool(b) => (b.to_string(), 9),
+            Expr::Not(e) => (format!("!{}", wrap(e, 9)), 9),
             Expr::Bin(op, a, b) => match op {
-                '+' => (format!("{} + {}", wrap(a, 1), wrap(b, 2)), 1),
-                '-' => (format!("{} - {}", wrap(a, 1), wrap(b, 2)), 1),
-                '*' => (format!("{} * {}", wrap(a, 2), wrap(b, 3)), 2),
-                '/' => (format!("{} / {}", wrap(a, 2), wrap(b, 3)), 2),
-                _ => (format!("{}^{}", wrap(a, 8), wrap(b, 4)), 4),
+                '∨' => (format!("{} || {}", wrap(a, 1), wrap(b, 2)), 1),
+                '∧' => (format!("{} && {}", wrap(a, 2), wrap(b, 3)), 2),
+                '<' | '>' | '≤' | '≥' | '≡' | '≠' => (format!("{} {} {}", wrap(a, 4), shown_op(*op), wrap(b, 4)), 3),
+                '+' => (format!("{} + {}", wrap(a, 4), wrap(b, 5)), 4),
+                '-' => (format!("{} - {}", wrap(a, 4), wrap(b, 5)), 4),
+                '*' => (format!("{} * {}", wrap(a, 5), wrap(b, 6)), 5),
+                '/' => (format!("{} / {}", wrap(a, 5), wrap(b, 6)), 5),
+                _ => (format!("{}^{}", wrap(a, 8), wrap(b, 7)), 7),
             },
             Expr::Fn(f, v) => {
                 let n = FUNCS.iter().find(|x| x.1 == *f).map_or("", |x| x.0);
@@ -405,6 +479,20 @@ impl Expr {
             Expr::Tuple(v) => (format!("({})", list(v)), 9),
             Expr::Cmd(op, _, v) => (show_cmd(*op, v, s), 9),
         }
+    }
+}
+
+/// How a comparison is written.
+fn shown_op(op: char) -> &'static str {
+    match op {
+        '<' => "<",
+        '>' => ">",
+        '≤' => "<=",
+        '≥' => ">=",
+        '≡' => "==",
+        '≠' => "!=",
+        '∧' => "&&",
+        _ => "||",
     }
 }
 
@@ -532,6 +620,12 @@ fn lex(src: &str) -> Result<Vec<Tok>, Error> {
             }
             i += 1;
             out.push(Tok::Str(s));
+        } else if let Some((_, sym)) = [("<=", '≤'), (">=", '≥'), ("==", '≡'), ("!=", '≠'), ("<>", '≠'), ("&&", '∧'), ("||", '∨')]
+            .iter()
+            .find(|(t, _)| t.chars().eq(c[i..].iter().copied().take(2)))
+        {
+            out.push(Tok::Sym(*sym));
+            i += 2;
         } else {
             out.push(Tok::Sym(match ch {
                 '−' | '–' => '-',
@@ -544,6 +638,8 @@ fn lex(src: &str) -> Result<Vec<Tok>, Error> {
                     continue;
                 }
                 '+' | '-' | '*' | '/' | '^' | '(' | ')' | ',' | ';' | '=' | ':' | '°' => ch,
+                '<' | '>' | '≤' | '≥' | '≠' | '∧' | '∨' | '!' => ch,
+                '¬' => '!',
                 _ => return err("syntax", ch),
             }));
             i += 1;
@@ -636,7 +732,7 @@ pub fn parse(src: &str, s: &dyn Scope) -> Result<(Option<String>, Stmt), Error> 
         p.i += 1;
         return if p.peek() == &Tok::End { Ok((name, Stmt::Text(t))) } else { err("syntax", t) };
     }
-    let e = p.expr()?;
+    let e = p.logic()?;
     if p.eat('=') {
         let r = p.expr()?;
         p.end()?;
@@ -647,6 +743,24 @@ pub fn parse(src: &str, s: &dyn Scope) -> Result<(Option<String>, Stmt), Error> 
         return err("equation", src);
     }
     Ok((name, Stmt::Expr(e)))
+}
+
+/// Reads a condition such as `a > 2 && b`. A single `=` compares here as well.
+pub fn parse_condition(src: &str, s: &dyn Scope) -> Result<Expr, Error> {
+    if src.len() > 100_000 {
+        return err("syntax", "too long");
+    }
+    let t = lex(src)?.into_iter().map(|t| if t == Tok::Sym('=') { Tok::Sym('≡') } else { t }).collect();
+    let mut p = Parser { t, i: 0, s, depth: 0, high: 0 };
+    let mut e = p.logic()?;
+    p.end()?;
+    match e.kind(s)? {
+        Kind::Bool if !e.has_vars() => {
+            e.first_solution(s);
+            Ok(e)
+        }
+        k => err("condition", if e.has_vars() { src } else { k.name() }),
+    }
 }
 
 impl Parser<'_> {
@@ -669,6 +783,46 @@ impl Parser<'_> {
             Tok::Str(s) => err("syntax", s.clone()),
             Tok::Sym(c) => err("syntax", *c),
         }
+    }
+
+    /// Conditions: `||` binds less than `&&`, and that less than comparisons.
+    fn logic(&mut self) -> Result<Expr, Error> {
+        let mut a = self.all()?;
+        while self.eat('∨') {
+            let high = self.high;
+            a = Expr::Bin('∨', Box::new(a), Box::new(self.all()?));
+            self.grow(high)?;
+        }
+        Ok(a)
+    }
+    fn all(&mut self) -> Result<Expr, Error> {
+        let mut a = self.compare()?;
+        while self.eat('∧') {
+            let high = self.high;
+            a = Expr::Bin('∧', Box::new(a), Box::new(self.compare()?));
+            self.grow(high)?;
+        }
+        Ok(a)
+    }
+    fn compare(&mut self) -> Result<Expr, Error> {
+        let mut left = self.expr()?;
+        let mut out: Option<Expr> = None;
+        // `0 < a < 2` means both.
+        while let Some(op) = ['<', '>', '≤', '≥', '≡', '≠'].into_iter().find(|&c| self.eat(c)) {
+            let high = self.high;
+            let right = self.expr()?;
+            let c = Expr::Bin(op, Box::new(left), Box::new(right.clone()));
+            left = right;
+            self.grow(high)?;
+            out = Some(match out {
+                None => c,
+                Some(o) => {
+                    self.grow(0)?;
+                    Expr::Bin('∧', Box::new(o), Box::new(c))
+                }
+            });
+        }
+        Ok(out.unwrap_or(left))
     }
 
     fn expr(&mut self) -> Result<Expr, Error> {
@@ -763,7 +917,7 @@ impl Parser<'_> {
             return Ok(v);
         }
         loop {
-            v.push(self.expr()?);
+            v.push(self.logic()?);
             self.grow(high)?;
             high = self.high - 1;
             if !(self.eat(',') || self.eat(';')) {
@@ -788,6 +942,16 @@ impl Parser<'_> {
                 }
             }
             Tok::Name(n) => self.named(n),
+            Tok::Sym('!') => {
+                self.depth += 1;
+                if self.depth > 60 {
+                    return err("syntax", "too deep");
+                }
+                let e = self.atom()?;
+                self.depth -= 1;
+                self.grow(0)?;
+                Ok(Expr::Not(Box::new(e)))
+            }
             Tok::End => err("syntax", "…"),
             Tok::Sym(c) => err("syntax", c),
             Tok::Str(s) => err("syntax", s),
@@ -831,6 +995,8 @@ impl Parser<'_> {
             return Ok(Expr::Ref(i));
         }
         match n.as_str() {
+            "true" => Ok(Expr::Bool(true)),
+            "false" => Ok(Expr::Bool(false)),
             "pi" | "π" => Ok(Expr::Pi),
             "e" => Ok(Expr::E),
             "x" => Ok(Expr::Var(0)),

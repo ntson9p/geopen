@@ -3,13 +3,17 @@ import { copy, h, rich, saveFile } from "./dom";
 import { LANGS, pickLang, translator, type T } from "./i18n";
 import { icon } from "./icons";
 import { CSS } from "./style";
-import { FLAT, SPACE, parseTools, type Group } from "./tools";
+import { FLAT, FORMS, SPACE, parseTools, type Group } from "./tools";
 import { Figure, commandForms, load, restart } from "./wasm";
 
 /** What the kernel reports about an object. */
 export type ObjectInfo = {
   id: number; name: string; kind: string; def: string; value: string; defined: boolean; free: boolean; movable: boolean;
   num?: number; range?: [number, number, number]; owner?: number;
+  /** For `boolean` */
+  on?: boolean;
+  /** Condition for showing the object */
+  when?: string;
   color: string; fill: number; width: number; size: number; dash: number; visible: boolean;
   label: "none" | "name" | "value" | "both" | "caption"; caption: string; fixed: boolean; ticks: number; trace: boolean;
 };
@@ -446,25 +450,31 @@ export class GeoPen extends Base {
     return ids.flatMap((i) => this.#objects.find((o) => o.id === i)?.name ?? []);
   }
   /** Coordinates of a point or vector, the number, or the angle in radians. */
-  value(name: string): number | number[] | undefined {
+  value(name: string): number | boolean | number[] | undefined {
     const id = this.#fig.find(name);
     const v = id === undefined ? undefined : this.#fig.numbers(id);
+    if (v && this.#objects.find((o) => o.id === id)?.kind === "boolean") return !!v[0];
     return v && (v.length === 1 ? v[0] : [...v]);
   }
   /** Moves a free point or changes a free number. */
-  set(name: string, value: number | readonly number[]): boolean {
+  set(name: string, value: number | boolean | readonly number[]): boolean {
     const id = this.#fig.find(name);
     if (id === undefined) return false;
-    const [x = 0, y = 0, z = 0] = typeof value === "number" ? [value] : value;
+    const [x = 0, y = 0, z = 0] = typeof value === "object" ? value : [Number(value)];
     const ok = !!this.#guard(() => this.#fig.set(id, x, y, z, true));
     this.#sync();
     return ok;
   }
   /** Changes the look: `{ color: "#c62828", fill: 0.3, visible: false, label: "value" … }`. */
-  setStyle(names: string | readonly string[], patch: Partial<Pick<ObjectInfo, "color" | "fill" | "width" | "size" | "dash" | "visible" | "label" | "caption" | "fixed" | "ticks" | "trace" | "range">>): void {
-    const ids = [names].flat().flatMap((n) => this.#fig.find(n as string) ?? []);
-    this.#fig.style(new Uint32Array(ids), JSON.stringify(patch), true);
-    this.#sync();
+  setStyle(names: string | readonly string[], patch: Partial<Pick<ObjectInfo, "color" | "fill" | "width" | "size" | "dash" | "visible" | "label" | "caption" | "fixed" | "ticks" | "trace" | "range" | "when">>): void {
+    const ids = new Uint32Array([names].flat().flatMap((n) => this.#fig.find(n as string) ?? []));
+    const { when, ...look } = patch;
+    try {
+      if (when !== undefined) this.#free(() => this.#try(() => this.#fig.when(ids, when, true)));
+      if (when === undefined || Object.keys(look).length) this.#fig.style(ids, JSON.stringify(look), when === undefined);
+    } finally {
+      this.#sync();
+    }
   }
   select(names: readonly string[]): void {
     this.#fig.select(new Uint32Array(names.flatMap((n) => this.#fig.find(n) ?? [])));
@@ -848,16 +858,16 @@ export class GeoPen extends Base {
     const again = this.#pop?.from === b;
     this.#close();
     const tool = (b as HTMLElement).dataset["tool"]!;
-    if (tool !== "slider") this.tool = tool;
-    else if (g.tools.length < 2) return this.#newSlider();
+    if (!FORMS.includes(tool)) this.tool = tool;
+    else if (g.tools.length < 2) return this.#newForm(tool);
     if (g.tools.length < 2 || again) return;
     this.#menu(b, g.tools.map((t) => ({
       icon: t, label: this.#t(t).split("|")[0]!, on: this.tool === t,
       run: () => {
         this.#chosen[g.id] = t;
-        if (t === "slider") {
+        if (FORMS.includes(t)) {
           this.#showTools();
-          this.#newSlider();
+          this.#newForm(t);
         } else {
           this.tool = t;
           this.#focus();
@@ -1013,6 +1023,7 @@ export class GeoPen extends Base {
     const inputs = fields.map((f) => {
       const el = f.long ? h("textarea", { rows: 3, "aria-label": f.label ?? title }) : h("input", { type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: "false", "aria-label": f.label ?? title });
       el.value = f.value;
+      if (fields.length === 1 && f.label) el.placeholder = f.label;
       return el;
     });
     const go = () => {
@@ -1064,6 +1075,23 @@ export class GeoPen extends Base {
         this.#fig.escape();
         this.#sync();
       });
+  }
+  #newForm(tool: string): void {
+    if (tool === "checkbox") this.#newCheck();
+    else this.#newSlider();
+  }
+  /** A box that shows and hides the selected objects */
+  #newCheck(): void {
+    const t = this.#t;
+    const list = this.#state!.selected.flatMap((i) => this.#nameOf(i) ?? []).filter((o) => o.kind !== "boolean");
+    this.#form(t("checkbox").split("|")[0]!, [{ key: "caption", label: t("caption"), value: "" }], ({ caption }) => {
+      const [id] = this.#try(() => this.#fig.command("true"));
+      this.#fig.style(new Uint32Array([id!]), JSON.stringify({ caption: caption!.trim() }), false);
+      this.#touch(OBJECTS);
+      const name = this.#nameOf(id!)!.name;
+      // Conditions that exist stay.
+      for (const o of list) this.#try(() => this.#fig.when(new Uint32Array([o.id]), o.when ? `(${o.when}) && ${name}` : name, false));
+    }, list.length ? t("checkbox.for", { d: list.map((o) => o.name).join(", ") }) : t("checkbox.none"));
   }
   #newSlider(): void {
     const t = this.#t;
@@ -1268,7 +1296,7 @@ export class GeoPen extends Base {
     }
     let last: Element | null = null;
     for (const o of this.#objects) {
-      const key = [o.name, o.free && o.kind !== "text" ? "" : o.def, o.color, o.visible, o.range, o.kind, o.free, this.readOnly].join();
+      const key = [o.name, o.free && o.kind !== "text" ? "" : o.def, o.color, o.visible, o.range, o.kind, o.free, o.when, o.kind === "boolean" && o.caption, this.readOnly].join();
       let r = this.#rows.get(o.id);
       if (!r || r.key !== key) {
         const el = this.#row(o);
@@ -1294,6 +1322,10 @@ export class GeoPen extends Base {
         o.num = this.#fig.numbers(o.id)?.[0] ?? o.num;
         if (r.input) slide(r.input, o);
       }
+      if (o.on !== undefined) {
+        o.on = o.value === "true";
+        if (r.input) r.input.checked = o.on;
+      }
     });
     this.#showSliders();
   }
@@ -1315,13 +1347,18 @@ export class GeoPen extends Base {
         else this.#act(() => this.#fig.select(new Uint32Array([o.id])));
       }
     });
-    const eye = h("button", { type: "button", class: "eye", disabled: this.readOnly, "aria-pressed": String(o.visible), "aria-label": `${this.#t(o.visible ? "hideObject" : "showObject")} ${o.name}`, "--c": o.color,
+    const eye = h("button", { type: "button", class: "eye", disabled: this.readOnly, "aria-pressed": String(o.visible), "aria-label": `${this.#t(o.visible ? "hideObject" : "showObject")} ${o.name}`, "--c": o.color, title: o.when && `${this.#t("when")} ${o.when}`,
       click: () => this.#act(() => this.#fig.style(new Uint32Array([o.id]), `{"visible":${!o.visible}}`, true)) }, h("i"));
     const more = h("button", { type: "button", class: "b", style: "width:34px;height:34px", "aria-label": `${this.#t("menu")} ${o.name}`, click: (e: Event) => this.#objectMenu(o.id, e.currentTarget as Element) }, icon("more"));
     const el = h("div", { class: "row" + (o.visible ? "" : " off"), role: "listitem", contextmenu: (e: MouseEvent) => {
       e.preventDefault();
       this.#objectMenu(o.id, more);
     } }, eye, txt, more);
+    if (o.free && o.on !== undefined) {
+      const box = this.#check(o);
+      el.append(h("div", { class: "slide" }, box));
+      return { el, val, input: box.querySelector("input")! };
+    }
     if (!o.free || !o.range) return { el, val };
     const input = this.#range(o);
     const play = h("button", { type: "button", class: "b", click: () => this.#play(o.id, play) });
@@ -1332,6 +1369,12 @@ export class GeoPen extends Base {
   #showPlay(b: HTMLElement, on: boolean): void {
     b.replaceChildren(icon(on ? "pause" : "play"));
     b.setAttribute("aria-label", this.#t(on ? "pause" : "play"));
+  }
+  /** The box of an object that is true or false */
+  #check(o: ObjectInfo): HTMLLabelElement {
+    const input = h("input", { type: "checkbox", change: () => this.#act(() => this.#fig.set(o.id, Number(input.checked), 0, 0, true)) });
+    input.checked = !!o.on;
+    return h("label", { class: "tick" }, input, h("span", {}, ...(o.caption ? [o.caption] : rich(o.name))));
   }
   #range(o: ObjectInfo): HTMLInputElement {
     const [min, max, step] = o.range!;
@@ -1362,16 +1405,17 @@ export class GeoPen extends Base {
   /** Sliders over the drawing when there is no object list. */
   #showSliders(): void {
     const box = this.#ui.sliders;
-    const list = this.#ui.panel.hidden ? this.#objects.filter((o) => o.free && o.range && o.visible) : [];
-    const key = list.map((o) => [o.id, o.name, o.range].join()).join(";");
+    const list = this.#ui.panel.hidden ? this.#objects.filter((o) => o.free && (o.range || o.on !== undefined) && o.visible) : [];
+    const key = JSON.stringify(list.map((o) => [o.id, o.name, o.range, o.on !== undefined && o.caption]));
     if (box.dataset["key"] !== key) {
       box.dataset["key"] = key;
-      box.replaceChildren(...list.map((o) => h("label", {}, h("span", {}, ...rich(o.name), " = ", h("span", { class: "now" })), this.#range(o))));
+      box.replaceChildren(...list.map((o) => o.on !== undefined ? this.#check(o) : h("label", {}, h("span", {}, ...rich(o.name), " = ", h("span", { class: "now" })), this.#range(o))));
     }
     // The inputs stay, so that a movement or the focus is not lost.
     list.forEach((o, n) => {
       const el = box.children[n]!;
       const input = el.querySelector("input")!;
+      if (o.on !== undefined) return void (input.checked = o.on);
       el.querySelector(".now")!.textContent = o.value;
       slide(input, o);
     });
@@ -1469,7 +1513,7 @@ export class GeoPen extends Base {
     }
     const chosen = this.#state!.selected;
     const list = chosen.flatMap((i) => this.#nameOf(i) ?? []);
-    const key = JSON.stringify([this.#lang, list.map((o) => [o.id, o.name, o.color, o.fill, o.width, o.size, o.dash, o.label, o.caption, o.fixed, o.ticks, o.trace, o.range])]);
+    const key = JSON.stringify([this.#lang, list.map((o) => [o.id, o.name, o.color, o.fill, o.width, o.size, o.dash, o.label, o.caption, o.fixed, o.ticks, o.trace, o.range, o.when])]);
     card.hidden = false;
     card.style.right = "8px";
     card.style.top = "8px";
@@ -1527,6 +1571,19 @@ export class GeoPen extends Base {
     fixed.checked = o.fixed;
     const trace = h("input", { type: "checkbox", change: () => set({ trace: trace.checked }) });
     trace.checked = o.trace;
+    const wrong = h("div", { class: "err", role: "alert" });
+    const when = h("input", { type: "text", placeholder: "a > 2", spellcheck: "false", autocapitalize: "off", autocomplete: "off", change: () => {
+      wrong.textContent = "";
+      this.#styling = true;
+      try {
+        this.#try(() => this.#fig.when(new Uint32Array(chosen), when.value, true));
+      } catch (e) {
+        wrong.textContent = (e as Error).message;
+      }
+      this.#sync();
+      this.#styling = false;
+    } });
+    when.value = o.when ?? "";
     const limits = () => {
       const deg = o.kind === "angle" ? 180 / Math.PI : 1;
       const el = o.range!.map((v, i) => h("input", { type: "text", inputmode: "decimal", "aria-label": t(["min", "max", "step"][i]!), value: Number((v * deg).toPrecision(9)), change: () => {
@@ -1540,15 +1597,16 @@ export class GeoPen extends Base {
       colors,
       has((k) => k.kind === "point") && field("size", range("size", 2, 12, 0.5)),
       has((k) => k.kind === "text") && !has((k) => k.kind === "point") && field("textSize", range("size", 2, 16, 0.5)),
-      has((k) => !["point", "text", "number"].includes(k.kind)) && field("width", range("width", 0.5, 8, 0.5)),
+      has((k) => !["point", "text", "number", "boolean"].includes(k.kind)) && field("width", range("width", 0.5, 8, 0.5)),
       has(area) && field("fill", range("fill", 0, 1, 0.05)),
-      has((k) => !["point", "text", "number", "angle"].includes(k.kind)) && field("dash", seg("dash", [[0, "—"], [1, "- -"], [2, "···"]], o.dash)),
+      has((k) => !["point", "text", "number", "boolean", "angle"].includes(k.kind)) && field("dash", seg("dash", [[0, "—"], [1, "- -"], [2, "···"]], o.dash)),
       has((k) => k.kind === "segment" || k.kind === "angle") && field("ticks", seg("ticks", [[0, "0"], [1, "1"], [2, "2"], [3, "3"]], o.ticks)),
-      o.kind !== "text" && field("showLabel", label),
+      o.kind !== "text" && o.kind !== "boolean" && field("showLabel", label),
       list.length === 1 && o.kind !== "text" && field("caption", caption),
       ...(list.length === 1 && o.range ? limits() : []),
-      has((k) => k.movable || k.fixed) && field("fixed", fixed),
+      has((k) => k.kind !== "boolean" && (k.movable || k.fixed)) && field("fixed", fixed),
       has(canTrace) && field("trace", trace),
+      has((k) => !["number", "boolean"].includes(k.kind)) && field("when", when), wrong,
     ];
     card.replaceChildren(...kids.filter((k): k is Node => !!k));
   }
@@ -1568,7 +1626,7 @@ export class GeoPen extends Base {
         f.name, h("small", {}, ` (${f.args.split(",").map((a) => this.#argName(a)).join(", ")})`))));
   }
   #argName(a: string): string {
-    const k: Record<string, string> = { P: "point", L: "line", S: "segment", V: "vector", Pl: "plane", F: "plane", C: "circle", G: "polygon", Sphere: "sphere", Solid: "solid", N: "number", Path: "line", X: "" };
+    const k: Record<string, string> = { P: "point", L: "line", S: "segment", V: "vector", Pl: "plane", F: "plane", C: "circle", G: "polygon", Sphere: "sphere", Solid: "solid", N: "number", B: "boolean", Path: "line", X: "" };
     return a in k ? (k[a] ? this.#t("k." + k[a]).toLowerCase() : "…") : a;
   }
   #complete(name: string, word: string): void {
@@ -1861,7 +1919,7 @@ const slide = (i: HTMLInputElement, o: ObjectInfo): void => {
   if (Number(i.value) !== o.num) i.value = String(o.num);
   i.setAttribute("aria-valuetext", o.value);
 };
-const canTrace = (o: ObjectInfo): boolean => !["number", "text", "plane", "solid"].includes(o.kind);
+const canTrace = (o: ObjectInfo): boolean => !["number", "boolean", "text", "plane", "solid"].includes(o.kind);
 
 /** Lines and `;` separate commands, except inside brackets and quotes. `//` starts a comment. */
 export function splitCommands(text: string): string[] {

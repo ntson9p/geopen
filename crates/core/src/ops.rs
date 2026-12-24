@@ -8,6 +8,7 @@ use crate::value::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Num,
+    Bool,
     Text,
     Point,
     Vector,
@@ -29,6 +30,7 @@ impl Kind {
     pub fn name(self) -> &'static str {
         match self {
             Kind::Num => "number",
+            Kind::Bool => "boolean",
             Kind::Text => "text",
             Kind::Point => "point",
             Kind::Vector => "vector",
@@ -71,6 +73,8 @@ pub enum Ty {
     Solid,
     /// Number or angle
     N,
+    /// Condition
+    B,
     /// Something a point can move on
     Path,
     /// Anything that can be moved by a transformation
@@ -92,10 +96,11 @@ impl Ty {
             Ty::Sphere => k == K::Sphere,
             Ty::Solid => k == K::Solid,
             Ty::N => matches!(k, K::Num | K::Angle),
+            Ty::B => k == K::Bool,
             Ty::Path => {
                 Ty::L.accepts(k) || Ty::F.accepts(k) || matches!(k, K::Sphere | K::Solid)
             }
-            Ty::X => !matches!(k, K::Num | K::Angle),
+            Ty::X => !matches!(k, K::Num | K::Angle | K::Bool),
         }
     }
 }
@@ -122,7 +127,7 @@ ops! {
     CutPP, CutPS, CutSS, Section, SectionSphere,
     Prism, PrismH, Pyramid, PyramidH, Cube, Tetra, Octa, Cone, ConeH, ConeR, Cylinder, CylinderH, CylinderR,
     SphereP, SphereR, Sphere4, Circumsphere, Insphere,
-    Distance, Length, Perimeter, Area, Volume, Slope, Radius, Angle3, Reflex3, AngleLL, AngleLF, AngleFF,
+    If, Distance, Length, Perimeter, Area, Volume, Slope, Radius, Angle3, Reflex3, AngleLL, AngleLF, AngleFF,
     MirrorL, MirrorP, MirrorPl, Invert, Rotate, RotateAxis, Translate, Translate2, Dilate,
     Locus, Polyline, Net,
 }
@@ -264,6 +269,8 @@ pub static CMDS: &[Cmd] = cmds! {
     "Area" Area(F) Num;
     "Area" Area(Sphere) Num;
     "Area" Area(Solid) Num;
+    "If" If(B, N, N) Num;
+    "If" If(B, P, P) Point;
     "Volume" Volume(Solid) Num;
     "Volume" Volume(Sphere) Num;
     "Slope" Slope(L) Num;
@@ -783,6 +790,11 @@ fn compute(op: Op, a: &[Value], st: [f64; 3]) -> Option<Value> {
     let f = |i: usize| v(i)?.plane();
     match op {
         Op::Free | Op::Expr | Op::Locus => None,
+        // Only the chosen side has to exist.
+        Op::If => match v(0)? {
+            Value::Bool(b) => v(if *b { 1 } else { 2 }).cloned(),
+            _ => None,
+        },
         Op::AxisX => full(ORIGIN, X),
         Op::AxisY => full(ORIGIN, Y),
         Op::AxisZ => full(ORIGIN, Z),

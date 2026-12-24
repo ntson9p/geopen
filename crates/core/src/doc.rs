@@ -53,6 +53,9 @@ pub struct Style {
     pub trace: bool,
     /// Slider range and step for free numbers
     pub range: [f64; 3],
+    /// The object is drawn only while this is true. It is looked up when drawing and is no
+    /// dependency, so it may use any object and cannot make a circle.
+    pub when: Option<Arc<Expr>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -204,6 +207,7 @@ pub fn default_style(op: Op, kind: Kind) -> Style {
         ticks: 0,
         trace: false,
         range: if kind == Kind::Angle { [0.0, TAU, PI / 180.0] } else { [-5.0, 5.0, 0.1] },
+        when: None,
     }
 }
 
@@ -276,6 +280,20 @@ impl Doc {
     pub fn iter(&self) -> impl Iterator<Item = (&Node, &Value)> {
         self.nodes.iter().map(|n| &**n).zip(&self.vals).filter(|(n, _)| n.id >= FIRST_ID)
     }
+    /// Is the object drawn at the moment?
+    pub fn is_shown(&self, n: &Node) -> bool {
+        n.style.visible && self.is_met(n)
+    }
+    /// Is its condition true? An undefined condition is not.
+    pub fn is_met(&self, n: &Node) -> bool {
+        n.style.when.as_ref().is_none_or(|e| e.eval(self) == Value::Bool(true))
+    }
+    /// Sets the condition for drawing an object; an empty text removes it.
+    pub fn set_when(&mut self, id: Id, src: &str) -> Result<(), Error> {
+        let e = if src.trim().is_empty() { None } else { Some(Arc::new(parse_condition(src, self)?)) };
+        self.set_style(id, |s| s.when = e);
+        Ok(())
+    }
     pub fn len(&self) -> usize {
         self.nodes.len() - FIRST_ID as usize
     }
@@ -305,6 +323,7 @@ impl Doc {
             Op::Free => match n.kind {
                 Kind::Num => Value::num(n.st[0]),
                 Kind::Angle => Value::Num(Num { v: n.st[0], unit: Unit::Angle, at: None }),
+                Kind::Bool => Value::Bool(n.st[0] != 0.0),
                 Kind::Text => Value::Text { s: self.text(n), at: v3(n.st[0], n.st[1], n.st[2]) },
                 _ => Value::Point(v3(n.st[0], n.st[1], n.st[2])),
             },
@@ -520,7 +539,7 @@ impl Doc {
             Kind::Vector => &["u", "v", "w"],
             Kind::Plane => &["p", "q", "r", "s"],
             Kind::Angle => &["α", "β", "γ", "δ", "ε", "ζ", "η", "θ", "ι", "κ", "λ", "μ", "ν", "ρ", "σ", "τ", "φ", "χ", "ψ", "ω"],
-            Kind::Num => &["a", "b", "c", "d", "k", "m", "n"],
+            Kind::Num | Kind::Bool => &["a", "b", "c", "d", "k", "m", "n"],
             Kind::Polygon if def.op == Op::Face => &["face"],
             Kind::Polygon => &["poly"],
             Kind::Segment if def.op == Op::Edge => &["edge"],
@@ -601,6 +620,7 @@ impl Doc {
                 let kind = e.kind(self)?;
                 match e {
                     Expr::Num(v) => Def::free(Kind::Num, [v, 0.0, 0.0]),
+                    Expr::Bool(b) => Def::free(Kind::Bool, [b as u8 as f64, 0.0, 0.0]),
                     Expr::Deg(v) if matches!(*v, Expr::Num(_)) => {
                         let Expr::Num(v) = *v else { return err("syntax", src) };
                         Def::free(Kind::Angle, [v * PI / 180.0, 0.0, 0.0])
@@ -635,7 +655,7 @@ impl Doc {
                         }
                         d
                     }
-                    Expr::Ref(_) if kind != Kind::Num && kind != Kind::Point && kind != Kind::Angle => {
+                    Expr::Ref(_) if kind != Kind::Bool && kind != Kind::Num && kind != Kind::Point && kind != Kind::Angle => {
                         return err("copy", src);
                     }
                     e => Def::new(Op::Expr, kind, vec![e]),
@@ -721,7 +741,8 @@ impl Doc {
         if node.deps.iter().any(|d| *d == id || below.contains(d)) {
             return err("circular", old.name);
         }
-        if node.kind != old.kind && !below.is_empty() {
+        let asked = || self.nodes.iter().filter_map(|n| n.style.when.as_ref()).any(|e| uses(e, &[id]));
+        if node.kind != old.kind && (!below.is_empty() || asked()) {
             return err("kind", old.name);
         }
         let std = (default_style(old.op, old.kind), default_style(node.op, node.kind));
@@ -793,6 +814,14 @@ impl Doc {
             }
         }
         self.nodes.retain(|n| !gone[n.id as usize]);
+        // Without its slider or point a condition has no meaning any more.
+        for n in &mut self.nodes {
+            let mut d = vec![];
+            n.style.when.iter().for_each(|e| e.deps(&mut d));
+            if d.iter().any(|&d| gone[d as usize]) {
+                Arc::make_mut(n).style.when = None;
+            }
+        }
         self.rebuild();
         self.pos.resize(gone.len(), NONE); // ids are never used twice
     }
@@ -851,6 +880,7 @@ impl Doc {
     pub fn show_def(&self, n: &Node) -> String {
         match (n.op, n.kind) {
             (Op::Free, Kind::Num) => show_num(n.st[0]),
+            (Op::Free, Kind::Bool) => (n.st[0] != 0.0).to_string(),
             (Op::Free, Kind::Angle) => {
                 // Prefer a short number of degrees that means the same angle.
                 let d = n.st[0] * 180.0 / PI;
@@ -894,6 +924,7 @@ impl Doc {
             if i >= FIRST_ID && !out.contains(&i) && let Some(n) = self.get(i) {
                 out.push(i);
                 todo.extend(n.deps());
+                n.style.when.iter().for_each(|e| e.deps(&mut todo));
             }
         }
         out
@@ -921,6 +952,9 @@ impl Doc {
                 o.str("owner", &p.name);
             }
             write_style(&mut o, &n.style, &default_style(n.op, n.kind));
+            if let Some(e) = &n.style.when {
+                o.str("when", &e.show(self));
+            }
             o.end();
         }
         out.push(']');
@@ -943,6 +977,15 @@ impl Doc {
                 (m.style, m.owner) = (n.style.clone(), owner);
             }
             map.push((n.id, id));
+        }
+        // Conditions may use objects that come later.
+        let to = |i: Id| map.iter().find(|m| m.0 == i).map_or(i, |m| m.1);
+        for &(_, id) in &map {
+            if let Some(e) = self.get(id).and_then(|n| n.style.when.clone()) {
+                let mut e = (*e).clone();
+                e.rename(&to);
+                self.set_style(id, |s| s.when = Some(Arc::new(e)));
+            }
         }
         map.into_iter().map(|m| m.1).collect()
     }
@@ -972,6 +1015,11 @@ impl Doc {
             if let Some(n) = d.get_mut(id) {
                 n.owner = owner;
                 read_style(o, &mut n.style);
+            }
+        }
+        for o in list {
+            if let (Some(id), Some(w)) = (o.str("name").and_then(|n| d.lookup(n)), o.str("when")) {
+                d.set_when(id, w)?;
             }
         }
         Ok(d)
@@ -1063,6 +1111,12 @@ pub fn read_style(o: &Json, s: &mut Style) {
     }
 }
 
+fn uses(e: &Expr, ids: &[Id]) -> bool {
+    let mut d = vec![];
+    e.deps(&mut d);
+    d.iter().any(|i| ids.contains(i))
+}
+
 /// A value that does not have the declared kind counts as undefined.
 fn same_kind(v: Value, k: Kind) -> Value {
     let ok = match &v {
@@ -1084,7 +1138,7 @@ fn same_kind(v: Value, k: Kind) -> Value {
         Value::Sphere { .. } => k == Kind::Sphere,
         Value::Solid(_) => k == Kind::Solid,
         Value::Text { .. } => k == Kind::Text,
-        Value::Bool(_) => false,
+        Value::Bool(_) => k == Kind::Bool,
     };
     if ok { v } else { Value::Undef }
 }

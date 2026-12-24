@@ -77,6 +77,7 @@ const I: Record<string, string> = {
   circleDirection: "s M4 15c0-5 16-5 16 0s-16 5-16 0z|p12,15|a12 15 12 3|a9.500 6 12 3 14.500 6",
   section: "s4 18 12 3 20 18z|f2 14 9 10 22 11 15 16z|a2 14 9 10 22 11 15 16z",
   slider: "s3 9 21 9|p8,9|s3 16 21 16|p16,16",
+  checkbox: "f4 4 20 4 20 20 4 20z|s4 4 20 4 20 20 4 20z|a7 12 11 16 17 8",
   text: "t12,13,ABC",
   label: "p6,17|t14,10,A",
   hide: "s M2 12q10-13 20 0q-10 13-20 0z|p12,12|a4 20 20 4",

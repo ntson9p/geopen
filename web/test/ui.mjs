@@ -408,6 +408,69 @@ test("phone layout has no overflow", async (t) => {
   }
 }, { context: phone });
 
+test("check boxes and conditions", async (t) => {
+  await t.run(TRI + "\nt1 = Polygon(A,B,C)\nk = Circle(A,B,C)\na = 1");
+  const paths = () => t.g((g) => g.svg().match(/<path/g).length);
+  const all = await paths();
+  // A box for the selected objects, as one step
+  await t.g((g) => g.select(["t1", "k"]));
+  await t.el("[data-group=more]").click();
+  await t.el(".pop button", { hasText: "Check box" }).click();
+  ok((await t.el(".ask small").textContent()).endsWith("t1, k"), "says what it is for");
+  await t.el(".ask input").fill("Show the circle");
+  await t.p.keyboard.press("Enter");
+  eq((await t.names()).at(-1), "b");
+  eq(await t.g((g) => g.objects.map((o) => o.when ?? "")), ["", "", "", "b", "b", "", ""]);
+  const box = t.el(".rows input[type=checkbox]");
+  eq([await box.isChecked(), await t.el(".tick").textContent()], [true, "Show the circle"]);
+  eq(await paths(), all);
+  await box.click();
+  ok((await paths()) < all, "hidden");
+  eq(await t.value("b"), false);
+  await t.p.keyboard.press("Control+z");
+  eq([await t.value("b"), await box.isChecked()], [true, true]);
+  await t.el("[data-key=undo]").click();
+  eq([(await t.names()).length, await t.g((g) => g.objects.some((o) => o.when))], [6, false]);
+  // The condition in the style card
+  await t.g((g) => g.select(["k"]));
+  await t.el("[data-key=style]").click();
+  const when = t.el(".card input[placeholder='a > 2']");
+  await when.fill("a > 2 &&");
+  await when.press("Enter");
+  ok(await t.el(".card .err").textContent(), "a message");
+  await when.fill("a >= 2");
+  await when.press("Enter");
+  eq([await t.el(".card .err").textContent(), await t.g((g) => g.objects[4].when)], ["", "a >= 2"]);
+  ok((await paths()) < all, "hidden");
+  await t.g((g) => g.set("a", 2));
+  eq(await paths(), all);
+  await t.el("[data-key=undo]").click();
+  await t.el("[data-key=undo]").click();
+  eq([await when.inputValue(), await t.g((g) => g.objects[4].when ?? null)], ["", null]);
+  // From the page
+  await t.g((g) => g.setStyle(["k", "t1"], { when: "a > 5", color: "#c62828" }));
+  eq(await t.g((g) => [g.objects[3].when, g.objects[4].color]), ["a > 5", "#c62828"]);
+  await t.g((g) => g.undo());
+  eq(await t.g((g) => [g.objects[3].when ?? null, g.objects[4].color === "#c62828"]), [null, false]);
+  eq(await t.g((g) => { try { g.setStyle("k", { when: "a" }); } catch (e) { return e.key; } }), "condition");
+});
+
+test("readers can tick a box", async (t) => {
+  const box = t.el(".sliders input[type=checkbox]");
+  eq([await t.el(".sliders label").allTextContents(), await box.isChecked()], [["Circle", "r = 1.5"], false]);
+  const n = await t.g((g) => g.svg().length);
+  await t.el(".sliders .tick").click();
+  ok((await t.g((g) => g.svg().length)) > n, "shown");
+  await t.p.keyboard.press("Space");
+  eq(await t.value("show"), false);
+  await t.g((g) => g.set("show", true));
+  eq(await box.isChecked(), true);
+}, {
+  html: `<!doctype html><script type="module" src="geopen.js"></script>
+<geo-pen lang="en" readonly style="height:400px"><script type="application/json">{"app":"geopen","version":1,"objects":[
+{"name":"A","def":"(0,0)"},{"name":"show","def":"false","caption":"Circle"},{"name":"r","def":"1.5"},{"name":"c","def":"Circle(A, r)","when":"show && r > 1"}]}</script></geo-pen>`,
+});
+
 test("reading a figure: no editing, sliders work, page scrolls", async (t) => {
   eq(await t.names(), ["A", "r", "c", "B"]);
   eq(await t.el(".top").isVisible(), false);

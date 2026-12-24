@@ -13,6 +13,8 @@ C = A + 2 (B - A)             calculations with points and vectors
 d = Circle(A, 2r + 1)         expressions may stand everywhere
 g: 2x + 3y = 6                equations of lines, circles and other conics, planes and spheres
 "AB = {Distance(A, B)}"       a text; values in braces stay up to date
+show = true                   true or false; it gets a check box
+big = r > 2 && show           a condition
 ```
 
 A command with several results makes all of them, `Intersect(c, d)` for example two points. A number at the end picks one:
@@ -23,6 +25,9 @@ Numbers: `+ - * / ^`, `2r` for `2*r`, `pi`, `e`, `°`, `sqrt`, `abs`, `sin`, `co
 `exp`, `floor`, `ceil`, `round`, `min(a, b)`, `max(a, b)`, and `x(A)`, `y(A)`, `z(A)` for coordinates. Angles are in radians
 unless they carry `°`. Names of objects start with a letter; `A_1` is shown with a subscript. `xAxis`, `yAxis`, `zAxis` and
 `xOyPlane` exist in every drawing.
+
+Conditions: `<`, `>`, `<=`, `>=`, `==`, `!=` (or `≤ ≥ ≠`), `0 < r < 2`, `&&` (and), `||` (or), `!` (not), `true`, `false`. Every object can
+have a condition in the style card ("Show only if") and is drawn only while it is true. Equal means equal except for rounding errors.
 
 In the tables, `A B C D E` are points, `f g` lines, `s` a segment, `u` a vector, `c d` circles or other conics, `p q` planes, `t` a
 polygon, `k` a solid, `b` a sphere, `r n` numbers, `α` an angle, `o` any object. A flat object (polygon, circle) can stand for the
@@ -104,6 +109,12 @@ plane it lies in, and a segment, ray or vector mostly for a line.
 | `Angle(A, B, C)`, `ReflexAngle(A, B, C)` | Angle at `B`, below or above 180° |
 | `Angle(f, g)`, `Angle(f, p)`, `Angle(p, q)` | Angle between lines and planes |
 | `Slope(f)` | Slope |
+
+## Choosing
+
+| Command | Result |
+|---|---|
+| `If(r > 2, 1, r)`, `If(r > 2, A, B)` | First number or point if the condition is true, otherwise the second |
 
 ## Moving
 

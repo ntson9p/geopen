@@ -235,7 +235,7 @@ impl Engine {
     /// Remembers where the objects that leave a trace are now.
     fn leave_traces(&mut self) {
         let doc = &self.doc;
-        for (n, v) in doc.iter().filter(|(n, v)| n.style.trace && n.style.visible && v.is_defined()) {
+        for (n, v) in doc.iter().filter(|(n, v)| n.style.trace && doc.is_shown(n) && v.is_defined()) {
             if !matches!(v, Value::Num(_) | Value::Text { .. } | Value::Solid(_) | Value::Plane(_))
                 && self.traces.iter().rev().take(64).find(|t| t.0 == n.id).is_none_or(|t| t.1 != *v)
             {
@@ -490,6 +490,7 @@ impl Engine {
         match self.doc.value(id) {
             Value::Point(p) | Value::Vector { v: p, .. } => Some(vec![p.x, p.y, p.z]),
             Value::Num(n) => Some(vec![n.v]),
+            Value::Bool(b) => Some(vec![*b as u8 as f64]),
             Value::Angle(a) => Some(vec![a.v]),
             _ => None,
         }
@@ -498,6 +499,18 @@ impl Engine {
     pub fn mark(&mut self) {
         let before = self.doc.snapshot();
         self.record(before);
+    }
+    /// Shows objects only while a condition is true; an empty text shows them always.
+    /// `step` starts a new undo step.
+    pub fn set_when(&mut self, ids: &[Id], src: &str, step: bool) -> Result<(), Error> {
+        if !src.trim().is_empty() {
+            parse_condition(src, &self.doc)?;
+        }
+        self.edit(|d| ids.iter().try_for_each(|&id| d.set_when(id, src)))?;
+        if !step {
+            self.undo.pop();
+        }
+        Ok(())
     }
     /// Changes the look of objects. `step` starts a new undo step.
     pub fn style(&mut self, ids: &[Id], patch: &str, step: bool) -> bool {
@@ -1457,7 +1470,7 @@ impl Engine {
             .doc
             .iter()
             .filter(|(n, v)| {
-                n.style.visible && is_flat(v)
+                self.doc.is_shown(n) && is_flat(v)
                     && match v {
                         Value::Point(p) => inside(*p),
                         Value::Line(l) if l.ext == Extent::Segment => inside(l.p) && inside(l.p + l.d),
@@ -1477,7 +1490,7 @@ impl Engine {
     /// Moves the selected free points and numbers with the keyboard.
     pub fn nudge(&mut self, view: ViewNo, dx: f64, dy: f64, dz: f64) -> bool {
         let unit = nice_step(4.9 / if view == 0 { self.v2.scale } else { self.v3.scale });
-        let ids: Vec<Id> = self.selected.iter().copied().filter(|&i| self.doc.get(i).is_some_and(|n| n.is_movable() && n.kind != Kind::Text)).collect();
+        let ids: Vec<Id> = self.selected.iter().copied().filter(|&i| self.doc.get(i).is_some_and(|n| n.is_movable() && !matches!(n.kind, Kind::Text | Kind::Bool))).collect();
         if ids.is_empty() {
             return false;
         }
@@ -1546,8 +1559,14 @@ impl Engine {
                 o.num("num", n.st[0]);
                 o.raw("range", &format!("[{},{},{}]", n.style.range[0], n.style.range[1], n.style.range[2]));
             }
+            if n.kind == Kind::Bool {
+                o.bool("on", *v == Value::Bool(true));
+            }
             if let Some(p) = n.owner {
                 o.num("owner", p as f64);
+            }
+            if let Some(e) = &n.style.when {
+                o.str("when", &e.show(&self.doc));
             }
             let st = &n.style;
             o.str("color", &format!("#{:06x}", st.color)).num("fill", st.fill as f64).num("width", st.width as f64);

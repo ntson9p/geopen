@@ -181,6 +181,10 @@ impl Figure {
     pub fn style(&mut self, ids: Vec<u32>, patch: &str, step: bool) -> bool {
         self.e.style(&ids, patch, step)
     }
+    /// Condition for showing objects, see [`Engine::set_when`].
+    pub fn when(&mut self, ids: Vec<u32>, src: &str, step: bool) -> Result<(), String> {
+        self.e.set_when(&ids, src, step).map_err(text)
+    }
     pub fn settings(&mut self, patch: &str) -> bool {
         self.e.settings(patch)
     }

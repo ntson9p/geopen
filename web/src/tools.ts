@@ -1,4 +1,5 @@
-/** Toolbars. Every entry is a tool of the kernel except `slider`, which opens a form. */
+/** Toolbars. Every entry is a tool of the kernel except these two, which open a form. */
+export const FORMS = ["slider", "checkbox"];
 export type Group = { id: string; tools: string[] };
 
 export const FLAT: Group[] = [
@@ -11,7 +12,7 @@ export const FLAT: Group[] = [
   { id: "conic", tools: ["ellipse", "hyperbola", "parabola", "conic5"] },
   { id: "measure", tools: ["angle", "angleSize", "distance", "area", "slope", "relation"] },
   { id: "transform", tools: ["reflectLine", "reflectPoint", "rotate", "translate", "dilate", "reflectCircle"] },
-  { id: "more", tools: ["slider", "text", "label", "hide", "copyStyle", "delete"] },
+  { id: "more", tools: ["slider", "checkbox", "text", "label", "hide", "copyStyle", "delete"] },
 ];
 
 export const SPACE: Group[] = [
@@ -26,7 +27,7 @@ export const SPACE: Group[] = [
   { id: "circle", tools: ["circle", "circle3", "circleAxis", "circleDirection", "arc3", "sector3", "ellipse", "hyperbola", "parabola"] },
   { id: "measure", tools: ["angle", "distance", "area", "volume", "relation"] },
   { id: "transform", tools: ["reflectPlane", "reflectLine", "reflectPoint", "rotateAxis", "translate", "dilate"] },
-  { id: "more", tools: ["slider", "text", "label", "hide", "copyStyle", "delete"] },
+  { id: "more", tools: ["slider", "checkbox", "text", "label", "hide", "copyStyle", "delete"] },
 ];
 
 export const TOOLBARS = { "2d": FLAT, "3d": SPACE };

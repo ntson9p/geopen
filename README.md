@@ -5,7 +5,8 @@ WebAssembly in the reader's browser. There is no server, no framework and no dep
 
 ![A plane cuts a cube, in the full editor](docs/editor.png)
 
-- **Plane**: points, lines, circles, arcs, conics, polygons, angles, transformations, paths, measurements, sliders, texts with live values
+- **Plane**: points, lines, circles, arcs, conics, polygons, angles, transformations, paths, measurements, sliders, check boxes, texts with live values, objects that are
+  shown under a condition
 - **Space**: planes, pyramids, prisms, regular solids, cones, cylinders, spheres, cross-sections, nets, angles and distances. Hidden
   edges are dashed exactly where they are hidden, in every direction
 - **Editor**: more than 70 tools, a command line, object list, undo, styles, copy and paste, comparison of objects, step by step playback, mouse,
@@ -51,7 +52,7 @@ A site with a content security policy has to allow `script-src 'wasm-unsafe-eval
 | Attribute | Values |
 |---|---|
 | `view` | `2d`, `3d`, `split`; without it the content decides |
-| `readonly` | Points and sliders move, everything else stays |
+| `readonly` | Points, sliders and check boxes can be changed, everything else stays |
 | `src` | Address of a saved drawing or of a text with commands |
 | `toolbar` | `off`, or your own: `move \| point intersect \| segment line \| circle` (`\|` starts a new button) |
 | `panel`, `controls`, `axes`, `grid` | `off` hides the object list, the buttons for the view, the axes, the grid |
@@ -69,6 +70,7 @@ g.run("A = (1, 2)\nB = (4, 3)\nc = Circle(A, B)"); // → ["A", "B", "c"]
 g.value("A");                                     // → [1, 2, 0]
 g.set("A", [0, 0]);
 g.setStyle(["c"], { color: "#c62828", fill: 0.2, dash: 1 });
+g.setStyle("c", { when: "Distance(A, B) > 2" });  // shown only then
 g.relations(["A", "c"]);                          // what the objects have to do with each other
 
 g.addEventListener("change", (e) => {

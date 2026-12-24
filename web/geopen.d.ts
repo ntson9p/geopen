@@ -5,7 +5,7 @@ export type Layout = "2d" | "3d" | "split";
 export interface ObjectInfo {
   id: number;
   name: string;
-  /** number, angle, text, point, vector, line, ray, segment, plane, circle, arc, conic, polygon, sphere, solid, curve */
+  /** number, angle, boolean, text, point, vector, line, ray, segment, plane, circle, arc, conic, polygon, sphere, solid, curve */
   kind: string;
   /** Definition in the command language, for example `Circle(A, 3)`. */
   def: string;
@@ -16,6 +16,10 @@ export interface ObjectInfo {
   movable: boolean;
   num?: number;
   range?: [min: number, max: number, step: number];
+  /** Value of a `boolean` */
+  on?: boolean;
+  /** The object is drawn only while this is true, for example `a > 2`. */
+  when?: string;
   /** The object that this one is a part of, such as the polygon of a side. */
   owner?: number;
   color: string;
@@ -57,11 +61,11 @@ export interface Settings {
   perspective: boolean;
 }
 
-export type Look = Partial<Pick<ObjectInfo, "color" | "fill" | "width" | "size" | "dash" | "visible" | "label" | "caption" | "fixed" | "ticks" | "trace" | "range">>;
+export type Look = Partial<Pick<ObjectInfo, "color" | "fill" | "width" | "size" | "dash" | "visible" | "label" | "caption" | "fixed" | "ticks" | "trace" | "range" | "when">>;
 
 /** Thrown for commands that cannot be carried out. `message` is in the language of the figure. */
 export class GeoPenError extends Error {
-  /** syntax, type, arguments, unknown, command, equation, circular, kind, copy, name, taken, empty, file, version, readOnly, crash */
+  /** syntax, type, arguments, unknown, command, equation, circular, kind, copy, name, taken, empty, condition, file, version, readOnly, crash */
   readonly key: string;
   readonly detail: string;
 }
@@ -87,10 +91,11 @@ export class GeoPen extends HTMLElement {
   readonly objects: readonly ObjectInfo[];
   /** Runs commands, one per line. `//` starts a comment. Returns the names of the new objects. */
   run(commands: string): string[];
-  /** Coordinates of a point or vector, or the value of a number (angles in radians). */
-  value(name: string): number | number[] | undefined;
-  /** Moves a free point or changes a free number. */
-  set(name: string, value: number | readonly number[]): boolean;
+  /** Coordinates of a point or vector, the value of a number (angles in radians), or true or false. */
+  value(name: string): number | boolean | number[] | undefined;
+  /** Moves a free point, or changes a free number or a check box. */
+  set(name: string, value: number | boolean | readonly number[]): boolean;
+  /** Changes the look. `when: "a > 2"` shows objects only under a condition, `when: ""` always. */
   setStyle(names: string | readonly string[], look: Look): void;
   select(names: readonly string[]): void;
   delete(names: string | readonly string[]): void;

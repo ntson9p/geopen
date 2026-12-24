@@ -59,6 +59,8 @@ svg text { fill: currentColor; font-weight: 600; font-family: inherit; }
 .txt sub { font-size: .72em; line-height: 0; }
 .slide { grid-column: 1 / -1; display: grid; grid-template-columns: 34px 1fr 34px; align-items: center; padding: 0 0 6px; }
 .slide input { grid-column: 2; width: 100%; accent-color: var(--accent); min-height: 24px; }
+.slide .tick { grid-column: 2; }
+.tick { display: flex !important; gap: 8px; align-items: center; min-height: 26px; cursor: pointer; } .tick input { width: 18px !important; height: 18px; min-height: 0 !important; margin: 0; flex: none; accent-color: var(--accent); }
 .slide .b { width: 34px; height: 28px; } .slide .b svg { width: 18px; }
 .edit { width: 100%; padding: 5px 6px; border: 1px solid var(--accent); border-radius: 6px; background: var(--bg); }
 .cmd { border-top: 1px solid var(--line); padding: 6px; position: relative; }

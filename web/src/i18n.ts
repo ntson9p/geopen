@@ -76,6 +76,9 @@ const en: Dict = {
   insphere: "Inscribed sphere|Select a solid.",
   section: "Cross-section|Select a plane and a solid or sphere, or two planes.",
   slider: "Slider|A number that can be changed with a slider.",
+  checkbox: "Check box|A box that shows and hides objects.",
+  "checkbox.for": "It shows and hides: {d}", "checkbox.none": "Select objects before, and the box shows and hides them. It can also be used in conditions.",
+  when: "Show only if",
   text: "Text|Click where the text should be.",
   label: "Show or hide label|Click an object.",
   hide: "Hide object|Click an object. Bring it back in the object list.",
@@ -126,7 +129,7 @@ const en: Dict = {
   // Kinds
   "k.number": "Number", "k.text": "Text", "k.point": "Point", "k.vector": "Vector", "k.line": "Line", "k.ray": "Ray", "k.segment": "Segment",
   "k.plane": "Plane", "k.circle": "Circle", "k.arc": "Arc", "k.conic": "Conic", "k.polygon": "Polygon", "k.sphere": "Sphere", "k.solid": "Solid",
-  "k.angle": "Angle", "k.curve": "Curve",
+  "k.angle": "Angle", "k.curve": "Curve", "k.boolean": "Yes or no", "e.condition": "This is not a condition such as a > 2: {d}",
 };
 
 const vi: Dict = {
@@ -203,6 +206,9 @@ const vi: Dict = {
   insphere: "Mặt cầu nội tiếp|Chọn một hình khối.",
   section: "Thiết diện|Chọn một mặt phẳng và một hình khối hoặc mặt cầu, hoặc hai mặt phẳng.",
   slider: "Thanh trượt|Một số có thể thay đổi bằng thanh trượt.",
+  checkbox: "Hộp kiểm|Hộp đánh dấu để hiện và ẩn đối tượng.",
+  "checkbox.for": "Hiện và ẩn: {d}", "checkbox.none": "Hãy chọn đối tượng trước để hộp kiểm hiện và ẩn chúng. Hộp kiểm cũng dùng được trong điều kiện.",
+  when: "Chỉ hiện nếu",
   text: "Văn bản|Nhấp vào chỗ muốn đặt văn bản.",
   label: "Hiện hoặc ẩn tên|Nhấp vào một đối tượng.",
   hide: "Ẩn đối tượng|Nhấp vào một đối tượng. Hiện lại trong danh sách đối tượng.",
@@ -248,7 +254,7 @@ const vi: Dict = {
   "e.load": "Không tải được hình vẽ", "e.crash": "Bước này bị lỗi. Hình vẽ đã trở lại như trước đó.",
   "k.number": "Số", "k.text": "Văn bản", "k.point": "Điểm", "k.vector": "Vectơ", "k.line": "Đường thẳng", "k.ray": "Tia", "k.segment": "Đoạn thẳng",
   "k.plane": "Mặt phẳng", "k.circle": "Đường tròn", "k.arc": "Cung", "k.conic": "Cônic", "k.polygon": "Đa giác", "k.sphere": "Mặt cầu", "k.solid": "Hình khối",
-  "k.angle": "Góc", "k.curve": "Đường cong",
+  "k.angle": "Góc", "k.curve": "Đường cong", "k.boolean": "Đúng hoặc sai", "e.condition": "Đây không phải là điều kiện như a > 2: {d}",
 };
 
 export const LANGS: Record<string, { name: string; dict: Dict }> = {

@@ -260,7 +260,7 @@ impl View2 {
         if sc.set.axes[0] {
             self.axes(sc, out);
         }
-        let shown: Vec<_> = sc.doc.iter().filter(|(n, v)| n.style.visible && is_flat(v)).collect();
+        let shown: Vec<_> = sc.doc.iter().filter(|(n, v)| sc.doc.is_shown(n) && is_flat(v)).collect();
         for (n, v) in sc.traces.iter().filter_map(|(i, v)| Some((sc.doc.get(*i)?, v))).filter(|(_, v)| is_flat(v)) {
             match v {
                 Value::Point(p) => draw_trace_point(out, sc, n, self.at(*p)),
@@ -456,7 +456,7 @@ impl View2 {
     pub fn hits(&self, doc: &Doc, set: &Settings, s: P2, tol: f64) -> Vec<Hit> {
         let p = self.world(s);
         let mut out = vec![];
-        for (n, v) in doc.iter().filter(|(n, v)| n.style.visible && is_flat(v)) {
+        for (n, v) in doc.iter().filter(|(n, v)| doc.is_shown(n) && is_flat(v)) {
             let d = |q: V3| q.dist(p) * self.scale;
             let hit = |rank: u8, d: f64, at: V3| Hit { id: n.id, rank, d, at, depth: n.id as f64, part: None };
             let reach = tol * 0.65 + n.style.width as f64 / 2.0;
@@ -506,7 +506,7 @@ impl View2 {
 
     /// Point or measurement whose label is under the pointer.
     pub fn label_at(&self, doc: &Doc, set: &Settings, s: P2) -> Option<(u32, [f32; 2])> {
-        let mut all: Vec<_> = doc.iter().filter(|(n, v)| n.style.visible && n.kind != Kind::Text && is_flat(v)).collect();
+        let mut all: Vec<_> = doc.iter().filter(|(n, v)| doc.is_shown(n) && n.kind != Kind::Text && is_flat(v)).collect();
         let strokes = Strokes::new(self, &self.axis_lines(set), all.iter().copied());
         all.reverse();
         all.iter().find_map(|(n, v)| {
