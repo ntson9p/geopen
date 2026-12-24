@@ -130,7 +130,7 @@ const en: Dict = {
   "e.empty": "These objects have nothing in common at the moment", "e.name": "{d} cannot be used as a name", "e.taken": "{d} is taken already",
   "e.circular": "{d} would depend on itself", "e.kind": "Other objects need {d} to stay what it is", "e.copy": "{d} exists already",
   "e.file": "This file is damaged or was not made with this program", "e.version": "This file needs a newer version", "e.readOnly": "This drawing cannot be changed",
-  "e.undefined": "There is nothing to see at the moment. It appears as soon as the position allows it.",
+  "e.undefined": "There is nothing to see at the moment. It appears as soon as position and values allow it.",
   "e.load": "The drawing could not be loaded", "e.crash": "This step failed. The drawing is back as it was before.",
   // Kinds
   "k.number": "Number", "k.text": "Text", "k.point": "Point", "k.vector": "Vector", "k.line": "Line", "k.ray": "Ray", "k.segment": "Segment",
@@ -262,7 +262,7 @@ const vi: Dict = {
   "e.empty": "Hiện tại các đối tượng này không có điểm chung", "e.name": "Không thể dùng {d} làm tên", "e.taken": "Tên {d} đã được dùng",
   "e.circular": "{d} sẽ phụ thuộc vào chính nó", "e.kind": "Các đối tượng khác cần {d} giữ nguyên loại", "e.copy": "{d} đã có sẵn",
   "e.file": "Tệp bị hỏng hoặc không phải của chương trình này", "e.version": "Tệp này cần phiên bản mới hơn", "e.readOnly": "Không thể thay đổi hình vẽ này",
-  "e.undefined": "Hiện chưa có gì để hiển thị. Đối tượng sẽ xuất hiện khi vị trí cho phép.",
+  "e.undefined": "Hiện chưa có gì để hiển thị. Đối tượng sẽ xuất hiện khi vị trí và giá trị cho phép.",
   "e.load": "Không tải được hình vẽ", "e.crash": "Bước này bị lỗi. Hình vẽ đã trở lại như trước đó.",
   "k.number": "Số", "k.text": "Văn bản", "k.point": "Điểm", "k.vector": "Vectơ", "k.line": "Đường thẳng", "k.ray": "Tia", "k.segment": "Đoạn thẳng",
   "k.plane": "Mặt phẳng", "k.circle": "Đường tròn", "k.arc": "Cung", "k.conic": "Cônic", "k.polygon": "Đa giác", "k.sphere": "Mặt cầu", "k.solid": "Hình khối",

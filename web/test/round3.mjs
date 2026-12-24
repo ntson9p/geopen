@@ -65,7 +65,7 @@ test("sliders, boxes and measured numbers offer what has an effect on them", asy
     await select(t, name);
     return (await t.el(".card .field > span").allInnerTexts()).join();
   };
-  eq([await fields("a"), await fields("α"), await fields("show"), await fields("d")], ["Caption,Min,Max,Step", "Caption,Min,Max,Step", "Caption", "Label,Caption,Show only if"]);
+  eq([await fields("a"), await fields("α"), await fields("show"), await fields("d")], ["Caption,Min,Max,Step,Show only if", "Caption,Min,Max,Step,Show only if", "Caption,Show only if", "Label,Caption,Show only if"]);
   // The caption of a slider is what readers see.
   await select(t, "a");
   await t.el(".card .field input").first().fill("Radius");
@@ -73,11 +73,6 @@ test("sliders, boxes and measured numbers offer what has an effect on them", asy
   await t.el("[data-key=style]").click();
   await row(t, "a").locator(".b").first().click();
   eq([await item(t, "Label").count(), await item(t, "Locked").count()], [0, 0]);
-  await t.p.keyboard.press("Escape");
-  // A box cannot hide a slider and does not promise it.
-  await select(t, "A", "a");
-  await pick(t, "more", "Check box");
-  ok((await t.el(".ask small").textContent()).endsWith(": A"), await t.el(".ask small").textContent());
   await t.p.keyboard.press("Escape");
   await t.g((g) => g.setAttribute("panel", "off"));
   eq(await t.el(".sliders label").first().innerText(), "Radius = 1");
@@ -281,3 +276,55 @@ test("the buttons of the steps are not printed", async (t) => {
   await t.p.emulateMedia({ media: "print" });
   eq([await t.el(".steps").isVisible(), await t.el(".sliders").isVisible()], [false, true]);
 }, { html: doc('<geo-pen lang="en" readonly steps style="height:400px">a = 2\nA = (a,0)</geo-pen>') });
+
+test("what is typed in the style is kept by a click into the drawing", async (t) => {
+  await t.run(TRI + "\na = 1");
+  await t.el("[data-key=style]").click();
+  const field = (n) => t.el(".card .field", { hasText: n }).locator("input").first();
+  await select(t, "A");
+  await field("Caption").fill("Corner");
+  await t.click(-3, -3);
+  await select(t, "B");
+  await field("Show only if").fill("a > 0");
+  await t.click(1, 3);
+  eq(await t.g((g) => g.objects.filter((o) => "AB".includes(o.name)).map((o) => o.caption + (o.when ?? ""))), ["Corner", "a > 0"]);
+  // Nobody would look for the reason in a card that is gone.
+  await select(t, "B");
+  await field("Show only if").fill("q > 0");
+  await t.click(-3, -3);
+  ok((await t.el(".toast").textContent()).includes("q"), "a message");
+  eq(await t.g((g) => g.objects.find((o) => o.name === "B").when), "a > 0");
+});
+
+test("a condition hides sliders, too, and the list shows it", async (t) => {
+  await t.run("A = (0,0)\nshow = true\na = 1\nc = Circle(A, a)");
+  await select(t, "a", "c");
+  await pick(t, "more", "Check box");
+  ok((await t.el(".ask small").textContent()).endsWith(": a, c"), await t.el(".ask small").textContent());
+  await t.p.keyboard.press("Escape");
+  await t.g((g) => g.setStyle(["a", "c"], { when: "show" }));
+  const off = () => t.g((g) => [...g.shadowRoot.querySelectorAll(".row.off b")].map((b) => b.textContent));
+  eq(await off(), []);
+  await row(t, "show").locator("input").click();
+  eq(await off(), ["a", "c"]);
+  await t.g((g) => g.setAttribute("panel", "off"));
+  eq(await t.el(".sliders label").count(), 1);
+  await t.el(".sliders input").click();
+  eq(await t.el(".sliders label").count(), 2);
+});
+
+test("messages are read aloud", async (t) => {
+  const live = await t.g((g) => {
+    window.live = g.shadowRoot.querySelector(".said");
+    return [live.getAttribute("role"), live.textContent];
+  });
+  eq(live, ["status", ""]);
+  await t.g((g) => g.shadowRoot.querySelector("canvas").focus());
+  await t.run("A = (0,0)");
+  await t.g((g) => {
+    const d = new DataTransfer();
+    d.setData("text/plain", "{no figure");
+    g.shadowRoot.querySelector("canvas").dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, composed: true, cancelable: true }));
+  });
+  eq(await t.p.evaluate(() => window.live.isConnected && window.live.textContent), await t.el(".toast").textContent());
+}, { engine: "chromium" });

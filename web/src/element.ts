@@ -775,7 +775,7 @@ export class GeoPen extends Base {
     const ask = h("div", { class: "pop ask", role: "dialog" });
     card.hidden = ask.hidden = true;
     const main = h("div", { class: "main" }, panel, views, card, ask);
-    const all = h("div", { class: "root", keydown: (e: KeyboardEvent) => this.#key(e), pointerdown: (e: Event) => this.#outside(e) }, top, main);
+    const all = h("div", { class: "root", keydown: (e: KeyboardEvent) => this.#key(e), pointerdown: (e: Event) => this.#outside(e) }, top, main, h("div", { class: "sr said", role: "status" }));
     // Safari gives buttons and sliders no focus when they are clicked, and the keys would be lost.
     all.addEventListener("click", (e) => {
       const el = (e.composedPath()[0] as Element).closest<HTMLElement>("button, input");
@@ -1085,9 +1085,12 @@ export class GeoPen extends Base {
   #say(text: string): void {
     this.#ui.root.querySelector(".toast")?.remove();
     clearTimeout(this.#toast);
-    const el = h("div", { class: "toast", role: "status" }, text);
+    const el = h("div", { class: "toast", "aria-hidden": "true" }, text);
     this.#ui.root.append(el);
-    this.#toast = setTimeout(() => el.remove(), 3000);
+    // Screen readers only tell what changes in a place that they know already.
+    const said = this.#ui.root.querySelector(".said")!;
+    said.textContent = text;
+    this.#toast = setTimeout(() => (el.remove(), (said.textContent = "")), 3000);
   }
 
   // ------------------------------------------------------------------ forms
@@ -1175,7 +1178,7 @@ export class GeoPen extends Base {
   /** A box that shows and hides the selected objects */
   #newCheck(): void {
     const t = this.#t;
-    const list = this.#state!.selected.flatMap((i) => this.#nameOf(i) ?? []).filter((o) => !isInput(o));
+    const list = this.#state!.selected.flatMap((i) => this.#nameOf(i) ?? []).filter((o) => o.kind !== "boolean");
     this.#form(t("checkbox").split("|")[0]!, [{ key: "caption", label: t("caption"), value: "" }], ({ caption }) => {
       const [id] = this.#try(() => this.#fig.command("true"));
       this.#fig.style(new Uint32Array([id!]), JSON.stringify({ caption: caption!.trim() }), false);
@@ -1394,7 +1397,6 @@ export class GeoPen extends Base {
       let r = this.#rows.get(o.id);
       if (r && (r.key !== key || this.#late) && r.el.querySelector(".edit")) {
         this.#late = true; // not while somebody types in it
-        r.el.classList.toggle("off", !o.visible);
         r.el.querySelector(".eye")!.setAttribute("aria-pressed", String(o.visible));
       } else if (!r || r.key !== key) {
         const el = this.#row(o);
@@ -1410,12 +1412,14 @@ export class GeoPen extends Base {
   #showValues(): void {
     if (!this.#alive) return;
     const v = JSON.parse(this.#fig.values()) as string[];
+    this.#unmet = new Set(this.#fig.unmet());
     this.#objects.forEach((o, i) => {
       o.value = v[i] ?? o.value;
       const r = this.#rows.get(o.id);
       if (!r) return;
       if (r.val && r.val.textContent !== o.value) r.val.textContent = o.value;
       r.el.classList.toggle("undef", o.value === "?");
+      r.el.classList.toggle("off", !o.visible || this.#unmet.has(o.id));
       if (o.num !== undefined) {
         o.num = this.#fig.numbers(o.id)?.[0] ?? o.num;
         if (r.input) slide(r.input, o);
@@ -1448,7 +1452,7 @@ export class GeoPen extends Base {
     const eye = h("button", { type: "button", class: "eye", disabled: this.readOnly, "aria-pressed": String(o.visible), "aria-label": `${this.#t("showObject")} ${o.name}`, "--c": o.color, title: o.when && `${this.#t("when")} ${o.when}`,
       click: () => this.#act(() => this.#fig.style(new Uint32Array([o.id]), `{"visible":${!this.#nameOf(o.id)?.visible}}`, true)) }, h("i"));
     const more = h("button", { type: "button", class: "b", style: "width:34px;height:34px", "aria-label": `${this.#t("menu")} ${o.name}`, click: (e: Event) => this.#objectMenu(o.id, e.currentTarget as Element) }, icon("more"));
-    const el = h("div", { class: "row" + (o.visible ? "" : " off"), role: "listitem", contextmenu: (e: MouseEvent) => {
+    const el = h("div", { class: "row", role: "listitem", contextmenu: (e: MouseEvent) => {
       e.preventDefault();
       this.#objectMenu(o.id, more);
     } }, eye, txt, more);
@@ -1500,10 +1504,12 @@ export class GeoPen extends Base {
     });
     return input;
   }
+  /** Objects that their condition hides at the moment */
+  #unmet = new Set<number>();
   /** Sliders over the drawing when there is no object list. */
   #showSliders(): void {
     const box = this.#ui.sliders;
-    const list = this.#ui.panel.hidden ? this.#objects.filter((o) => o.free && (o.range || o.on !== undefined) && o.visible) : [];
+    const list = this.#ui.panel.hidden ? this.#objects.filter((o) => o.free && (o.range || o.on !== undefined) && o.visible && !this.#unmet.has(o.id)) : [];
     const key = JSON.stringify(list.map((o) => [o.id, o.name, o.range, o.caption]));
     if (box.dataset["key"] !== key) {
       box.dataset["key"] = key;
@@ -1690,7 +1696,9 @@ export class GeoPen extends Base {
       try {
         this.#try(() => this.#fig.when(new Uint32Array(chosen), when.value, true));
       } catch (e) {
-        wrong.textContent = (e as Error).message;
+        const text = (wrong.textContent = (e as Error).message);
+        // A click into the drawing leaves the field and closes the card.
+        setTimeout(() => this.#alive && !when.matches(":focus") && this.#say(text));
       }
       this.#sync();
       this.#styling = false;
@@ -1718,7 +1726,7 @@ export class GeoPen extends Base {
       ...(list.length === 1 && o.range ? limits() : []),
       has((k) => k.movable || k.fixed) && field("fixed", fixed),
       has(canTrace) && field("trace", trace),
-      has(() => true) && field("when", when), wrong,
+      field("when", when), wrong,
     ];
     card.replaceChildren(...kids.filter((k): k is Node => !!k));
   }

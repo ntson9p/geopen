@@ -1618,6 +1618,10 @@ impl Engine {
         s.push(']');
         s
     }
+    /// Objects that their condition hides at the moment.
+    pub fn unmet(&self) -> Vec<Id> {
+        self.doc.iter().filter(|(n, _)| !self.doc.is_met(n)).map(|(n, _)| n.id).collect()
+    }
     /// Only the value texts, in the order of [`Engine::objects`].
     pub fn values(&self) -> String {
         let mut s = String::from("[");

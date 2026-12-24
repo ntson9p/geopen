@@ -211,6 +211,9 @@ impl Figure {
     pub fn values(&self) -> String {
         self.e.values()
     }
+    pub fn unmet(&self) -> Vec<u32> {
+        self.e.unmet()
+    }
     pub fn save(&self) -> String {
         self.e.save()
     }
