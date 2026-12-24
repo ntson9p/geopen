@@ -467,7 +467,7 @@ impl Doc {
 
     // -------------------------------------------------------------------- editing
 
-    fn next_id(&self) -> Id {
+    pub fn next_id(&self) -> Id {
         self.pos.len() as Id
     }
 

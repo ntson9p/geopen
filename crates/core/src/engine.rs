@@ -408,9 +408,24 @@ impl Engine {
         if self.read_only {
             return err("readOnly", src);
         }
+        let line = 1.6 * self.set.font as f64 / self.v2.scale;
         self.edit(|d| {
+            let before = d.next_id();
             let ids = d.define(src)?;
             corners(d, &ids);
+            // A new text goes below those that are at its place already.
+            for &id in &ids {
+                if id < before || d.kind(id) != Kind::Text {
+                    continue;
+                }
+                let taken: Vec<V3> = d.iter().filter(|(n, _)| n.id != id).filter_map(|(_, v)| if let Value::Text { at, .. } = v { Some(*at) } else { None }).collect();
+                let mut p = ORIGIN;
+                while taken.iter().any(|t| t.dist(p) < 0.9 * line) {
+                    p.y -= line;
+                }
+                d.set_state(id, [p.x, p.y, p.z]);
+                d.update(&[id]);
+            }
             Ok(ids)
         })
     }
@@ -1865,6 +1880,16 @@ mod tests {
         let mut f = Engine::new();
         f.load(&file).unwrap();
         assert_eq!(end(&f), 12.0);
+    }
+
+    #[test]
+    fn texts_from_commands_stand_below_each_other() {
+        let mut e = Engine::new();
+        for c in ["\"one\"", "\"two\"", "t = \"three\"", "t = \"four\""] {
+            e.command(c).unwrap();
+        }
+        let y: Vec<f64> = e.doc.iter().filter_map(|(_, v)| if let Value::Text { at, .. } = v { Some(at.y) } else { None }).collect();
+        assert!(y.len() == 3 && y[0] == 0.0 && y[1] < -0.3 && y[2] < y[1] - 0.3, "{y:?}");
     }
 
     #[test]
