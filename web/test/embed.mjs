@@ -246,12 +246,30 @@ test("figures below the window are there when the page is printed", async (t) =>
   await t.p.evaluate(() => dispatchEvent(new Event("beforeprint")));
   const now = await ink();
   if (now <= 100) {
-    await t.p.waitForTimeout(700);
-    const more = await t.p.evaluate(() => {
+    // What a browser that cannot be tried by hand did
+    const out = [now];
+    const about = () => t.p.evaluate(() => {
       const g = document.querySelector("geo-pen"), c = g.shadowRoot.querySelector("canvas");
-      return [c.width, c.height, c.clientWidth, c.clientHeight, g.objects.length, devicePixelRatio, scrollY];
+      const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+      let filled = 0;
+      for (let i = 3; i < d.length; i += 4) filled += d[i] > 0 ? 1 : 0;
+      return [c.width, c.height, c.clientWidth, c.clientHeight, filled, g.svg("2d").length].join();
     });
-    ok(false, `drawn: ${now} dark pixels, ${await ink()} later, ${more}`);
+    out.push(await about());
+    await t.p.waitForTimeout(500);
+    out.push(await ink());
+    await t.p.evaluate(() => {
+      const x = document.querySelector("geo-pen").shadowRoot.querySelector("canvas").getContext("2d");
+      x.fillStyle = "#000";
+      x.fillRect(0, 0, 30, 10);
+    });
+    out.push("own", await ink());
+    await t.p.evaluate(() => { document.querySelector("geo-pen").set("A", [-3, -2]); dispatchEvent(new Event("beforeprint")); });
+    out.push("again", await ink());
+    await t.p.evaluate(() => document.querySelector("geo-pen").scrollIntoView());
+    await t.p.waitForTimeout(500);
+    out.push("seen", await ink(), await about());
+    ok(false, "drawn: " + out.join(" | "));
   }
 }, { html: `<!doctype html><script type="module" src="geopen.js"></script><div style="height:4000px"></div><geo-pen view="2d" style="width:500px;height:260px">${TWO}</geo-pen>` });
 
