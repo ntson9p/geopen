@@ -237,7 +237,7 @@ Option 1, from the kernel to the finished editor. [README](../README.md) describ
 | 1. Core | Objects, dependencies, undo, save and load | Classical theorems in random positions, random editing with undo, every documented command |
 | 2. 2D tool | Points, lines, circles, polygons, conics, angles, measurements, transformations, paths | Every tool in the kernel; the interface with mouse, touch and keyboard in a real browser |
 | 3. Embedding | One HTML element, JavaScript API, one-file and frame versions | Tests with a strict security policy, 40 figures, hidden tabs, hostile page styles, printing |
-| 4. 3D tool | Points, lines, planes, spheres, prisms, pyramids, cones, cylinders, cross-sections, nets | Hidden lines compared with a slow independent method on random scenes |
+| 4. 3D tool | Points, lines, planes, spheres, prisms, pyramids, regular solids, cones, cylinders, frustums, cross-sections, divided solids, nets | Hidden lines and the order of opaque bodies compared with a slow independent method on random scenes |
 | 5. Hardening | Chromium, Firefox and WebKit on every change; compiles for iOS on every change | GitHub Actions |
 
 The finished editor downloads **320 KB** (brotli), a tenth of GeoGebra's embed. In a drawing with 602 objects, one
@@ -254,6 +254,8 @@ use. This is not legal advice.
 
 - Drawing speed on real graphics hardware and on phones. The test machine has no graphics card.
 - A real iPhone, iPad or Android device. Touch was tested with emulated events.
+- Real screen readers. Names, roles and contrast were checked with an automatic tool (axe-core), which finds nothing.
+- Vietnamese texts by a native speaker.
 - WebGPU output of the alternatives. Software WebGPU is broken on the test machine: a
   plain JavaScript test failed as well. The WebGL2 builds do draw correctly.
 - Whether the name "GeoPen" is free to use as a trademark.
