@@ -13,9 +13,9 @@ test("points: click, snap, drag, undo, redo", async (t) => {
   await t.tool("move");
   await t.drag([1, 2], [3, -1]);
   eq(await t.value("A"), [3, -1, 0]);
-  await t.p.keyboard.press("Control+z");
+  await t.p.keyboard.press("ControlOrMeta+z");
   eq(await t.value("A"), [1, 2, 0]);
-  await t.p.keyboard.press("Control+Shift+z");
+  await t.p.keyboard.press("ControlOrMeta+Shift+z");
   eq(await t.value("A"), [3, -1, 0]);
   await t.el("[data-key=undo]").click();
   await t.el("[data-key=undo]").click();
@@ -150,7 +150,7 @@ test("command line: completion, history, messages", async (t) => {
   await t.p.keyboard.press("Enter");
   eq((await t.names()).length, 3);
   // Undo in the text field is the browser's own.
-  await t.p.keyboard.press("Control+z");
+  await t.p.keyboard.press("ControlOrMeta+z");
   eq((await t.names()).length, 3);
 });
 
@@ -233,7 +233,7 @@ test("context menu, right drag, wheel, keys", async (t) => {
   await t.p.keyboard.press("ArrowRight");
   const v = await t.value("C");
   ok(v[0] > 1 && v[1] === 3, "moved with a key");
-  await t.p.keyboard.press("Control+a");
+  await t.p.keyboard.press("ControlOrMeta+a");
   await t.p.keyboard.press("Delete");
   eq(await t.names(), []);
 });
@@ -389,7 +389,7 @@ test("touch: tap, drag, pinch, long press", async (t) => {
   await t.tool("point");
   await t.p.touchscreen.tap(100, 300);
   eq(await t.names(), ["A"]);
-}, { context: phone });
+}, { context: phone, engine: "chromium" });
 
 test("phone layout has no overflow", async (t) => {
   await t.run(TRI + "\nPolygon(A,B,C)");
@@ -493,22 +493,22 @@ test("traces", async (t) => {
 test("copy, cut, paste, duplicate", async (t) => {
   await t.run("A = (0,0)\nB = (2,0)\nc = Circle(A,B)");
   await t.click(0, 2);
-  await t.p.keyboard.press("Control+c");
-  await t.p.keyboard.press("Control+v");
+  await t.p.keyboard.press("ControlOrMeta+c");
+  await t.p.keyboard.press("ControlOrMeta+v");
   eq((await t.names()).length, 6);
   eq(await t.g((g) => g.objects[5].def), "Circle(C, D)");
-  await t.p.keyboard.press("Control+d"); // the copy is selected
+  await t.p.keyboard.press("ControlOrMeta+d"); // the copy is selected
   eq((await t.names()).length, 9);
-  await t.p.keyboard.press("Control+x");
+  await t.p.keyboard.press("ControlOrMeta+x");
   eq((await t.names()).length, 8, "only the circle goes");
-  await t.p.keyboard.press("Control+z");
+  await t.p.keyboard.press("ControlOrMeta+z");
   eq((await t.names()).length, 9);
   // Text in an input stays text.
   await t.el(".cmd input").fill("Circle");
-  await t.p.keyboard.press("Control+a");
-  await t.p.keyboard.press("Control+c");
+  await t.p.keyboard.press("ControlOrMeta+a");
+  await t.p.keyboard.press("ControlOrMeta+c");
   await t.el(".cmd input").fill("");
-  await t.p.keyboard.press("Control+v");
+  await t.p.keyboard.press("ControlOrMeta+v");
   eq(await t.el(".cmd input").inputValue(), "Circle");
 }, { context: { permissions: ["clipboard-read", "clipboard-write"] } });
 

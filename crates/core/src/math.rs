@@ -147,12 +147,12 @@ pub fn quadratic(a: f64, b: f64, c: f64) -> Option<(f64, f64)> {
         let t = -c / b;
         return t.is_finite().then_some((t, t));
     }
+    // A line that touches a circle must give one point, not two or none by rounding.
     let mut d = b * b - 4.0 * a * c;
-    if d < 0.0 {
-        if d < -1e-12 * size {
-            return None;
-        }
+    if d.abs() <= 1e-12 * size {
         d = 0.0;
+    } else if d < 0.0 {
+        return None;
     }
     let q = -0.5 * (b + d.sqrt().copysign(b));
     let (r, s) = if q == 0.0 { (0.0, 0.0) } else { (q / a, c / q) };

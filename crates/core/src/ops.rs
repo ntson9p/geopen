@@ -294,6 +294,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("Perpendicular", "PerpendicularLine"), ("Parallel", "ParallelLine"), ("Centre", "Center"), ("Mirror", "Reflect"),
     ("Bisector", "AngleBisector"), ("Circumcircle", "Circle"), ("Circumcentre", "Circumcenter"), ("Incentre", "Incenter"),
     ("Orthocentre", "Orthocenter"), ("Enlarge", "Dilate"), ("Intersection", "Intersect"), ("CrossSection", "Section"),
+    ("RegularPolygon", "Polygon"), ("CommonPerp", "PerpendicularLine"), ("CommonPerpendicular", "PerpendicularLine"), ("Foot", "Projection"),
 ];
 
 pub fn is_cmd(name: &str) -> bool {

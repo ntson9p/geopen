@@ -21,11 +21,32 @@ export const ok = (v, what) => {
   if (!v) throw new Error(what ?? "failed");
 };
 
+/** Playwright's Firefox returns before the page has seen the input. */
+function patient(p) {
+  const slow = (o, names) => {
+    for (const n of names) {
+      const f = o[n];
+      if (f.slow) continue;
+      o[n] = async function (...a) {
+        const r = await f.apply(this, a);
+        await (this.page?.() ?? p).waitForTimeout(40);
+        return r;
+      };
+      o[n].slow = true;
+    }
+  };
+  slow(p.mouse, ["up", "click", "wheel"]);
+  slow(p.keyboard, ["press", "type"]);
+  slow(Object.getPrototypeOf(p.locator("x")), ["click", "dblclick", "press", "fill", "selectOption"]);
+}
+
 /** One figure on a page of its own, driven like a person would. */
 export class Page {
   static async open(browser, server, { path = "test.html", html, context = {}, headers } = {}) {
-    const c = await browser.newContext({ viewport: { width: 1100, height: 700 }, ...context });
+    const { permissions, ...rest } = context;
+    const c = await browser.newContext({ viewport: { width: 1100, height: 700 }, ...rest, ...(engine === "chromium" && permissions && { permissions }) });
     const p = await c.newPage();
+    if (engine === "firefox") patient(p);
     const t = new Page();
     Object.assign(t, { c, p, server, errors: [] });
     p.on("console", (m) => m.type() === "error" && t.errors.push(m.text()));
@@ -95,7 +116,7 @@ export class Page {
 }
 
 export async function main(only) {
-  const list = tests.filter((t) => !only || t.name.includes(only));
+  const list = tests.filter((t) => (!only || t.name.includes(only)) && (!t.opt.engine || t.opt.engine === engine));
   const browser = await launch();
   let failed = 0;
   let next = 0;

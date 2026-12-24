@@ -232,15 +232,48 @@ pub fn split_curve(
     n: usize,
     eps: f64,
 ) -> Vec<(Vec<P2>, bool)> {
-    let at = |i: usize| a + (b - a) * i as f64 / n as f64;
-    let pts: Vec<V3> = (0..=n).map(|i| f(at(i))).collect();
-    let scr: Vec<P2> = pts.iter().map(|&p| v.project(p)).collect();
+    let mut ts: Vec<f64> = (0..=n).map(|i| a + (b - a) * i as f64 / n as f64).collect();
+    let mut pts: Vec<V3> = ts.iter().map(|&t| f(t)).collect();
+    let mut scr: Vec<P2> = pts.iter().map(|&p| v.project(p)).collect();
     let bb = box_of(&scr);
     let near: Vec<&Occluder> = occ.iter().filter(|o| overlap(&o.bb, &bb)).collect();
+    // Something narrow may cover only a part between two steps: look there, too.
+    let mut sides: Vec<(P2, P2)> = vec![];
+    for o in &near {
+        match &o.shape {
+            Shape::Face { scr, .. } => sides.extend((0..scr.len()).map(|i| (scr[i], scr[(i + 1) % scr.len()]))),
+            Shape::Round { rulings, .. } => sides.extend(rulings.iter().map(|r| (v.project(r.0), v.project(r.1)))),
+            Shape::Ball { .. } => {}
+        }
+    }
+    let mut more: Vec<f64> = vec![];
+    for i in 0..if sides.len() < 2 { 0 } else { n } {
+        let (p, q) = (scr[i], scr[i + 1]);
+        let step = box_of(&[p, q]);
+        let mut cut: Vec<f64> = sides
+            .iter()
+            .filter(|s| overlap(&box_of(&[s.0, s.1]), &step))
+            .filter_map(|s| {
+                let (x, y) = (cross2(s.0, s.1, p), cross2(s.0, s.1, q));
+                (x * y < 0.0 && cross2(p, q, s.0) * cross2(p, q, s.1) <= 0.0).then_some(x / (x - y))
+            })
+            .collect();
+        cut.sort_by(f64::total_cmp);
+        more.extend(cut.windows(2).filter(|w| w[1] - w[0] > 1e-3).map(|w| ts[i] + (ts[i + 1] - ts[i]) * 0.5 * (w[0] + w[1])));
+    }
+    if !more.is_empty() {
+        ts.extend(more);
+        ts.sort_by(f64::total_cmp);
+        if b < a {
+            ts.reverse();
+        }
+        pts = ts.iter().map(|&t| f(t)).collect();
+        scr = pts.iter().map(|&p| v.project(p)).collect();
+    }
     let hidden = |p: V3, s: P2| near.iter().any(|o| o.hides(v, p, s, eps));
     let mut out: Vec<(Vec<P2>, bool)> = vec![];
     let mut state = None;
-    for i in 0..=n {
+    for i in 0..ts.len() {
         if !v.in_front(pts[i]) {
             state = None;
             continue;
@@ -251,7 +284,7 @@ pub fn split_curve(
             Some(old) => {
                 if old != h {
                     // Find the place where it changes.
-                    let (mut lo, mut hi) = (at(i - 1), at(i));
+                    let (mut lo, mut hi) = (ts[i - 1], ts[i]);
                     for _ in 0..24 {
                         let m = 0.5 * (lo + hi);
                         let p = f(m);
