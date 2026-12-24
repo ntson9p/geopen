@@ -45,6 +45,7 @@ fn comparisons() {
 
 #[test]
 fn written_as_they_are_read() {
+    assert_eq!(Doc::new().define("z = 1 == 2").unwrap_err().detail, "==");
     let mut d = doc("a = 2;b = 3;t = true;s = false;A = (1,2)");
     for (src, shown) in [
         ("a<=2", "a <= 2"), ("a ≥ 2", "a >= 2"), ("0<a<2", "0 < a && a < 2"), ("(a>1||t)&&s", "(a > 1 || t) && s"), ("a>1||(t&&s)", "a > 1 || t && s"),
@@ -71,6 +72,16 @@ fn choice() {
     assert_eq!(v("q"), Value::Undef);
     assert!(matches!(v("P"), Value::Point(p) if p.x == 7.0));
     assert!(matches!(v("c"), Value::Conic(c) if c.a == 2.0));
+}
+
+#[test]
+fn products_of_vectors() {
+    let d = doc("A = (1,1,1);u = Vector(A, (2,1,1));v = Vector((-3,3,0));p = Dot(u, v);w = Cross(u, v);a = Angle(u, v);right = Dot(w, u) == 0 && Dot(w, v) == 0");
+    let v = |n: &str| d.value(d.find(n).unwrap()).clone();
+    assert_eq!(v("p"), Value::num(-3.0));
+    assert!(matches!(v("w"), Value::Vector { v, .. } if (v.x, v.y, v.z) == (0.0, 0.0, 3.0)));
+    assert!(matches!(v("a"), Value::Angle(a) if (a.v - 0.75 * std::f64::consts::PI).abs() < 1e-12));
+    assert_eq!(v("right"), Value::Bool(true));
 }
 
 #[test]

@@ -127,7 +127,7 @@ ops! {
     CutPP, CutPS, CutSS, Section, SectionSphere,
     Prism, PrismH, Pyramid, PyramidH, Cube, Tetra, Octa, Cone, ConeH, ConeR, Cylinder, CylinderH, CylinderR,
     SphereP, SphereR, Sphere4, Circumsphere, Insphere,
-    If, Distance, Length, Perimeter, Area, Volume, Slope, Radius, Angle3, Reflex3, AngleLL, AngleLF, AngleFF,
+    If, Dot, Cross, Distance, Length, Perimeter, Area, Volume, Slope, Radius, Angle3, Reflex3, AngleLL, AngleVV, AngleLF, AngleFF,
     MirrorL, MirrorP, MirrorPl, Invert, Rotate, RotateAxis, Translate, Translate2, Dilate,
     Locus, Polyline, Net,
 }
@@ -269,6 +269,8 @@ pub static CMDS: &[Cmd] = cmds! {
     "Area" Area(F) Num;
     "Area" Area(Sphere) Num;
     "Area" Area(Solid) Num;
+    "Dot" Dot(V, V) Num;
+    "Cross" Cross(V, V) Vector;
     "If" If(B, N, N) Num;
     "If" If(B, P, P) Point;
     "Volume" Volume(Solid) Num;
@@ -279,6 +281,7 @@ pub static CMDS: &[Cmd] = cmds! {
     "Angle" Angle3(P, P, P) Angle;
     "ReflexAngle" Reflex3(P, P, P) Angle;
     "Angle" AngleLL(L, L) Angle;
+    "Angle" AngleVV(V, V) Angle;
     "Angle" AngleLF(L, F) Angle;
     "Angle" AngleLF(F, L) Angle;
     "Angle" AngleFF(F, F) Angle;
@@ -790,6 +793,10 @@ fn compute(op: Op, a: &[Value], st: [f64; 3]) -> Option<Value> {
     let f = |i: usize| v(i)?.plane();
     match op {
         Op::Free | Op::Expr | Op::Locus => None,
+        Op::Dot | Op::Cross => {
+            let (Value::Vector { at, v: a }, Value::Vector { v: b, .. }) = (v(0)?, v(1)?) else { return None };
+            if op == Op::Dot { Some(Value::num(a.dot(*b))) } else { Some(Value::Vector { at: *at, v: a.cross(*b) }) }
+        }
         // Only the chosen side has to exist.
         Op::If => match v(0)? {
             Value::Bool(b) => v(if *b { 1 } else { 2 }).cloned(),
@@ -1210,6 +1217,11 @@ fn compute(op: Op, a: &[Value], st: [f64; 3]) -> Option<Value> {
             let at = distance(&Value::Line(gx), &Value::Line(gy)).map_or(x.p, |(_, p, _)| p);
             angle(at, x.d, w)
         }
+        // Vectors have a direction, so this angle can be obtuse. It is drawn at the start of the first.
+        Op::AngleVV => match (v(0)?, v(1)?) {
+            (Value::Vector { at, v: a }, Value::Vector { v: b, .. }) => angle(*at, *a, *b),
+            _ => None,
+        },
         Op::AngleLF => {
             let (m, pl) = match (v(0)?, v(1)?) {
                 (Value::Line(m), x) | (x, Value::Line(m)) => (*m, x.plane()?),

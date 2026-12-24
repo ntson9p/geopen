@@ -496,6 +496,11 @@ fn shown_op(op: char) -> &'static str {
     }
 }
 
+/// A sign as it was typed
+fn sign(c: char) -> String {
+    if matches!(c, '≤' | '≥' | '≡' | '≠' | '∧' | '∨') { shown_op(c).into() } else { c.into() }
+}
+
 pub fn show_cmd(op: Op, args: &[Expr], s: &dyn Scope) -> String {
     if args.is_empty() {
         return cmd_name(op, &[]).into();
@@ -781,7 +786,7 @@ impl Parser<'_> {
             Tok::Name(n) => err("syntax", n.clone()),
             Tok::Num(n) => err("syntax", show_num(*n)),
             Tok::Str(s) => err("syntax", s.clone()),
-            Tok::Sym(c) => err("syntax", *c),
+            Tok::Sym(c) => err("syntax", sign(*c)),
         }
     }
 
@@ -953,7 +958,7 @@ impl Parser<'_> {
                 Ok(Expr::Not(Box::new(e)))
             }
             Tok::End => err("syntax", "…"),
-            Tok::Sym(c) => err("syntax", c),
+            Tok::Sym(c) => err("syntax", sign(c)),
             Tok::Str(s) => err("syntax", s),
         }
     }

@@ -108,7 +108,9 @@ plane it lies in, and a segment, ray or vector mostly for a line.
 | `Area(t)`, `Area(c)`, `Area(k)`, `Volume(k)`, `Volume(b)` | Area, surface and volume |
 | `Angle(A, B, C)`, `ReflexAngle(A, B, C)` | Angle at `B`, below or above 180° |
 | `Angle(f, g)`, `Angle(f, p)`, `Angle(p, q)` | Angle between lines and planes |
+| `Angle(u, Vector(A, B))` | Angle between two vectors, up to 180° |
 | `Slope(f)` | Slope |
+| `Dot(u, Vector(A, B))`, `Cross(u, Vector(A, B))` | Dot and cross product of two vectors |
 
 ## Choosing
 
