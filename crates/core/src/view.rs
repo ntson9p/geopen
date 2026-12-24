@@ -453,21 +453,12 @@ pub fn clip_half(planes: &[(f64, f64)], range: (f64, f64)) -> Option<(f64, f64)>
     (a < b && a.is_finite() && b.is_finite()).then_some((a, b))
 }
 
-/// Bounding ball of all visible bounded objects, `None` for an empty construction.
-pub fn bounds(doc: &Doc, keep: impl Fn(&Node, &Value) -> bool) -> Option<(V3, f64)> {
-    let mut lo = v3(f64::MAX, f64::MAX, f64::MAX);
-    let mut hi = -lo;
-    let mut add = |p: V3| {
-        lo = v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
-        hi = v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
-    };
-    let mut around = |c: V3, r: f64| {
-        add(c - v3(r, r, r));
-        add(c + v3(r, r, r));
-    };
+/// Balls that together contain the visible bounded objects.
+pub fn extent(doc: &Doc, keep: impl Fn(&Node, &Value) -> bool) -> Vec<(V3, f64)> {
+    let mut out: Vec<(V3, f64)> = vec![];
     let ring = |c: &Conic| (0..16).map(|i| c.at(TAU * i as f64 / 16.0)).collect::<Vec<_>>();
     for (n, v) in doc.iter().filter(|(n, v)| n.style.visible && keep(n, v)) {
-        let mut each = |p: &[V3]| p.iter().for_each(|&p| around(p, 0.0));
+        let mut each = |p: &[V3]| out.extend(p.iter().map(|&p| (p, 0.0)));
         match v {
             Value::Point(p) => each(&[*p]),
             Value::Text { at, .. } => each(&[*at]),
@@ -477,7 +468,7 @@ pub fn bounds(doc: &Doc, keep: impl Fn(&Node, &Value) -> bool) -> Option<(V3, f6
             Value::Conic(c) if c.kind == ConicKind::Ellipse => each(&ring(c)),
             Value::Conic(c) => each(&[c.c, c.at(1.5)]),
             Value::Polygon(p) => each(p),
-            Value::Sphere { c, r } => around(*c, *r),
+            Value::Sphere { c, r } => out.push((*c, *r)),
             Value::Solid(Solid::Poly { verts, .. }) => each(verts),
             Value::Solid(Solid::Cone { base, apex }) => {
                 each(&ring(base));
@@ -488,8 +479,21 @@ pub fn bounds(doc: &Doc, keep: impl Fn(&Node, &Value) -> bool) -> Option<(V3, f6
                 each(&r);
                 each(&r.iter().map(|&p| p + *h).collect::<Vec<_>>());
             }
+            // A locus may run off to infinity.
+            Value::Curve { runs, .. } if n.op != Op::Locus => runs.iter().for_each(|r| each(r)),
             _ => {}
         }
+    }
+    out
+}
+
+/// Bounding ball of all visible bounded objects, `None` for an empty construction.
+pub fn bounds(doc: &Doc, keep: impl Fn(&Node, &Value) -> bool) -> Option<(V3, f64)> {
+    let mut lo = v3(f64::MAX, f64::MAX, f64::MAX);
+    let mut hi = -lo;
+    for (p, r) in extent(doc, keep) {
+        lo = v3(lo.x.min(p.x - r), lo.y.min(p.y - r), lo.z.min(p.z - r));
+        hi = v3(hi.x.max(p.x + r), hi.y.max(p.y + r), hi.z.max(p.z + r));
     }
     (lo.x <= hi.x).then(|| (lo.lerp(hi, 0.5), lo.dist(hi) / 2.0))
 }

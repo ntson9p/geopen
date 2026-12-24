@@ -474,14 +474,14 @@ pub fn project(x: &Value, inside: bool, p: V3) -> Option<[f64; 3]> {
 fn on_sides(p: &[V3], closed: bool, q: V3) -> Option<(f64, f64)> {
     let n = if closed { p.len() } else { p.len().checked_sub(1)? };
     (0..n)
-        .filter_map(|i| {
+        .map(|i| {
             let (a, b) = (p[i], p[(i + 1) % p.len()]);
             if a == b {
-                return Some((a.dist(q), i as f64));
+                return (a.dist(q), i as f64);
             }
             let l = Line { p: a, d: b - a, ext: Extent::Segment };
             let t = l.clamp(l.param(q));
-            Some((l.at(t).dist(q), i as f64 + t))
+            (l.at(t).dist(q), i as f64 + t)
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
 }
@@ -707,7 +707,7 @@ fn net(s: &Solid, t: f64) -> Option<Value> {
         }
         i += 1;
     }
-    let runs = faces.iter().zip(&place).filter_map(|(f, x)| Some(f.iter().map(|&i| x.as_ref().map(|x| x.pt(pt(i)))).collect::<Option<Vec<_>>>()?)).collect();
+    let runs = faces.iter().zip(&place).filter_map(|(f, x)| x.map(|x| f.iter().map(|&i| x.pt(pt(i))).collect())).collect();
     Some(Value::Curve { runs, closed: true })
 }
 

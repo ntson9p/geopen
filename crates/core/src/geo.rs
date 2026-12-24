@@ -608,9 +608,7 @@ pub fn section(pl: &Plane, s: &Solid) -> Option<Value> {
                     let d = n.cross(pl.n);
                     hits.sort_by(|a, b| cut(a.0, a.1).dot(d).total_cmp(&cut(b.0, b.1).dot(d)));
                 }
-                for c in hits.chunks_exact(2) {
-                    seg.push((c[0], c[1]));
-                }
+                seg.extend(hits.as_chunks::<2>().0.iter().map(|c| (c[0], c[1])));
             }
             let mut loops: Vec<Vec<V3>> = vec![];
             while let Some((first, mut cur)) = seg.pop() {

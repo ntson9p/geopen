@@ -1165,7 +1165,7 @@ impl Engine {
             .filter_map(|i| if let Value::Point(p) = self.doc.value(i) { Some((i, *p)) } else { None })
             .collect();
         let vertical = view == 1 && (m.shift || self.vertical == Some(h.id));
-        (!pts.is_empty()).then(|| Drag::Points { ids: pts, from: h.at, vertical })
+        (!pts.is_empty()).then_some(Drag::Points { ids: pts, from: h.at, vertical })
     }
     /// Free points that carry an object, if they alone decide where it is.
     fn carriers(&self, id: Id) -> Option<Vec<Id>> {

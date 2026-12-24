@@ -113,7 +113,9 @@ export async function main(only) {
         console.log("ok  ", t.name);
       } catch (e) {
         failed++;
-        console.log("FAIL", t.name, "\n    ", String(e.stack ?? e).split("\n").slice(0, 6).join("\n     "));
+        const why = String(e.stack ?? e).split("\n").slice(0, 6);
+        console.log("FAIL", t.name, "\n    ", why.join("\n     "));
+        if (process.env.GITHUB_ACTIONS) console.log(`::error title=${t.name} (${engine})::${why.join("%0A")}`);
       }
       await page?.c.close();
     }

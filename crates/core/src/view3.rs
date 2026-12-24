@@ -104,7 +104,22 @@ impl View3 {
             return;
         };
         self.target = c;
-        self.scale = if r < 1e-9 { 50.0 } else { (self.w.min(self.h) / (2.35 * r)).clamp(1e-5, 1e7) };
+        if r < 1e-9 {
+            self.scale = 50.0;
+            return;
+        }
+        // What this direction shows of the objects, in the plane of the screen
+        let balls = extent(doc, |_, _| true);
+        let span = |a: V3| {
+            let lo = balls.iter().map(|b| (b.0 - c).dot(a) - b.1).fold(f64::MAX, f64::min);
+            let hi = balls.iter().map(|b| (b.0 - c).dot(a) + b.1).fold(f64::MIN, f64::max);
+            ((lo + hi) / 2.0, (hi - lo) / 2.0)
+        };
+        let ((x, hw), (y, hh)) = (span(self.r), span(self.u));
+        self.target = c + self.r * x + self.u * y;
+        // Turning must not push much of it out of the window.
+        let k = (self.w / (2.4 * hw.max(0.6 * r))).min(self.h / (2.4 * hh.max(0.6 * r)));
+        self.scale = k.clamp(1e-5, 1e7);
     }
 
     /// Unit vector towards the viewer at the target.
@@ -189,7 +204,8 @@ impl View3 {
     pub fn rim_silhouette(&self, l: &Line, k: &Conic) -> Option<(f64, f64)> {
         let n = k.n();
         // Projected onto the ellipse's plane along the view, in homogeneous coordinates.
-        let (w, f): ((f64, f64), Box<dyn Fn(V3) -> (f64, f64)>) = match self.eye() {
+        type Lin = (f64, f64);
+        let (w, f): (Lin, Box<dyn Fn(V3) -> Lin>) = match self.eye() {
             None => {
                 let en = self.e.dot(n);
                 let (q, e) = (l.p - k.c, self.e);

@@ -395,8 +395,7 @@ impl Doc {
         let mut from_p = vec![false; self.pos.len()];
         from_p[*p as usize] = true;
         let mut chain: Vec<usize> = vec![];
-        for i in ip + 1..=iq.max(ip) {
-            let m = &self.nodes[i];
+        for (i, m) in self.nodes.iter().enumerate().take(iq + 1).skip(ip + 1) {
             if m.deps.iter().any(|&d| from_p[d as usize]) {
                 from_p[m.id as usize] = true;
                 chain.push(i);
@@ -1181,7 +1180,7 @@ mod tests {
         let d = doc(RICH);
         assert_eq!(num(&d, "d"), 10f64.sqrt() / 2.0);
         assert_eq!(at(&d, "N"), v3(8.0, 0.0, 0.0));
-        assert_eq!(at(&d, "I_{1}").dist(at(&d, "I_{2}")) > 1.0, true);
+        assert!(at(&d, "I_{1}").dist(at(&d, "I_{2}")) > 1.0);
         assert!((num(&d, "a1") - 3f64.atan()).abs() < 1e-15);
         assert!(matches!(d.value(d.find("txt").unwrap()), Value::Text { s, .. } if s == "AB = 4 cm"));
         assert!(matches!(d.value(d.find("cs").unwrap()), Value::Conic(_)));

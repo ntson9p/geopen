@@ -98,7 +98,7 @@ fn split(v: &View3, p: &Patch, q: &Patch, tol: f64) -> Option<[Patch; 2]> {
             })
             .collect();
         t.sort_by(f64::total_cmp);
-        t.chunks_exact(2).map(|c| (c[0], c[1])).collect::<Vec<_>>()
+        t.as_chunks::<2>().0.iter().map(|c| (c[0], c[1])).collect::<Vec<_>>()
     };
     let (s, t) = (spans(&p.pts, b), spans(&q.pts, a));
     let min = tol / l.d.len();
