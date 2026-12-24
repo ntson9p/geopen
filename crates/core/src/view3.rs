@@ -343,7 +343,7 @@ impl View3 {
             }
         }
         for (n, v) in sc.traces.iter().filter_map(|(i, v)| Some((sc.doc.get(*i)?, v))) {
-            self.trace(sc, out, n, v);
+            self.trace(sc, out, n, v, reach, eps);
         }
         let points: Vec<_> = shown
             .iter()
@@ -430,27 +430,19 @@ impl View3 {
     }
 
     /// Faint copy of an object in an earlier position, without hidden parts.
-    fn trace(&self, sc: &Scene, out: &mut DrawList, n: &Node, v: &Value) {
-        let runs = match v {
-            Value::Point(p) => {
-                if self.in_front(*p) {
-                    draw_trace_point(out, sc, n, self.project(*p));
-                }
-                return;
+    /// A faint outline of where an object was
+    fn trace(&self, sc: &Scene, out: &mut DrawList, n: &Node, v: &Value, reach: (V3, f64), eps: f64) {
+        if let Value::Point(p) = v {
+            if self.in_front(*p) {
+                draw_trace_point(out, sc, n, self.project(*p));
             }
-            Value::Line(l) => match self.clip(l, 30.0) {
-                Some((a, b)) => vec![vec![l.at(a), l.at(b)]],
-                None => return,
-            },
-            Value::Conic(c) if c.kind == ConicKind::Ellipse => {
-                let (a, w) = c.arc.unwrap_or((0.0, TAU));
-                vec![(0..=64).map(|i| c.at(a + w * i as f64 / 64.0)).collect()]
-            }
-            v => outline(v),
-        };
+            return;
+        }
+        let mut inks = vec![];
+        self.collect(&Scene { selected: &[], hover: None, ..*sc }, n, v, reach, &mut vec![], &mut vec![], &mut inks);
         out.begin();
-        for r in runs.iter().filter(|r| r.iter().all(|&p| self.in_front(p))) {
-            out.poly(&r.iter().map(|&p| self.project(p)).collect::<Vec<_>>(), false);
+        for (pts, _) in inks.iter().flat_map(|ink| self.pieces(ink, &[], eps)) {
+            out.poly(&pts, false);
         }
         out.stroke(sc.theme.color(n.style.color), 0.35, n.style.width * 0.7, 0);
     }
@@ -829,12 +821,17 @@ impl View3 {
             Value::Line(l) => Some(l.at(l.clamp(self.near_ray(l, s)))),
             Value::Plane(p) => on(p),
             Value::Conic(c) => {
+                // How far away the visible part of an open curve can be
+                let far = c.c.dist(self.target) + 4.0 * self.w.max(self.h) / self.scale;
                 let (f, a, b): (Box<dyn Fn(f64) -> V3>, f64, f64) = match (c.kind, c.arc) {
                     (_, Some((a, w))) => (Box::new(|t| c.at(t)), a, a + w),
                     (ConicKind::Ellipse, _) => (Box::new(|t| c.at(t)), 0.0, TAU),
-                    (ConicKind::Parabola, _) => (Box::new(|t| c.at(t)), -20.0, 20.0),
+                    (ConicKind::Parabola, _) => (Box::new(|t| c.at(t)), -(far / c.a).sqrt(), (far / c.a).sqrt()),
                     // Both branches in one parameter
-                    _ => (Box::new(|t: f64| c.at(if t < 10.0 { (t - 5.0).exp() } else { -(t - 15.0).exp() })), 0.0, 19.99),
+                    _ => {
+                        let k = (2.0 * far / c.a.min(c.b) + 1.0).ln() / 5.0;
+                        (Box::new(move |t: f64| c.at(if t < 10.0 { (k * (t - 5.0)).exp() } else { -(k * (t - 15.0)).exp() })), 0.0, 19.99)
+                    }
                 };
                 let t = minimize(|t| self.screen_dist(f(t), s), a, b, 160);
                 Some(f(t))

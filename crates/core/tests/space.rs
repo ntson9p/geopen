@@ -342,3 +342,46 @@ fn latex_is_valid_and_says_the_same() {
     assert!(big < 300.0, "{big}");
     assert!(t.contains("\\draw") && t.contains("\\fill"));
 }
+
+#[test]
+fn far_out_on_narrow_curves() {
+    for (curve, on) in [("Parabola((0,0.02),Line((0,-0.02),(1,-0.02)))", v3(1.0, 12.5, 0.0)), ("Hyperbola((-1.001,0),(1.001,0),(1,0.01))", v3(15.0, 0.6, 0.0))] {
+        let mut e = eng(&format!("c = {curve}; P = Point(c)"));
+        let i = id(&e, "P");
+        e.look(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
+        e.v3.scale = 20.0;
+        // Both ends of the curve, and back
+        for want in [on, v3(-on.x, on.y, 0.0), on] {
+            e.doc.move_point(i, want);
+            e.doc.update(&[i]);
+            let want = at(&e, "P");
+            let s = e.v3.project(want);
+            e.doc.move_point(i, v3(0.0, 0.0, 0.0));
+            e.doc.update(&[i]);
+            let from = e.v3.project(at(&e, "P"));
+            drag(&mut e, 1, from, &[[300.0, 200.0], s]);
+            assert!(at(&e, "P").dist(want) * e.v3.scale < 1.0, "{curve}: {:?} is not {want:?}", at(&e, "P"));
+        }
+    }
+}
+
+#[test]
+fn everything_leaves_a_trace_in_space() {
+    for cmd in [
+        "x = Vector(A, B)", "x = Segment(A, B)", "x = Line(A, B)", "x = Sphere(A, 1)", "x = Circle(A, 1)", "x = Polygon(A, B, (1,3))", "x = Angle(B, A, (1,3))",
+        "x = Parabola(A, Line((0,5),(1,5)))", "x = Hyperbola(A, B, (1,3))", "x = Polyline(A, B, (1,3))",
+    ] {
+        let mut e = eng(&format!("A = (0,0); B = (2,1); s = {}", cmd.strip_prefix("x = ").unwrap()));
+        let (a, x) = (id(&e, "A"), id(&e, "s"));
+        e.style(&[x], "{\"trace\":true}", true);
+        let faint = |e: &mut Engine| marks(e.render(1)).iter().filter(|m| m.0 == code::STROKE && (m.2 - 0.35).abs() < 1e-6).count();
+        let old = faint(&mut e);
+        e.set_value(a, [0.5, -0.5, 0.0], true);
+        assert!(faint(&mut e) > old, "{cmd}");
+        let empty = {
+            let o = &e.render(1).ops;
+            (1..o.len()).any(|i| o[i - 1] == code::BEGIN && o[i] == code::STROKE && o.get(i + 4).is_some_and(|d| *d == 0.0) && (o[i + 2] - 0.35).abs() < 1e-6)
+        };
+        assert!(!empty, "{cmd}: the trace has no line");
+    }
+}
