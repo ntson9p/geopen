@@ -279,6 +279,9 @@ impl View3 {
                 }
             }
         }
+        for (n, v) in sc.traces.iter().filter_map(|(i, v)| Some((sc.doc.get(*i)?, v))) {
+            self.trace(sc, out, n, v);
+        }
         let points: Vec<_> = shown
             .iter()
             .filter_map(|(n, v)| if let Value::Point(p) = v { Some((n, *p)) } else { None })
@@ -346,6 +349,32 @@ impl View3 {
                 draw_label(out, self, sc, n, v, &strokes);
             }
         }
+    }
+
+    /// Faint copy of an object in an earlier position, without hidden parts.
+    fn trace(&self, sc: &Scene, out: &mut DrawList, n: &Node, v: &Value) {
+        let runs = match v {
+            Value::Point(p) => {
+                if self.in_front(*p) {
+                    draw_trace_point(out, sc, n, self.project(*p));
+                }
+                return;
+            }
+            Value::Line(l) => match self.clip(l, 30.0) {
+                Some((a, b)) => vec![vec![l.at(a), l.at(b)]],
+                None => return,
+            },
+            Value::Conic(c) if c.kind == ConicKind::Ellipse => {
+                let (a, w) = c.arc.unwrap_or((0.0, TAU));
+                vec![(0..=64).map(|i| c.at(a + w * i as f64 / 64.0)).collect()]
+            }
+            v => outline(v),
+        };
+        out.begin();
+        for r in runs.iter().filter(|r| r.iter().all(|&p| self.in_front(p))) {
+            out.poly(&r.iter().map(|&p| self.project(p)).collect::<Vec<_>>(), false);
+        }
+        out.stroke(sc.theme.color(n.style.color), 0.35, n.style.width * 0.7, 0);
     }
 
     fn axis_lines(&self, set: &Settings) -> Vec<(V3, V3)> {

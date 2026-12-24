@@ -124,7 +124,7 @@ ops! {
     SphereP, SphereR, Sphere4, Circumsphere, Insphere,
     Distance, Length, Perimeter, Area, Volume, Slope, Radius, Angle3, Reflex3, AngleLL, AngleLF, AngleFF,
     MirrorL, MirrorP, MirrorPl, Invert, Rotate, RotateAxis, Translate, Translate2, Dilate,
-    Locus,
+    Locus, Polyline, Net,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,6 +177,7 @@ pub static CMDS: &[Cmd] = cmds! {
     "Section" Section(F, Solid) Curve;
     "Section" Section(Solid, F) Curve;
     "Section" SectionSphere(F, Sphere) Circle;
+    "Net" Net(Solid, N) Curve;
     "Vertex" Vertex(G, N) Point multi;
     "Vertex" Vertex(Solid, N) Point multi;
     "Focus" Focus(C, N) Point multi;
@@ -297,6 +298,7 @@ const ALIASES: &[(&str, &str)] = &[
 
 pub fn is_cmd(name: &str) -> bool {
     name.eq_ignore_ascii_case("polygon")
+        || name.eq_ignore_ascii_case("polyline")
         || CMDS.iter().any(|c| c.name.eq_ignore_ascii_case(name))
         || ALIASES.iter().any(|a| a.0.eq_ignore_ascii_case(name))
 }
@@ -308,6 +310,9 @@ pub fn find_cmd(name: &str, kinds: &[Kind]) -> Option<(Op, Out, bool)> {
             && (c.args.len() == kinds.len() || c.multi && c.args.len() == kinds.len() + 1)
             && c.args.iter().zip(kinds).all(|(t, &k)| t.accepts(k))
     };
+    if name.eq_ignore_ascii_case("polyline") && kinds.len() >= 2 && kinds.iter().all(|&k| k == Kind::Point) {
+        return Some((Op::Polyline, Out::K(Kind::Curve), false));
+    }
     if name.eq_ignore_ascii_case("polygon") && kinds.len() >= 3 && kinds.iter().all(|&k| k == Kind::Point) {
         return Some((Op::Polygon, Out::K(Kind::Polygon), false));
     }
@@ -318,6 +323,7 @@ pub fn find_cmd(name: &str, kinds: &[Kind]) -> Option<(Op, Out, bool)> {
 pub fn cmd_name(op: Op) -> &'static str {
     match op {
         Op::Polygon => "Polygon",
+        Op::Polyline => "Polyline",
         Op::AxisX => "xAxis",
         Op::AxisY => "yAxis",
         Op::AxisZ => "zAxis",
@@ -675,6 +681,36 @@ fn edge(v: &Value, i: f64) -> Option<Value> {
 }
 
 /// Number of solutions, vertices, edges … that currently exist for a multi command.
+/// Unfolds a polyhedron around its first face. `t` runs from 0 (closed) to 1 (flat).
+fn net(s: &Solid, t: f64) -> Option<Value> {
+    let Solid::Poly { verts, faces } = s else { return None };
+    let pt = |i: u32| verts[i as usize];
+    let normal = |f: &[u32]| newell(&f.iter().map(|&i| pt(i)).collect::<Vec<_>>()).unit();
+    let mut place: Vec<Option<Xf>> = vec![None; faces.len()];
+    place[0] = Some(Xf::translate(ORIGIN));
+    let mut order = vec![0];
+    let mut i = 0;
+    while i < order.len() {
+        let (f, x) = (&faces[order[i]], place[order[i]]?);
+        for k in 0..f.len() {
+            let (a, b) = (f[k], f[(k + 1) % f.len()]);
+            // The neighbour runs along the same edge the other way round.
+            let next = (0..faces.len()).find(|&j| {
+                let g = &faces[j];
+                place[j].is_none() && (0..g.len()).any(|m| g[m] == b && g[(m + 1) % g.len()] == a)
+            });
+            let Some(j) = next else { continue };
+            let (d, n, m) = ((pt(b) - pt(a)).unit()?, normal(f)?, normal(&faces[j])?);
+            let turn = m.cross(n).dot(d).atan2(m.dot(n));
+            place[j] = Some(Xf::rotate(pt(a), d, turn * t).then(&x));
+            order.push(j);
+        }
+        i += 1;
+    }
+    let runs = faces.iter().zip(&place).filter_map(|(f, x)| Some(f.iter().map(|&i| x.as_ref().map(|x| x.pt(pt(i)))).collect::<Option<Vec<_>>>()?)).collect();
+    Some(Value::Curve { runs, closed: true })
+}
+
 pub fn count(op: Op, a: &[Value]) -> usize {
     match op {
         Op::Intersect => a.get(1).map_or(0, |b| intersect(&a[0], b).len()),
@@ -939,6 +975,11 @@ fn compute(op: Op, a: &[Value], st: [f64; 3]) -> Option<Value> {
             }
             Some(Value::Polygon(q))
         }
+        Op::Polyline => {
+            let q: Vec<V3> = (0..a.len()).map(p).collect::<Option<_>>()?;
+            Some(Value::Curve { runs: vec![q], closed: false })
+        }
+        Op::Net => net(s(0)?, n(1)?.clamp(0.0, 1.0)),
         Op::RegPoly => reg_poly(p(0)?, p(1)?, n(2)?, up_from(p(1)? - p(0)?)),
         Op::RegPolyIn => {
             let (pl, d) = (f(3)?, p(1)? - p(0)?);

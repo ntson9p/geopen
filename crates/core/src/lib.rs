@@ -13,6 +13,7 @@ pub mod json;
 pub mod math;
 pub mod ops;
 pub mod paint;
+pub mod relate;
 pub mod show;
 pub mod tools;
 pub mod value;

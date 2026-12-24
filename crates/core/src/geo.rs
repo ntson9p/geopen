@@ -725,6 +725,10 @@ impl Xf {
         x.t = c - x.pt(c);
         x
     }
+    /// This movement first, then `o`.
+    pub fn then(&self, o: &Xf) -> Xf {
+        Xf { m: self.m.map(|c| o.dir(c)), k: self.k * o.k, t: o.pt(self.t) }
+    }
     pub fn translate(v: V3) -> Xf {
         Xf { m: [X, Y, Z], k: 1.0, t: v }
     }

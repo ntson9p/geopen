@@ -91,6 +91,11 @@ pub struct Engine {
     changes: u32,
     list: DrawList,
     read_only: bool,
+    traces: Vec<(Id, Value)>,
+    /// Shows only the first objects, for playing the construction
+    step: Option<usize>,
+    /// Message for the user that the last action left
+    notice: Option<Error>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,6 +119,7 @@ impl Engine {
             undo: vec![], redo: vec![], tool: &TOOLS[0], picks: vec![], ask: None, selected: vec![], hover: None,
             preview: None, drag: Drag::None, start: [0.0; 2], last: [0.0; 2], moved: false, vertical: None,
             style_from: None, changes: u32::MAX, list: DrawList::default(), read_only: false,
+            traces: vec![], step: None, notice: None,
         }
     }
 
@@ -153,8 +159,9 @@ impl Engine {
             picked = self.picks.iter().filter_map(|p| self.doc.find(&p.text)).collect();
             &picked
         };
-        let doc = if plain { &self.doc } else { self.preview.as_ref().unwrap_or(&self.doc) };
-        let sc = Scene { doc, set: &self.set, theme, selected, hover: self.hover.filter(|_| !plain) };
+        let shown = self.shown();
+        let doc = if plain { &*shown } else { self.preview.as_ref().unwrap_or(&shown) };
+        let sc = Scene { doc, set: &self.set, theme, selected, hover: self.hover.filter(|_| !plain), traces: &self.traces };
         if view == 0 { self.v2.render(&sc, out) } else { self.v3.render(&sc, out) }
         if let (Drag::Box, true, false) = (&self.drag, self.moved, plain) {
             let (a, b) = (self.start, self.last);
@@ -177,6 +184,13 @@ impl Engine {
         let (w, h) = if view == 0 { (self.v2.w, self.v2.h) } else { (self.v3.w, self.v3.h) };
         out.to_svg(w, h, &self.theme)
     }
+    /// For LaTeX; always in light colours.
+    pub fn tikz(&self, view: ViewNo) -> String {
+        let mut out = DrawList::default();
+        self.draw_into(view, LIGHT, true, &mut out);
+        let (w, h) = if view == 0 { (self.v2.w, self.v2.h) } else { (self.v3.w, self.v3.h) };
+        out.to_tikz(w, h)
+    }
     /// The drawing without selection marks, for image export.
     pub fn render_plain(&mut self, view: ViewNo) -> &DrawList {
         let mut out = std::mem::take(&mut self.list);
@@ -187,7 +201,134 @@ impl Engine {
     }
 
     fn hits_in(&self, view: ViewNo, s: [f64; 2], tol: f64) -> Vec<Hit> {
-        if view == 0 { self.v2.hits(&self.doc, &self.set, s, tol) } else { self.v3.hits(&self.doc, &self.set, s, tol) }
+        let doc = self.shown();
+        if view == 0 { self.v2.hits(&doc, &self.set, s, tol) } else { self.v3.hits(&doc, &self.set, s, tol) }
+    }
+
+    // -------------------------------------------------------------------- playing the construction
+
+    /// Objects in the order in which they appear; parts come with their whole.
+    fn stages(&self) -> Vec<Id> {
+        self.doc.iter().filter(|(n, _)| n.style.visible && n.owner.is_none()).map(|(n, _)| n.id).collect()
+    }
+    /// The construction up to the current step.
+    fn shown(&self) -> std::borrow::Cow<'_, Doc> {
+        let Some(k) = self.step else { return std::borrow::Cow::Borrowed(&self.doc) };
+        let seen = &self.stages()[..k.min(self.stages().len())];
+        let mut d = self.doc.clone();
+        for (n, _) in self.doc.iter() {
+            if !seen.contains(&n.owner.unwrap_or(n.id)) {
+                d.set_style(n.id, |s| s.visible = false);
+            }
+        }
+        std::borrow::Cow::Owned(d)
+    }
+    /// Shows the first `k` steps, or everything.
+    pub fn set_step(&mut self, k: Option<usize>) {
+        self.step = k.map(|k| k.min(self.stages().len()));
+        self.hover = None;
+        self.touch(change::DRAW | change::STATE);
+    }
+
+    // -------------------------------------------------------------------- traces
+
+    /// Remembers where the objects that leave a trace are now.
+    fn leave_traces(&mut self) {
+        let doc = &self.doc;
+        for (n, v) in doc.iter().filter(|(n, v)| n.style.trace && n.style.visible && v.is_defined()) {
+            if !matches!(v, Value::Num(_) | Value::Text { .. } | Value::Solid(_) | Value::Plane(_))
+                && self.traces.iter().rev().take(64).find(|t| t.0 == n.id).is_none_or(|t| t.1 != *v)
+            {
+                self.traces.push((n.id, v.clone()));
+            }
+        }
+        const MAX: usize = 3000;
+        if self.traces.len() > MAX {
+            self.traces.drain(..self.traces.len() - MAX);
+        }
+    }
+    pub fn clear_traces(&mut self) {
+        self.traces.clear();
+        self.touch(change::DRAW | change::STATE);
+    }
+
+    // -------------------------------------------------------------------- comparing and copying
+
+    /// Relations between objects as a JSON list, see [`crate::relate`].
+    pub fn relations(&self, ids: &[Id]) -> String {
+        let mut s = String::from("[");
+        for (i, r) in crate::relate::relations(&self.doc, ids).iter().enumerate() {
+            if i > 0 {
+                s.push(',');
+            }
+            let mut o = ObjW::new(&mut s);
+            o.str("key", r.key).str("detail", &r.detail).bool("now", r.now).bool("always", r.always);
+            o.end();
+        }
+        s.push(']');
+        s
+    }
+    /// The objects and what they are made of as a small construction of their own.
+    pub fn copy(&self, ids: &[Id]) -> String {
+        let all = self.doc.closure(ids);
+        let mut s = String::new();
+        let mut o = ObjW::new(&mut s);
+        o.str("app", "geopen").num("version", 1.0);
+        let mut t = String::new();
+        self.doc.write_some(&mut t, |i| all.contains(&i));
+        o.raw("objects", &t);
+        t.clear();
+        t.push('[');
+        for (i, n) in ids.iter().filter_map(|&i| self.doc.get(i).filter(|_| i >= FIRST_ID)).enumerate() {
+            if i > 0 {
+                t.push(',');
+            }
+            quote(&mut t, &n.name);
+        }
+        t.push(']');
+        o.raw("copied", &t);
+        o.end();
+        s
+    }
+    /// Adds a copied part, a little to the side, and selects it.
+    pub fn paste(&mut self, view: ViewNo, src: &str) -> Result<(), Error> {
+        if self.read_only {
+            return err("readOnly", "");
+        }
+        let j = Json::parse(src).filter(|j| j.str("app") == Some("geopen"));
+        let Some(j) = j else { return err("file", "") };
+        let part = Doc::read_objects(j.arr("objects").unwrap_or(&[]))?;
+        // On an empty page the copy goes where the original was.
+        let k = if self.doc.iter().next().is_none() { 0.0 } else { 30.0 / if view == 0 { self.v2.scale } else { self.v3.scale } };
+        let k = if k == 0.0 { 0.0 } else { nice_step(k) };
+        let by = if view == 0 { v3(k, -k, 0.0) } else { v3(k, k, 0.0) };
+        let names: Vec<&str> = j.arr("copied").unwrap_or(&[]).iter().filter_map(Json::as_str).collect();
+        let picked: Vec<usize> = part.iter().enumerate().filter(|(_, (n, _))| names.contains(&n.name.as_str())).map(|(i, _)| i).collect();
+        let ids = self.edit(|d| Ok(d.insert(&part, by)))?;
+        self.set_tool("move");
+        self.select(&picked.iter().filter_map(|&i| ids.get(i).copied()).collect::<Vec<_>>());
+        Ok(())
+    }
+    /// Turns a point that depends on others into a free one.
+    pub fn free(&mut self, id: Id) -> Result<(), Error> {
+        let Value::Point(p) = *self.doc.value(id) else { return err("type", "") };
+        self.redefine(id, &format!("({}, {}, {})", show_num(p.x), show_num(p.y), show_num(p.z)))
+    }
+    /// Direction from which a flat object is seen from the front.
+    pub fn facing(&self, id: Id) -> Option<[f64; 2]> {
+        let mut n = self.doc.value(id).plane()?.n;
+        if n.dot(self.v3.e()) < -1e-9 {
+            n = -n;
+        }
+        // Looking down, x goes to the right.
+        let yaw = if n.x.hypot(n.y) < 1e-9 { -PI / 2.0 } else { n.y.atan2(n.x) };
+        Some([yaw, n.z.clamp(-1.0, 1.0).asin()])
+    }
+    /// Forgets the steps that could be undone.
+    pub fn forget(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+        self.touch(change::STATE);
     }
     /// Topmost object at a position.
     pub fn object_at(&self, view: ViewNo, x: f64, y: f64, touch: bool) -> Option<Id> {
@@ -245,6 +386,7 @@ impl Engine {
     /// Runs a change of the construction as one undoable step.
     fn edit<T>(&mut self, f: impl FnOnce(&mut Doc) -> Result<T, Error>) -> Result<T, Error> {
         self.cancel();
+        self.step = None;
         let before = self.doc.snapshot();
         match f(&mut self.doc) {
             Ok(v) => {
@@ -293,10 +435,13 @@ impl Engine {
         self.touch(change::STATE);
     }
     pub fn clear(&mut self) {
+        let digits = self.set.digits as usize;
         let _ = self.edit(|d| {
             *d = Doc::new();
+            d.set_digits(digits);
             Ok(())
         });
+        self.traces.clear();
         self.selected.clear();
     }
     /// Sets a free number (slider, in radians for angles) or, with several values, a point.
@@ -316,6 +461,7 @@ impl Engine {
             self.doc.set_state(id, v);
         }
         self.doc.update(&[id]);
+        self.leave_traces();
         self.touch(change::DRAW | change::VALUES);
         true
     }
@@ -341,6 +487,9 @@ impl Engine {
         }
         for &id in ids {
             self.doc.set_style(id, |s| read_style(&j, s));
+            if !self.doc.get(id).is_some_and(|n| n.style.trace) {
+                self.traces.retain(|t| t.0 != id);
+            }
         }
         self.touch(change::DRAW | change::OBJECTS);
         true
@@ -348,6 +497,7 @@ impl Engine {
     pub fn settings(&mut self, patch: &str) -> bool {
         let Some(j) = Json::parse(patch) else { return false };
         self.set.read(&j);
+        self.doc.set_digits(self.set.digits as usize);
         self.v3.perspective = self.set.perspective;
         self.touch(change::DRAW | change::OBJECTS | change::STATE);
         true
@@ -412,7 +562,9 @@ impl Engine {
         self.tool = t;
         self.style_from = None;
         self.hover = None;
+        self.notice = None;
         if t.mode != Mode::Move {
+            self.step = None;
             self.selected.clear();
         }
         self.touch(change::DRAW | change::STATE);
@@ -442,8 +594,8 @@ impl Engine {
     }
     /// Enter or double click finishes a polygon.
     pub fn finish(&mut self) -> bool {
-        if matches!(self.tool.mode, Mode::Polygon | Mode::OnPolygon)
-            && self.picks.len() >= 3
+        if matches!(self.tool.mode, Mode::Polygon | Mode::OnPolygon | Mode::Polyline)
+            && self.picks.len() >= self.least()
             && self.picks.iter().all(|p| p.kind == Kind::Point)
         {
             self.close_polygon();
@@ -477,7 +629,7 @@ impl Engine {
                 Some(_) => (vec![Ty::P], true),
             };
         }
-        if matches!(self.tool.mode, Mode::Polygon | Mode::Point) {
+        if matches!(self.tool.mode, Mode::Polygon | Mode::Polyline | Mode::Point) {
             return (vec![Ty::P], true);
         }
         let (mut out, mut new_point) = (vec![], false);
@@ -689,7 +841,15 @@ impl Engine {
                     self.record(before);
                 }
             }
-            Mode::Form | Mode::Polygon | Mode::OnPolygon => self.pick(view, s, &hits, m),
+            Mode::Form | Mode::Polygon | Mode::Polyline | Mode::OnPolygon => self.pick(view, s, &hits, m),
+            Mode::Relation => {
+                match hits.first().map(|h| h.id) {
+                    Some(id) if self.selected.contains(&id) => self.selected.retain(|&i| i != id),
+                    Some(id) => self.selected.push(id),
+                    None => self.selected.clear(),
+                }
+                self.touch(change::DRAW | change::STATE);
+            }
             Mode::Text => {
                 let at = if view == 0 { Some(self.v2.world(s)) } else { self.free_at(1, s, 0.0, m.alt) };
                 if let Some(p) = at {
@@ -735,6 +895,20 @@ impl Engine {
         }
         let before = self.doc.snapshot();
         let (want, new_point) = self.wanted(view);
+        // A polyline ends with a click on its last point, or closed on its first one.
+        if let (Some(h), Mode::Polyline) = (hits.first(), self.tool.mode)
+            && let Some(k) = self.picks.iter().position(|p| self.doc.find(&p.text) == Some(h.id))
+        {
+            let n = self.picks.len();
+            if k == 0 && n >= 3 {
+                let p = Pick { text: self.picks[0].text.clone(), kind: Kind::Point, at: self.picks[0].at, before };
+                self.picks.push(p);
+            }
+            if k == 0 && n >= 3 || k == n - 1 {
+                self.finish();
+            }
+            return;
+        }
         // Clicking the first corner again closes a polygon.
         if let (Some(h), true) = (hits.first(), self.collecting())
             && self.picks.first().is_some_and(|p| self.doc.find(&p.text) == Some(h.id))
@@ -788,18 +962,23 @@ impl Engine {
     }
     fn collecting(&self) -> bool {
         match self.tool.mode {
-            Mode::Polygon => true,
+            Mode::Polygon | Mode::Polyline => true,
             Mode::OnPolygon => self.picks.first().is_none_or(|p| p.kind == Kind::Point),
             _ => false,
         }
     }
 
+    /// Points that a polygon or polyline needs at least
+    fn least(&self) -> usize {
+        if self.tool.mode == Mode::Polyline { 2 } else { 3 }
+    }
     fn close_polygon(&mut self) {
-        let src = format!("Polygon({})", self.picks.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(", "));
+        let cmd = if self.tool.mode == Mode::Polyline { "Polyline" } else { "Polygon" };
+        let src = format!("{cmd}({})", self.picks.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(", "));
         let Ok(ids) = self.doc.define(&src) else { return };
         let before = self.picks.remove(0).before;
         self.picks.clear();
-        if self.tool.mode == Mode::Polygon {
+        if self.tool.mode != Mode::OnPolygon {
             self.record(before);
             return;
         }
@@ -835,8 +1014,10 @@ impl Engine {
     /// Runs the commands of a form.
     fn build(&mut self, form: usize, number: Option<&str>) {
         if let Some(e) = self.try_build(form, number).err() {
-            debug_assert!(false, "{} {e:?}", self.tool.id);
+            // Attaching a point to something that depends on it is the user's mistake.
+            debug_assert!(self.tool.id == "attach", "{} {e:?}", self.tool.id);
             self.cancel();
+            self.notice = Some(e);
         }
     }
     fn try_build(&mut self, form: usize, number: Option<&str>) -> Result<(), Error> {
@@ -851,7 +1032,15 @@ impl Engine {
         }
         let start = self.doc.snapshot();
         let mut made: Vec<Id> = vec![];
-        for src in f.make {
+        if self.tool.id == "attach" {
+            // Keeps the point where it is, as far as the path allows.
+            let Some(id) = self.doc.find(&args[0]) else { return err("type", args[0].clone()) };
+            let Value::Point(p) = *self.doc.value(id) else { return err("type", args[0].clone()) };
+            self.doc.redefine(id, &f.make[0].replace("$2", &args[1]))?;
+            self.doc.move_point(id, p);
+            self.doc.update(&[id]);
+        }
+        for src in f.make.iter().filter(|_| self.tool.id != "attach") {
             let mut cmd = src.to_string();
             for (i, t) in args.iter().enumerate() {
                 cmd = cmd.replace(&format!("${}", i + 1), t);
@@ -864,12 +1053,21 @@ impl Engine {
                     corners(&mut self.doc, &ids);
                     made.extend(ids);
                 }
-                Err(e) if e.key == "empty" => break, // nothing in common right now
+                Err(e) if e.key == "empty" => {
+                    // Nothing in common right now: no step to undo, but a word about it.
+                    self.cancel();
+                    self.notice = Some(e);
+                    return Ok(());
+                }
                 Err(e) => {
                     self.doc.restore(&start);
                     return Err(e);
                 }
             }
+        }
+        if !made.is_empty() && made.iter().all(|&i| !self.doc.value(i).is_defined()) {
+            // It exists, but there is nothing to see until something moves.
+            self.notice = err::<()>("undefined", "").err();
         }
         if let Some(p) = std::mem::take(&mut self.picks).into_iter().next() {
             self.record(p.before);
@@ -910,6 +1108,9 @@ impl Engine {
 
     pub fn pointer_down(&mut self, view: ViewNo, x: f64, y: f64, b: u8, m: Mods) {
         let s = [x, y];
+        if self.notice.take().is_some() {
+            self.touch(change::STATE);
+        }
         (self.start, self.last, self.moved) = (s, s, false);
         self.preview = None;
         if b != button::PRIMARY {
@@ -920,7 +1121,7 @@ impl Engine {
         let empty = if view == 0 { Drag::Pan } else { Drag::Orbit };
         self.drag = match self.tool.mode {
             Mode::Move => self.grab(view, s, &hits, m).unwrap_or(if m.shift && view == 0 { Drag::Box } else { empty }),
-            Mode::Point | Mode::Form | Mode::Polygon | Mode::OnPolygon => {
+            Mode::Point | Mode::Form | Mode::Polygon | Mode::Polyline | Mode::OnPolygon => {
                 let (_, new_point) = self.wanted(view);
                 let on_point = hits.first().is_some_and(|h| h.rank == 0);
                 // Dragging draws from point to point. In space it turns the view unless it starts at a point.
@@ -1114,6 +1315,7 @@ impl Engine {
             }
             self.doc.update(&ids.iter().map(|x| x.0).collect::<Vec<_>>());
         }
+        self.leave_traces();
         self.touch(change::DRAW | change::VALUES);
     }
 
@@ -1121,7 +1323,7 @@ impl Engine {
     fn look_around(&mut self, view: ViewNo, s: [f64; 2], m: Mods) {
         let hits = self.hits_in(view, s, tolerance(m.touch));
         let hover = match self.tool.mode {
-            Mode::Move | Mode::Hide | Mode::Label | Mode::Delete | Mode::CopyStyle => hits.first().map(|h| h.id),
+            Mode::Move | Mode::Hide | Mode::Label | Mode::Delete | Mode::CopyStyle | Mode::Relation => hits.first().map(|h| h.id),
             Mode::Text => None,
             Mode::Point => hits.first().filter(|h| h.rank < 3 || view == 1).map(|h| h.id),
             _ => {
@@ -1153,7 +1355,7 @@ impl Engine {
         if self.collecting() && sim.picks.len() > self.picks.len() {
             // The outline so far
             let t: Vec<&str> = sim.picks.iter().map(|p| p.text.as_str()).collect();
-            let cmd = if t.len() == 2 { "Segment" } else { "Polygon" };
+            let cmd = if t.len() == 2 { "Segment" } else if self.tool.mode == Mode::Polyline { "Polyline" } else { "Polygon" };
             let src = format!("{cmd}({})", t.join(", "));
             let _ = sim.doc.define(&src);
         }
@@ -1229,7 +1431,8 @@ impl Engine {
     }
 
     /// Moves the selected free points and numbers with the keyboard.
-    pub fn nudge(&mut self, dx: f64, dy: f64, dz: f64) -> bool {
+    pub fn nudge(&mut self, view: ViewNo, dx: f64, dy: f64, dz: f64) -> bool {
+        let unit = nice_step(4.9 / if view == 0 { self.v2.scale } else { self.v3.scale });
         let ids: Vec<Id> = self.selected.iter().copied().filter(|&i| self.doc.get(i).is_some_and(|n| n.is_movable() && n.kind != Kind::Text)).collect();
         if ids.is_empty() {
             return false;
@@ -1242,12 +1445,14 @@ impl Engine {
                 let v = (n.st[0] + (dx + dy) * step).clamp(lo.min(n.st[0]), hi.max(n.st[0]));
                 self.doc.set_state(id, [(v / step).round() * step, 0.0, 0.0]);
             } else if let Value::Point(p) = *self.doc.value(id) {
-                let q = p + v3(dx, dy, dz) * 0.1;
-                let r = |v: f64| (v * 1e9).round() / 1e9;
+                let q = p + v3(dx, dy, dz) * unit;
+                let k = (1e6 / unit).round().max(1.0);
+                let r = |v: f64| (v * k).round() / k;
                 self.doc.move_point(id, v3(r(q.x), r(q.y), r(q.z)));
             }
         }
         self.doc.update(&ids);
+        self.leave_traces();
         self.record(before);
         true
     }
@@ -1260,7 +1465,14 @@ impl Engine {
         o.str("tool", self.tool.id).num("picks", self.picks.len() as f64);
         o.raw("selected", &format!("{:?}", self.selected));
         o.bool("canUndo", self.can_undo()).bool("canRedo", self.can_redo());
-        o.bool("canFinish", self.collecting() && self.picks.len() >= 3);
+        o.bool("canFinish", self.collecting() && self.picks.len() >= self.least());
+        o.num("steps", self.stages().len() as f64).bool("traces", !self.traces.is_empty());
+        if let Some(k) = self.step {
+            o.num("step", k as f64);
+        }
+        if let Some(e) = &self.notice {
+            o.str("notice", &format!("{}|{}", e.key, e.detail));
+        }
         match &self.ask {
             Some(Ask::Number(_)) => o.str("ask", if self.tool.default.contains('°') { "angle" } else { "number" }).str("default", self.tool.default),
             Some(Ask::Text(_)) => o.str("ask", "text").str("default", ""),
@@ -1296,7 +1508,7 @@ impl Engine {
             let st = &n.style;
             o.str("color", &format!("#{:06x}", st.color)).num("fill", st.fill as f64).num("width", st.width as f64);
             o.num("size", st.size as f64).num("dash", st.dash as f64).bool("visible", st.visible);
-            o.str("label", st.label.key()).str("caption", &st.caption).bool("fixed", st.fixed).num("ticks", st.ticks as f64);
+            o.str("label", st.label.key()).str("caption", &st.caption).bool("fixed", st.fixed).num("ticks", st.ticks as f64).bool("trace", st.trace);
             o.end();
         }
         s.push(']');
@@ -1359,11 +1571,14 @@ impl Engine {
         self.doc = doc;
         self.record(before);
         self.selected.clear();
+        self.traces.clear();
+        self.step = None;
         self.after_restore();
         self.set = Settings::default();
         if let Some(s) = j.get("settings") {
             self.set.read(s);
         }
+        self.doc.set_digits(self.set.digits as usize);
         self.v3.perspective = self.set.perspective;
         let nums = |k: &str, n: usize| -> Option<Vec<f64>> {
             let v: Vec<f64> = j.arr(k)?.iter().filter_map(Json::as_f64).collect();
@@ -1386,6 +1601,11 @@ impl Engine {
 fn corners(d: &mut Doc, ids: &[Id]) {
     for &id in ids {
         let Some(n) = d.get(id) else { continue };
+        if let (Op::Net, Some(&Expr::Ref(t))) = (n.op, n.args.get(1)) {
+            // Folding goes from 0 to 1.
+            d.set_style(t, |s| s.range = if s.range == [-5.0, 5.0, 0.1] { [0.0, 1.0, 0.01] } else { s.range });
+            continue;
+        }
         let first = match n.op {
             Op::Cube | Op::Tetra | Op::Octa | Op::RegPoly | Op::RegPolyIn => 2,
             Op::Prism | Op::PrismH | Op::Pyramid | Op::PyramidH => {
@@ -1632,7 +1852,7 @@ mod tests {
                 }
                 let number = f.args.contains(&Ty::N).then_some(if t.default.contains('°') { "30°" } else { "3" });
                 r.0.try_build(i, number).unwrap_or_else(|e| panic!("{} form {i}: {e:?}", t.id));
-                assert!(r.0.doc.len() > n, "{} form {i} made nothing", t.id);
+                assert!(r.0.doc.len() > n || t.id == "attach", "{} form {i} made nothing", t.id);
                 let s = r.0.save();
                 let mut e = Engine::new();
                 e.load(&s).unwrap_or_else(|x| panic!("{} form {i}: {x:?}", t.id));
@@ -1641,6 +1861,97 @@ mod tests {
                 assert_eq!(r.0.doc.len(), n);
             }
         }
+    }
+
+    #[test]
+    fn polylines_nets_traces_and_steps() {
+        let mut r = Rig::new(&[]);
+        r.0.set_tool("polyline");
+        for q in [p(0.0, 0.0), p(2.0, 0.0), p(2.0, 2.0), p(2.0, 2.0)] {
+            r.click(0, q);
+        }
+        for q in [p(-2.0, 0.0), p(-4.0, 0.0), p(-4.0, 2.0), p(-2.0, 0.0)] {
+            r.click(0, q);
+        }
+        assert_eq!(r.defs(), "A = (0, 0); B = (2, 0); C = (2, 2); path1 = Polyline(A, B, C); D = (-2, 0); E = (-4, 0); F = (-4, 2); path2 = Polyline(D, E, F, D)");
+        r.0.command("l = Length(path1)").unwrap();
+        assert_eq!(r.0.numbers(r.last().0.id), Some(vec![4.0]));
+
+        let b = r.0.doc.find("B").unwrap();
+        r.0.style(&[b], "{\"trace\":true}", true);
+        r.0.set_tool("move");
+        r.drag(0, p(2.0, 0.0), p(3.0, 1.0));
+        assert_eq!(r.0.traces.len(), 5);
+        assert!(r.0.state().contains("\"traces\":true"));
+        r.0.style(&[b], "{\"trace\":false}", true);
+        assert!(r.0.traces.is_empty());
+
+        r.0.set_step(Some(4));
+        assert_eq!(r.0.shown().iter().filter(|(n, _)| n.style.visible).count(), 4);
+        let s = r.screen(0, p(-4.0, 0.0));
+        assert_eq!(r.0.object_at(0, s[0], s[1], false), None);
+        assert!(r.0.save().contains("path2") && !r.0.save().contains("\"visible\":false"));
+        r.0.command("Z = (9, 9)").unwrap();
+        assert_eq!(r.0.step, None);
+
+        // The net of a cube is flat, has six squares and the surface of the cube.
+        let mut r = Rig::new(&["q = Cube((0,0,0), (2,0,0))", "t = 1", "k = Net(q, t)", "a = Area(k)"]);
+        let Value::Curve { runs, .. } = r.0.doc.value(r.0.doc.find("k").unwrap()) else { panic!() };
+        assert_eq!(runs.len(), 6);
+        assert!(runs.iter().flatten().all(|p| p.z.abs() < 1e-9));
+        assert_eq!(r.0.numbers(r.0.doc.find("a").unwrap()).map(|v| (v[0] * 1e6).round() / 1e6), Some(24.0));
+        let t = r.0.doc.find("t").unwrap();
+        assert_eq!(r.0.doc.get(t).unwrap().style.range, [0.0, 1.0, 0.01]);
+        r.0.set_value(t, [0.0; 3], true);
+        let Value::Curve { runs, .. } = r.0.doc.value(r.0.doc.find("k").unwrap()) else { panic!() };
+        assert!(runs.iter().flatten().all(|p| [p.x, p.y, p.z].iter().all(|c| c.abs() < 1e-9 || (c - 2.0).abs() < 1e-9)));
+    }
+
+    #[test]
+    fn attaching_copying_and_messages() {
+        let mut r = Rig::new(&["A = (0, 0)", "c = Circle(A, 2)", "B = (3, 0)", "f = Line(B, (3, 1))"]);
+        r.0.set_tool("attach");
+        r.click(0, p(3.0, 0.0));
+        r.click(0, p(0.0, 2.0));
+        assert_eq!(r.0.doc.show_def(r.0.doc.get(r.0.doc.find("B").unwrap()).unwrap()), "Point(c)");
+        assert_eq!(r.point("B"), p(2.0, 0.0));
+        r.0.free(r.0.doc.find("B").unwrap()).unwrap();
+        assert!(r.0.doc.get(r.0.doc.find("B").unwrap()).unwrap().is_free());
+        // A centre cannot sit on its own circle.
+        r.0.set_tool("attach");
+        r.click(0, p(0.0, 0.0));
+        r.click(0, p(0.0, 2.0));
+        assert!(r.0.state().contains("\"notice\":\"circular|A\""), "{}", r.0.state());
+        r.0.set_tool("intersect");
+        r.0.command("g = Line((-5, 5), (5, 5))").unwrap();
+        r.0.set_tool("intersect");
+        r.click(0, p(0.0, 2.0));
+        r.click(0, p(-2.0, 5.0));
+        assert!(r.0.state().contains("\"notice\":\"undefined|"), "{}", r.0.state());
+
+        let n = r.0.doc.len();
+        let part = r.0.copy(&[r.0.doc.find("c").unwrap()]);
+        r.0.paste(0, &part).unwrap();
+        assert_eq!(r.0.doc.len(), n + 2);
+        let c = r.0.selected[0];
+        let Value::Conic(k) = r.0.doc.value(c) else { panic!() };
+        assert!(k.a == 2.0 && k.c.x > 0.1 && k.c.y < -0.1, "{k:?}");
+        r.0.undo();
+        assert_eq!(r.0.doc.len(), n);
+        // Into another drawing, names and places stay.
+        let mut e = Engine::new();
+        e.paste(0, &part).unwrap();
+        assert_eq!(Rig(e).defs(), "A = (0, 0); c = Circle(A, 2)");
+    }
+
+    #[test]
+    fn seen_from_the_front() {
+        let mut r = Rig::new(&["A = (0,0,0)", "B = (1,0,0)", "C = (0,1,1)", "q = Plane(A,B,C)"]);
+        let [y, t] = r.0.facing(r.last().0.id).unwrap();
+        r.0.look(y, t);
+        let (a, b, c) = (r.screen(1, p(0.0, 0.0)), r.screen(1, p(1.0, 0.0)), r.screen(1, v3(0.0, 1.0, 1.0)));
+        let d = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) / r.0.v3.scale;
+        assert!((d(a, b) - 1.0).abs() < 1e-9 && (d(a, c) - 2f64.sqrt()).abs() < 1e-9);
     }
 
     /// Random use of the whole program: nothing may panic, files must round-trip and
@@ -1662,7 +1973,23 @@ mod tests {
                 let s = if rnd(3) == 0 { spots[rnd(spots.len() as u64) as usize] } else { [150.0 + rnd(500) as f64, 100.0 + rnd(400) as f64] };
                 spots.push(s);
                 let m = Mods { shift: rnd(9) == 0, add: rnd(9) == 0, alt: rnd(5) == 0, touch: rnd(4) == 0 };
-                match rnd(24) {
+                match rnd(30) {
+                    24 => {
+                        let ids: Vec<Id> = e.doc.iter().map(|(n, _)| n.id).filter(|_| rnd(3) == 0).take(4).collect();
+                        let _ = (e.relations(&ids), e.facing(ids.first().copied().unwrap_or(9)), e.tikz(view));
+                        let part = e.copy(&ids);
+                        if e.doc.len() < 120 {
+                            e.paste(view, &part).unwrap_or_else(|x| panic!("seed {seed}: {x:?}\n{part}"));
+                        }
+                    }
+                    25 => e.set_step(Some(rnd(12) as usize)),
+                    26 => e.set_step(None),
+                    27 => {
+                        let ids: Vec<Id> = e.doc.iter().map(|(n, _)| n.id).filter(|_| rnd(2) == 0).collect();
+                        e.style(&ids, if rnd(2) == 0 { "{\"trace\":true}" } else { "{\"trace\":false}" }, true);
+                    }
+                    28 => drop(e.nudge(view, 1.0, 0.0, 0.0)),
+                    29 => e.free(e.doc.iter().last().map_or(9, |x| x.0.id)).unwrap_or(()),
                     0..=5 => {
                         e.set_tool(TOOLS[rnd(TOOLS.len() as u64) as usize].id);
                     }

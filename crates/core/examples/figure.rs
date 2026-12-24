@@ -39,7 +39,7 @@ fn main() {
             eprintln!("{line}: {} ({})", e.key, e.detail);
         }
     }
-    let scene = Scene { doc: &doc, set: &set, theme, selected: &[], hover: None };
+    let scene = Scene { doc: &doc, set: &set, theme, selected: &[], hover: None, traces: &[] };
     let mut out = DrawList::default();
     let t = std::time::Instant::now();
     if mode3 {

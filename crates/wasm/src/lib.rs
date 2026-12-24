@@ -48,6 +48,9 @@ impl Figure {
     pub fn svg(&self, view: usize) -> String {
         self.e.svg(view)
     }
+    pub fn tikz(&self, view: usize) -> String {
+        self.e.tikz(view)
+    }
     pub fn dark(&mut self, on: bool) {
         self.e.set_theme(on);
     }
@@ -93,8 +96,8 @@ impl Figure {
     pub fn home(&mut self, view: usize) {
         self.e.home(view);
     }
-    pub fn nudge(&mut self, dx: f64, dy: f64, dz: f64) -> bool {
-        self.e.nudge(dx, dy, dz)
+    pub fn nudge(&mut self, view: usize, dx: f64, dy: f64, dz: f64) -> bool {
+        self.e.nudge(view, dx, dy, dz)
     }
     pub fn escape(&mut self) {
         self.e.escape();
@@ -128,6 +131,36 @@ impl Figure {
     }
     pub fn clear(&mut self) {
         self.e.clear();
+    }
+    /// A part of the construction for pasting it here or elsewhere.
+    pub fn copy(&self, ids: Vec<u32>) -> String {
+        self.e.copy(&ids)
+    }
+    pub fn paste(&mut self, view: usize, s: &str) -> Result<(), String> {
+        self.e.paste(view, s).map_err(text)
+    }
+    /// Makes a dependent point free.
+    pub fn free(&mut self, id: u32) -> Result<(), String> {
+        self.e.free(id).map_err(text)
+    }
+    /// Yaw and pitch that show a flat object from the front.
+    pub fn facing(&self, id: u32) -> Option<Vec<f64>> {
+        self.e.facing(id).map(Vec::from)
+    }
+    pub fn relations(&self, ids: Vec<u32>) -> String {
+        self.e.relations(&ids)
+    }
+    /// Shows the first `k` steps of the construction; everything for `undefined`.
+    pub fn step(&mut self, k: Option<usize>) {
+        self.e.set_step(k);
+    }
+    #[wasm_bindgen(js_name = clearTraces)]
+    pub fn clear_traces(&mut self) {
+        self.e.clear_traces();
+    }
+    /// Forgets the undo steps.
+    pub fn forget(&mut self) {
+        self.e.forget();
     }
     pub fn select(&mut self, ids: Vec<u32>) {
         self.e.select(&ids);

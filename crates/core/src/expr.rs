@@ -77,6 +77,20 @@ impl Expr {
         }
     }
 
+    /// Replaces the objects it refers to.
+    pub fn rename(&mut self, f: &impl Fn(Id) -> Id) {
+        match self {
+            Expr::Ref(i) => *i = f(*i),
+            Expr::Deg(a) | Expr::Neg(a) => a.rename(f),
+            Expr::Bin(_, a, b) => {
+                a.rename(f);
+                b.rename(f);
+            }
+            Expr::Fn(_, v) | Expr::Tuple(v) | Expr::Cmd(_, _, v) => v.iter_mut().for_each(|e| e.rename(f)),
+            _ => {}
+        }
+    }
+
     pub fn has_vars(&self) -> bool {
         match self {
             Expr::Var(_) => true,

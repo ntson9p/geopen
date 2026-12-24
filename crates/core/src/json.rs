@@ -43,6 +43,9 @@ impl Json {
             _ => None,
         }
     }
+    pub fn as_str(&self) -> Option<&str> {
+        if let Json::Str(s) = self { Some(s) } else { None }
+    }
     pub fn as_f64(&self) -> Option<f64> {
         if let Json::Num(v) = self { Some(*v) } else { None }
     }

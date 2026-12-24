@@ -252,12 +252,18 @@ impl View2 {
             self.axes(sc, out);
         }
         let shown: Vec<_> = sc.doc.iter().filter(|(n, v)| n.style.visible && is_flat(v)).collect();
+        for (n, v) in sc.traces.iter().filter_map(|(i, v)| Some((sc.doc.get(*i)?, v))).filter(|(_, v)| is_flat(v)) {
+            match v {
+                Value::Point(p) => draw_trace_point(out, sc, n, self.at(*p)),
+                _ => self.stroke_object(&Scene { selected: &[], hover: None, ..*sc }, out, n, v, 0.35),
+            }
+        }
         // Areas, then curves, then points and texts, so that nothing small is covered.
         for (n, v) in &shown {
             self.fill_object(sc, out, n, v);
         }
         for (n, v) in &shown {
-            self.stroke_object(sc, out, n, v);
+            self.stroke_object(sc, out, n, v, 1.0);
         }
         for (n, v) in &shown {
             if let Value::Point(p) = v {
@@ -298,7 +304,7 @@ impl View2 {
         out.fill(c, a);
     }
 
-    fn stroke_object(&self, sc: &Scene, out: &mut DrawList, n: &Node, v: &Value) {
+    fn stroke_object(&self, sc: &Scene, out: &mut DrawList, n: &Node, v: &Value, alpha: f32) {
         let start = out.ops.len();
         let mut head = None;
         let mut width = n.style.width;
@@ -349,11 +355,11 @@ impl View2 {
             out.stroke(c, a, width + 6.0, 0);
         }
         let color = sc.theme.color(n.style.color);
-        out.stroke(color, 1.0, width, n.style.dash);
+        out.stroke(color, alpha, width, n.style.dash);
         if let Some(t) = head {
             out.begin();
             out.poly(&t, true);
-            out.fill(color, 1.0);
+            out.fill(color, alpha);
         }
         if let Value::Line(l) = v
             && l.ext == Extent::Segment
@@ -364,7 +370,7 @@ impl View2 {
                 out.mv(a);
                 out.ln(b);
             }
-            out.stroke(color, 1.0, 1.6, 0);
+            out.stroke(color, alpha, 1.6, 0);
         }
     }
 
@@ -534,7 +540,7 @@ mod tests {
     fn draw(d: &Doc, v: &View2) -> DrawList {
         let set = Settings::default();
         let mut out = DrawList::default();
-        v.render(&Scene { doc: d, set: &set, theme: LIGHT, selected: &[], hover: None }, &mut out);
+        v.render(&Scene { doc: d, set: &set, theme: LIGHT, selected: &[], hover: None, traces: &[] }, &mut out);
         out
     }
 

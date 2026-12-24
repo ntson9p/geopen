@@ -19,6 +19,10 @@ pub enum Mode {
     Form,
     /// Corner after corner until the first one is clicked again
     Polygon,
+    /// Corner after corner until the last one is clicked again
+    Polyline,
+    /// Collects objects to compare in the selection
+    Relation,
     /// A polygon (or its corners) first, then the rest of the form
     OnPolygon,
     Text,
@@ -92,6 +96,10 @@ pub static TOOLS: &[Tool] = tools! {
     "locus" Form !yes { (P, P) => "Locus($1, $2)"; }
 
     "polygon" Polygon {}
+    "polyline" Polyline {}
+    "attach" Form !yes { (P, Path) => "Point($2)"; }
+    "relation" Relation {}
+    "net" Form !yes { [space] (Solid) => "1" "Net($1, %1)"; }
     "regularPolygon" Form = "5" { (P, P, N) => "Polygon($1, $2, $3)"; }
 
     "circle" Form { (P, P) => "Circle($1, $2)"; }

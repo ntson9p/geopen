@@ -72,6 +72,8 @@ pub struct Scene<'a> {
     pub theme: Theme,
     pub selected: &'a [Id],
     pub hover: Option<Id>,
+    /// Earlier positions of objects that leave a trace
+    pub traces: &'a [(Id, Value)],
 }
 
 impl Scene<'_> {
@@ -390,6 +392,12 @@ pub fn arrow(a: [f64; 2], b: [f64; 2], width: f64) -> ([[f64; 2]; 3], [f64; 2]) 
     let back = [b[0] - ux * s, b[1] - uy * s];
     let w = s * 0.38;
     ([b, [back[0] - uy * w, back[1] + ux * w], [back[0] + uy * w, back[1] - ux * w]], [b[0] - ux * s * 0.8, b[1] - uy * s * 0.8])
+}
+
+/// Mark that a moving point leaves behind.
+pub fn draw_trace_point(out: &mut DrawList, sc: &Scene, n: &Node, p: [f64; 2]) {
+    out.dot(p, n.style.size as f64 * 0.45);
+    out.fill(sc.theme.color(n.style.color), 0.55);
 }
 
 pub fn draw_point(out: &mut DrawList, sc: &Scene, n: &Node, p: [f64; 2], alpha: f32) {

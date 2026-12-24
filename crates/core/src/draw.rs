@@ -133,6 +133,124 @@ impl DrawList {
     }
 
     /// The same picture as a stand-alone SVG file.
+    /// The drawing as a TikZ picture for LaTeX. 40 pixels are one centimetre.
+    pub fn to_tikz(&self, w: f64, h: f64) -> String {
+        let n = |v: f64| {
+            let r = (v * 1000.0).round() / 1000.0;
+            if r == 0.0 { 0.0 } else { r }
+        };
+        let pt = |x: f64, y: f64| format!("({},{})", n(x / 40.0), n((h - y) / 40.0));
+        let mut body = String::new();
+        let mut colors: Vec<u32> = vec![];
+        let mut path = String::new();
+        let mut open = false;
+        let mut i = 0;
+        let o = &self.ops;
+        let f = |v: f32| v as f64;
+        let mut color = |c: f32| {
+            let c = c as u32;
+            let k = colors.iter().position(|&x| x == c).unwrap_or_else(|| {
+                colors.push(c);
+                colors.len() - 1
+            });
+            format!("geo{}", (b'A' + (k % 26) as u8) as char).repeat(k / 26 + 1)
+        };
+        while i < o.len() {
+            let a = &o[i + 1..];
+            match o[i] {
+                code::BEGIN => {
+                    path.clear();
+                    open = false;
+                    i += 1;
+                }
+                code::MOVE => {
+                    let _ = write!(path, " {}", pt(f(a[0]), f(a[1])));
+                    open = true;
+                    i += 3;
+                }
+                code::LINE => {
+                    let _ = write!(path, "{} {}", if open { " --" } else { "" }, pt(f(a[0]), f(a[1])));
+                    open = true;
+                    i += 3;
+                }
+                code::ARC => {
+                    let [cx, cy, rx, ry, rot, s0, s1] = [0, 1, 2, 3, 4, 5, 6].map(|k| f(a[k]));
+                    let (sr, cr) = rot.sin_cos();
+                    let at = |x: f64, y: f64| pt(cx + x * cr - y * sr, cy + x * sr + y * cr);
+                    let _ = write!(path, "{} {}", if open { " --" } else { "" }, at(rx * s0.cos(), ry * s0.sin()));
+                    // A quarter of an ellipse is one Bézier curve.
+                    let k = ((s1 - s0).abs() / 1.6).ceil().max(1.0);
+                    let d = (s1 - s0) / k;
+                    let m = 4.0 / 3.0 * (d / 4.0).tan();
+                    for j in 0..k as usize {
+                        let (p, q) = (s0 + d * j as f64, s0 + d * (j + 1) as f64);
+                        let _ = write!(
+                            path, " .. controls {} and {} .. {}",
+                            at(rx * (p.cos() - m * p.sin()), ry * (p.sin() + m * p.cos())),
+                            at(rx * (q.cos() + m * q.sin()), ry * (q.sin() - m * q.cos())),
+                            at(rx * q.cos(), ry * q.sin())
+                        );
+                    }
+                    open = true;
+                    i += 8;
+                }
+                code::CLOSE => {
+                    path.push_str(" -- cycle");
+                    i += 1;
+                }
+                code::FILL => {
+                    let c = color(a[0]);
+                    let _ = writeln!(body, "\\fill[{c}, opacity={}]{path};", n(f(a[1])));
+                    i += 3;
+                }
+                code::BALL => {
+                    let c = color(a[0]);
+                    let _ = writeln!(body, "\\fill[{c}, opacity={}]{path};", n(f(a[1])));
+                    i += 6;
+                }
+                code::STROKE => {
+                    let c = color(a[0]);
+                    let _ = write!(body, "\\draw[{c}, line width={}pt", n(f(a[2]) * 0.6));
+                    if a[1] < 1.0 {
+                        let _ = write!(body, ", opacity={}", n(f(a[1])));
+                    }
+                    let [on, off] = dash_pattern(a[3] as u8, a[2]);
+                    if off > 0.0 {
+                        let _ = write!(body, ", dash pattern=on {}pt off {}pt", n(f(on) * 0.6), n(f(off) * 0.6));
+                    }
+                    let _ = writeln!(body, "]{path};");
+                    i += 5;
+                }
+                code::TEXT => {
+                    let c = color(a[3]);
+                    let side = ["right", "", "left"][(a[5] as usize).min(2)];
+                    let at = match side {
+                        "right" => "anchor=west, ",
+                        "left" => "anchor=east, ",
+                        _ => "",
+                    };
+                    let text = self.texts.get(a[7] as usize).map(|t| latex(t)).unwrap_or_default();
+                    let size = n(f(a[2]) * 0.68);
+                    let _ = writeln!(
+                        body, "\\node[{at}{c}, inner sep=1pt, align=left, font=\\fontsize{{{size}}}{{{}}}\\selectfont] at {} {{{text}}};",
+                        n(f(a[2]) * 0.8), pt(f(a[0]), f(a[1]))
+                    );
+                    i += 9;
+                }
+                _ => break,
+            }
+        }
+        let mut s = String::from("% \\usepackage{tikz}\n\\begin{tikzpicture}[line cap=round, line join=round]\n");
+        for (k, c) in colors.iter().enumerate() {
+            let name = format!("geo{}", (b'A' + (k % 26) as u8) as char).repeat(k / 26 + 1);
+            let _ = writeln!(s, "\\definecolor{{{name}}}{{HTML}}{{{c:06X}}}");
+        }
+        let _ = writeln!(s, "\\clip (0,0) rectangle ({},{});", n(w / 40.0), n(h / 40.0));
+        s.push_str(&body);
+        s.push_str("\\end{tikzpicture}\n");
+        s
+    }
+
     pub fn to_svg(&self, w: f64, h: f64, t: &Theme) -> String {
         let mut s = String::new();
         let _ = write!(
@@ -307,6 +425,55 @@ pub fn subscripts(s: &str) -> Vec<(bool, &str)> {
 }
 
 /// Rough width of a text, enough to find a label under the pointer.
+/// A label for LaTeX: names and numbers as formulas, everything else as text.
+fn latex(t: &str) -> String {
+    let word = t.split(|c: char| !c.is_alphabetic()).any(|w| w.chars().count() > 2 && w.is_ascii() || w.chars().any(|c| c.is_alphabetic() && !c.is_ascii() && !('α'..='ω').contains(&c)));
+    const GREEK: [&str; 25] = [
+        "alpha", "beta", "gamma", "delta", "varepsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu", "nu", "xi", "o", "pi",
+        "rho", "varsigma", "sigma", "tau", "upsilon", "varphi", "chi", "psi", "omega",
+    ];
+    let one = |c: char, out: &mut String| match c {
+        '−' => out.push(if word { '–' } else { '-' }),
+        '°' if word => out.push_str("$^\\circ$"),
+        '°' => out.push_str("^\\circ "),
+        '²' if word => out.push_str("$^2$"),
+        '²' => out.push_str("^2"),
+        '³' if word => out.push_str("$^3$"),
+        '³' => out.push_str("^3"),
+        'α'..='ω' => {
+            let g = GREEK[(c as usize - 'α' as usize).min(24)];
+            out.push_str(&if word { format!("$\\{g}$") } else { format!("\\{g} ") });
+        }
+        '\\' => out.push_str(if word { "\\textbackslash{}" } else { "\\backslash " }),
+        '#' | '$' | '%' | '&' => {
+            out.push('\\');
+            out.push(c);
+        }
+        '_' if word => out.push_str("\\_"),
+        '~' | '^' => out.push_str(if word { "\\textasciitilde{}" } else { "\\sim " }),
+        '{' | '}' if word => {
+            out.push('\\');
+            out.push(c);
+        }
+        '\n' => out.push_str(if word { "\\\\ " } else { "$\\\\ $" }),
+        _ => out.push(c),
+    };
+    let mut s = String::new();
+    if word {
+        // Subscripts stay formulas.
+        for (sub, p) in subscripts(t) {
+            if sub {
+                s.push_str(&format!("$_{{{p}}}$"));
+            } else {
+                p.chars().for_each(|c| one(c, &mut s));
+            }
+        }
+        return s;
+    }
+    t.chars().for_each(|c| one(c, &mut s));
+    format!("${s}$")
+}
+
 pub fn text_width(s: &str, size: f64) -> f64 {
     s.split('\n')
         .map(|l| subscripts(l).iter().map(|(sub, t)| t.chars().count() as f64 * if *sub { 0.42 } else { 0.58 }).sum::<f64>())

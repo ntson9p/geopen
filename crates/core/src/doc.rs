@@ -100,6 +100,8 @@ pub struct Doc {
     vals: Vec<Value>,
     /// Position of each id in `nodes`
     pos: Vec<u32>,
+    /// Decimals of values inside of texts
+    digits: usize,
 }
 
 pub type Snapshot = Vec<Arc<Node>>;
@@ -161,6 +163,7 @@ pub fn default_style(op: Op, kind: Kind) -> Style {
         Kind::Point if movable => 0x0288a8,
         Kind::Point => DARK,
         Kind::Angle => GREEN,
+        Kind::Curve if op == Op::Polyline => DARK,
         Kind::Polygon | Kind::Curve => ORANGE,
         Kind::Plane => 0x00838f,
         Kind::Sphere | Kind::Solid => PURPLE,
@@ -170,7 +173,7 @@ pub fn default_style(op: Op, kind: Kind) -> Style {
     let fill = match kind {
         Kind::Polygon | Kind::Angle | Kind::Solid => 0.15,
         Kind::Sphere | Kind::Plane => 0.12,
-        Kind::Curve if op != Op::Locus => 0.3,
+        Kind::Curve if !matches!(op, Op::Locus | Op::Polyline) => 0.3,
         Kind::Arc if matches!(op, Op::Sector | Op::Sector3) => 0.15,
         _ => 0.0,
     };
@@ -199,7 +202,7 @@ pub fn default_style(op: Op, kind: Kind) -> Style {
 
 impl Doc {
     pub fn new() -> Doc {
-        let mut d = Doc::default();
+        let mut d = Doc { digits: 2, ..Doc::default() };
         for (id, name, op, kind) in [
             (AXIS_X, "xAxis", Op::AxisX, Kind::Line),
             (AXIS_Y, "yAxis", Op::AxisY, Kind::Line),
@@ -273,6 +276,12 @@ impl Doc {
         self.len() == 0
     }
 
+    pub fn set_digits(&mut self, n: usize) {
+        if self.digits != n {
+            self.digits = n;
+            self.rebuild();
+        }
+    }
     pub fn snapshot(&self) -> Snapshot {
         self.nodes.clone()
     }
@@ -310,7 +319,7 @@ impl Doc {
         for (i, l) in n.lits.iter().enumerate() {
             s.push_str(l);
             if let Some(e) = n.args.get(i) {
-                s.push_str(&crate::show::value(&e.eval(self), 2));
+                s.push_str(&crate::show::value(&e.eval(self), self.digits));
             }
         }
         s
@@ -407,7 +416,7 @@ impl Doc {
         }
 
         // The same graph with other values.
-        let mut work = Doc { nodes: self.nodes.clone(), vals: self.vals.clone(), pos: self.pos.clone() };
+        let mut work = Doc { nodes: self.nodes.clone(), vals: self.vals.clone(), pos: self.pos.clone(), digits: self.digits };
         let mut at = |s: f64| -> Option<V3> {
             work.vals[ip] = match &path {
                 Value::Num(n) => Value::Num(Num { v: s, ..*n }),
@@ -510,7 +519,12 @@ impl Doc {
                 _ => &["solid"],
             },
             Kind::Curve => {
-                if def.op == Op::Locus { &["loc"] } else { &["section"] }
+                match def.op {
+                    Op::Locus => &["loc"],
+                    Op::Polyline => &["path"],
+                    Op::Net => &["net"],
+                    _ => &["section"],
+                }
             }
             Kind::Text => &["text"],
             _ => &["f", "g", "h", "i", "j", "l", "m", "n"],
@@ -576,7 +590,8 @@ impl Doc {
                         let kinds: Vec<Kind> = args.iter().map(|a| a.kind(self)).collect::<Result<_, _>>()?;
                         if find_cmd(cmd_name(op), &kinds).is_some_and(|c| c.2) {
                             let a: Vec<Value> = args.iter().map(|e| e.eval(self)).collect();
-                            let k = count(op, &a).min(crate::geo::MAX_SLOTS);
+                            // A point that always lies on the curve has one tangent.
+                            let k = if op == Op::Tangent && self.lies_on(&args[0], &args[1]) { 1 } else { count(op, &a).min(crate::geo::MAX_SLOTS) };
                             if k == 0 {
                                 return err("empty", src);
                             }
@@ -628,6 +643,22 @@ impl Doc {
                 self.add(n, d)
             })
             .collect())
+    }
+
+    /// Is the point on the curve because of the way they were made?
+    fn lies_on(&self, p: &Expr, c: &Expr) -> bool {
+        let (Expr::Ref(p), Expr::Ref(c)) = (p, c) else { return false };
+        let (Some(pn), Some(cn)) = (self.get(*p), self.get(*c)) else { return false };
+        let through: &[usize] = match cn.op {
+            Op::CircleP | Op::CircleAxis | Op::Arc | Op::Sector => &[1],
+            Op::Semicircle => &[0, 1],
+            Op::Circle3 | Op::Arc3 | Op::Sector3 => &[0, 1, 2],
+            Op::Ellipse | Op::Hyperbola => &[2],
+            Op::Conic5 => &[0, 1, 2, 3, 4],
+            _ => &[],
+        };
+        through.iter().any(|&i| cn.args.get(i) == Some(&Expr::Ref(*p)))
+            || matches!(pn.op, Op::PointOn | Op::Intersect) && pn.args.iter().take(2).any(|a| *a == Expr::Ref(*c))
     }
 
     /// Like [`Doc::define`], but skips objects that exist already with the same definition.
@@ -830,9 +861,24 @@ impl Doc {
     // -------------------------------------------------------------------- files
 
     pub fn write_objects(&self, out: &mut String) {
+        self.write_some(out, |_| true);
+    }
+    /// Objects with everything they are made of.
+    pub fn closure(&self, ids: &[Id]) -> Vec<Id> {
+        let mut out: Vec<Id> = vec![];
+        let mut todo = ids.to_vec();
+        while let Some(i) = todo.pop() {
+            if i >= FIRST_ID && !out.contains(&i) && let Some(n) = self.get(i) {
+                out.push(i);
+                todo.extend(n.deps());
+            }
+        }
+        out
+    }
+    pub fn write_some(&self, out: &mut String, keep: impl Fn(Id) -> bool) {
         out.push('[');
         let mut first = true;
-        for (n, _) in self.iter() {
+        for (n, _) in self.iter().filter(|(n, _)| keep(n.id)) {
             if !std::mem::take(&mut first) {
                 out.push(',');
             }
@@ -848,13 +894,34 @@ impl Doc {
                 // The kind of an equation cannot change while it is loaded.
                 o.str("kind", n.kind.name());
             }
-            if let Some(p) = n.owner.and_then(|p| self.get(p)) {
+            if let Some(p) = n.owner.filter(|&p| keep(p)).and_then(|p| self.get(p)) {
                 o.str("owner", &p.name);
             }
             write_style(&mut o, &n.style, &default_style(n.op, n.kind));
             o.end();
         }
         out.push(']');
+    }
+
+    /// Adds copies of all objects of another construction. Names that are taken change.
+    /// Returns the new ids in the order of the other construction.
+    pub fn insert(&mut self, other: &Doc, by: V3) -> Vec<Id> {
+        let mut map: Vec<(Id, Id)> = vec![];
+        for (n, _) in other.iter() {
+            let to = |i: Id| map.iter().find(|m| m.0 == i).map_or(i, |m| m.1);
+            let mut def = Def { op: n.op, kind: n.kind, args: n.args.clone(), st: n.st, lits: n.lits.clone() };
+            def.args.iter_mut().for_each(|a| a.rename(&to));
+            if n.op == Op::Free && matches!(n.kind, Kind::Point | Kind::Text) {
+                def.st = [n.st[0] + by.x, n.st[1] + by.y, n.st[2] + by.z];
+            }
+            let owner = n.owner.map(to);
+            let id = self.add(Some(n.name.clone()), def);
+            if let Some(m) = self.get_mut(id) {
+                (m.style, m.owner) = (n.style.clone(), owner);
+            }
+            map.push((n.id, id));
+        }
+        map.into_iter().map(|m| m.1).collect()
     }
 
     /// Loads objects. On any error nothing is returned, so a damaged file cannot
