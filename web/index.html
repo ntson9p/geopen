@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GeoPen</title>
+<style>html, body { margin: 0; height: 100%; } geo-pen { height: 100%; }</style>
+<script type="module" src="geopen.js"></script>
+<geo-pen id="g"></geo-pen>
+<script type="module">
+  // The drawing stays in this browser between visits.
+  const g = document.getElementById("g");
+  const key = "geopen";
+  await g.ready;
+  try {
+    const old = localStorage.getItem(key);
+    if (old) g.load(old);
+  } catch { /* storage is off or holds something unreadable */ }
+  let timer;
+  g.addEventListener("change", () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      try { localStorage.setItem(key, g.save()); } catch { /* storage is off or full */ }
+    }, 400);
+  });
+</script>
+</html>

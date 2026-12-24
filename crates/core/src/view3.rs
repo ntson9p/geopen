@@ -332,6 +332,7 @@ impl View3 {
         for (n, s, _) in points.iter().filter(|p| !p.2) {
             draw_point(out, sc, n, *s, 1.0);
         }
+        let strokes = Strokes::new(self, &self.axis_lines(sc.set), shown.iter().copied());
         for (n, v) in &shown {
             let ok = match v {
                 Value::Point(p) => {
@@ -342,11 +343,15 @@ impl View3 {
                 _ => true,
             };
             if ok {
-                draw_label(out, self, sc, n, v);
+                draw_label(out, self, sc, n, v, &strokes);
             }
         }
     }
 
+    fn axis_lines(&self, set: &Settings) -> Vec<(V3, V3)> {
+        let l = self.axis_length();
+        if set.axes[1] { [X, Y, Z].map(|d| (d * -l, d * l)).into() } else { vec![] }
+    }
     fn axis_length(&self) -> f64 {
         let l = 0.36 * self.w.min(self.h) / self.scale;
         let s = nice_step(l / 8.0);
@@ -776,7 +781,7 @@ impl View3 {
                     let d = self.screen_dist(*p, s);
                     (d <= tol + n.style.size as f64).then(|| hit(0, d, *p, None))
                 }
-                Value::Text { .. } | Value::Num(_) => label(self, set, n, v).and_then(|(q, a, t)| {
+                Value::Text { .. } | Value::Num(_) => label(self, set, n, v, &Strokes::default()).and_then(|Tag { at: q, anchor: a, text: t, .. }| {
                     let b = label_box(q, a, &t, font_of(set, n));
                     let m = tol * 0.3;
                     let at = match v {
@@ -834,13 +839,14 @@ impl View3 {
     }
 
     /// Point or measurement whose label is under the pointer.
-    pub fn label_at(&self, doc: &Doc, set: &Settings, s: P2) -> Option<u32> {
+    pub fn label_at(&self, doc: &Doc, set: &Settings, s: P2) -> Option<(u32, [f32; 2])> {
         let mut all: Vec<_> = doc.iter().filter(|(n, v)| n.style.visible && n.kind != Kind::Text && v.is_defined()).collect();
+        let strokes = Strokes::new(self, &self.axis_lines(set), all.iter().copied());
         all.reverse();
         all.iter().find_map(|(n, v)| {
-            let (q, a, t) = label(self, set, n, v)?;
-            let b = label_box(q, a, &t, font_of(set, n));
-            (s[0] >= b[0] - 2.0 && s[0] <= b[2] + 2.0 && s[1] >= b[1] && s[1] <= b[3]).then_some(n.id)
+            let tag = label(self, set, n, v, &strokes)?;
+            let b = label_box(tag.at, tag.anchor, &tag.text, font_of(set, n));
+            (s[0] >= b[0] - 2.0 && s[0] <= b[2] + 2.0 && s[1] >= b[1] && s[1] <= b[3]).then_some((n.id, tag.off))
         })
     }
 }

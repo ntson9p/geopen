@@ -1,0 +1,29 @@
+{
+  "name": "geopen",
+  "version": "0.1.0",
+  "description": "Interactive plane and solid geometry for any web page. Rust kernel, no framework, no server.",
+  "type": "module",
+  "main": "dist/geopen.js",
+  "module": "dist/geopen.js",
+  "types": "dist/geopen.d.ts",
+  "exports": {
+    ".": { "types": "./dist/geopen.d.ts", "default": "./dist/geopen.js" },
+    "./inline": { "types": "./dist/geopen.d.ts", "default": "./dist/geopen.inline.js" },
+    "./geopen.wasm": "./dist/geopen.wasm"
+  },
+  "files": ["dist"],
+  "sideEffects": true,
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "tsc --noEmit",
+    "serve": "node serve.mjs",
+    "test": "node test/run.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "*",
+    "binaryen": "^123.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.0"
+  }
+}

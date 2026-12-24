@@ -1,0 +1,17 @@
+<!doctype html>
+<!--
+  For pages that prefer a frame:
+    <iframe src="…/embed.html?view=3d&readonly" style="width:100%;height:420px;border:0" allowfullscreen></iframe>
+  Every attribute of <geo-pen> can be given in the address, `src` included. `#` may hold commands.
+  Messages to the frame:   { geopen: "run" | "load" | "save" | "set" | "value" | "svg" | …, args: […], id }
+  Messages from the frame: { geopen: "ready" | "change" } and { geopen: "result", id, value } or { …, error }
+-->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GeoPen</title>
+<link rel="stylesheet" href="embed.css">
+<script type="module" src="geopen.js"></script>
+<script type="module" src="embed.js"></script>
+<body></body>
+</html>

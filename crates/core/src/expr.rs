@@ -686,9 +686,7 @@ impl Parser<'_> {
                 }
                 return Ok(Expr::Fn(f.1, v));
             }
-            let is_cmd = n.eq_ignore_ascii_case("polygon")
-                || crate::ops::CMDS.iter().any(|c| c.name.eq_ignore_ascii_case(&n));
-            if is_cmd && self.s.lookup(&n).is_none() {
+            if crate::ops::is_cmd(&n) && self.s.lookup(&n).is_none() {
                 self.i += 1;
                 let v = self.args()?;
                 let kinds = v.iter().map(|e| e.kind(self.s)).collect::<Result<Vec<_>, _>>()?;
@@ -716,6 +714,7 @@ impl Parser<'_> {
                 let mut c = n.chars();
                 Ok(Expr::Bin('*', v(c.next().unwrap_or('x')), v(c.next().unwrap_or('y'))))
             }
+            _ if call && n.len() > 1 => err("command", n),
             _ => err("unknown", n),
         }
     }

@@ -3,3 +3,4 @@ node_modules
 *.tsbuildinfo
 dist/
 research/spikes/**/Cargo.lock
+web/pkg/

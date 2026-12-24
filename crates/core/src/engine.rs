@@ -319,6 +319,15 @@ impl Engine {
         self.touch(change::DRAW | change::VALUES);
         true
     }
+    /// Coordinates of a point or vector, or the value of a number or angle.
+    pub fn numbers(&self, id: Id) -> Option<Vec<f64>> {
+        match self.doc.value(id) {
+            Value::Point(p) | Value::Vector { v: p, .. } => Some(vec![p.x, p.y, p.z]),
+            Value::Num(n) => Some(vec![n.v]),
+            Value::Angle(a) => Some(vec![a.v]),
+            _ => None,
+        }
+    }
     /// Remembers the present state, so that a following series of small changes is one step.
     pub fn mark(&mut self) {
         let before = self.doc.snapshot();
@@ -929,10 +938,10 @@ impl Engine {
     fn grab(&self, view: ViewNo, s: [f64; 2], hits: &[Hit], m: Mods) -> Option<Drag> {
         let top = hits.first();
         let label = if view == 0 { self.v2.label_at(&self.doc, &self.set, s) } else { self.v3.label_at(&self.doc, &self.set, s) };
-        if let (Some(id), false) = (label, self.read_only)
+        if let (Some((id, off)), false) = (label, self.read_only)
             && top.is_none_or(|h| h.rank != 0)
         {
-            return self.doc.get(id).map(|n| Drag::Label(id, n.style.off));
+            return Some(Drag::Label(id, off));
         }
         let h = top?;
         let n = self.doc.get(h.id)?;

@@ -1,0 +1,1427 @@
+import { FONT, paint } from "./canvas";
+import { copy, h, rich, saveFile } from "./dom";
+import { LANGS, pickLang, translator, type T } from "./i18n";
+import { icon } from "./icons";
+import { CSS } from "./style";
+import { FLAT, SPACE, type Group } from "./tools";
+import { Figure, commandForms, load, restart } from "./wasm";
+
+/** What the kernel reports about an object. */
+export type ObjectInfo = {
+  id: number; name: string; kind: string; def: string; value: string; defined: boolean; free: boolean; movable: boolean;
+  num?: number; range?: [number, number, number]; owner?: number;
+  color: string; fill: number; width: number; size: number; dash: number; visible: boolean;
+  label: "none" | "name" | "value" | "both" | "caption"; caption: string; fixed: boolean; ticks: number;
+};
+export type Settings = {
+  axes: boolean; axes3: boolean; grid: boolean; grid3: boolean; snap: boolean; digits: number; font: number; perspective: boolean;
+};
+type State = {
+  tool: string; picks: number; selected: number[]; canUndo: boolean; canRedo: boolean; canFinish: boolean;
+  ask?: "number" | "angle" | "text"; default?: string; vertical: boolean; yaw: number; pitch: number; settings: Settings;
+};
+export type Layout = "2d" | "3d" | "split";
+
+/** Bits of `Figure.changes()`. */
+const VIEW2 = 1, VIEW3 = 2, OBJECTS = 4, STATE = 8, VALUES = 16;
+
+const COLORS = ["#212529", "#1565c0", "#0288a8", "#2e7d32", "#c62828", "#b35c00", "#6a1b9a", "#ad1457"];
+
+export class GeoPenError extends Error {
+  constructor(readonly key: string, readonly detail: string, message: string) {
+    super(message);
+    this.name = "GeoPenError";
+  }
+}
+
+let sheet: CSSStyleSheet | undefined;
+/** All figures of the page; weak, so that removed ones can be collected. */
+const figures = new Set<WeakRef<GeoPen>>();
+
+type ViewBox = { box: HTMLElement; canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; w: number; h: number; dirty: boolean; perspective?: HTMLElement };
+
+// Importing the module on a server must not fail.
+const Base = (typeof HTMLElement === "undefined" ? class {} : HTMLElement) as typeof HTMLElement;
+
+export class GeoPen extends Base {
+  static observedAttributes = ["view", "toolbar", "panel", "readonly", "theme", "lang", "src", "controls", "axes", "grid"];
+
+  /** Resolves when the figure can be used. */
+  readonly ready: Promise<void>;
+  #ok!: () => void;
+  #fail!: (e: unknown) => void;
+
+  #fig!: Figure;
+  #alive = false;
+  #built = false;
+  #good = "";
+  #t: T = translator("en");
+  #lang = "en";
+  #state!: State;
+  #objects: ObjectInfo[] = [];
+  #layout: Layout = "2d";
+  #active: 0 | 1 = 0;
+  #views: ViewBox[] = [];
+  #frame = 0;
+  #seen = true;
+  #size?: ResizeObserver;
+  #scroll?: IntersectionObserver;
+  #darkQuery?: MediaQueryList;
+  #rows = new Map<number, { el: HTMLElement; key: string; val?: HTMLElement; input?: HTMLInputElement }>();
+  #chosen: Record<string, string> = {};
+  #playing = new Map<number, { dir: number; last: number }>();
+  #styleOpen = false;
+  #panelOpen = true;
+  #pop?: { el: HTMLElement; from: Element | null };
+  #askKey = "";
+  #pointers = new Map<number, { x: number; y: number }>();
+  #pinch?: { x: number; y: number; d: number };
+  #press = 0;
+  #toast?: ReturnType<typeof setTimeout>;
+  #valueTimer = 0;
+  #ui!: {
+    root: HTMLElement; top: HTMLElement; tools: HTMLElement; undo: HTMLButtonElement; redo: HTMLButtonElement; main: HTMLElement;
+    panel: HTMLElement; rows: HTMLElement; cmd: HTMLInputElement; err: HTMLElement; sugg: HTMLElement; views: HTMLElement;
+    hint: HTMLElement; card: HTMLElement; ask: HTMLElement; sliders: HTMLElement; layout: HTMLElement; list: HTMLElement; style: HTMLElement;
+  };
+
+  constructor() {
+    super();
+    this.ready = new Promise((ok, fail) => ((this.#ok = ok), (this.#fail = fail)));
+    this.ready.catch(() => {}); // shown in the element as well
+  }
+
+  // ------------------------------------------------------------------ life cycle
+
+  connectedCallback(): void {
+    if (!this.#built) this.#build();
+    this.#watch();
+    if (this.#alive) this.#touch(VIEW2 | VIEW3);
+    else void this.#start();
+  }
+  disconnectedCallback(): void {
+    this.#size?.disconnect();
+    this.#scroll?.disconnect();
+    this.#darkQuery?.removeEventListener("change", this.#onTheme);
+    removeEventListener("resize", this.#onResize);
+    cancelAnimationFrame(this.#frame);
+    this.#frame = 0;
+    this.#playing.clear();
+  }
+  attributeChangedCallback(name: string, old: string | null, now: string | null): void {
+    if (!this.#alive || old === now) return;
+    if (name === "src" && now) void this.#fetch(now).catch((e: unknown) => this.#say(String(e)));
+    else this.#configure(name);
+  }
+
+  async #start(): Promise<void> {
+    try {
+      await load();
+      if (this.#alive || !this.isConnected) return;
+      this.#fig = new Figure();
+      this.#alive = true;
+      for (const r of figures) if (!r.deref()) figures.delete(r);
+      figures.add(new WeakRef(this));
+      this.#state = JSON.parse(this.#fig.state()) as State;
+      this.#resize();
+      this.#configure();
+      await this.#initial();
+      this.#sync();
+      this.#ok();
+      this.dispatchEvent(new CustomEvent("ready"));
+    } catch (e) {
+      console.error(e);
+      this.#ui.views.append(h("div", { class: "fail", role: "alert" }, this.#t("e.load")));
+      this.#fail(e);
+      this.dispatchEvent(new CustomEvent("error", { detail: e }));
+    }
+  }
+
+  /** Loads the content: `src`, a JSON script inside the element, or commands as text. */
+  async #initial(): Promise<void> {
+    const src = this.getAttribute("src");
+    if (src) return this.#fetch(src);
+    const json = this.querySelector('script[type="application/json"]')?.textContent?.trim();
+    if (json) return this.load(json);
+    const text = [...this.childNodes].filter((n) => n.nodeType === 3 || (n as Element).localName === "template" || (n as Element).localName === "pre")
+      .map((n) => ((n as HTMLTemplateElement).content ?? n).textContent).join("\n").trim();
+    if (text) this.#script(text);
+  }
+  async #fetch(src: string): Promise<void> {
+    const r = await fetch(new URL(src, document.baseURI));
+    if (!r.ok) throw new Error(`${src}: HTTP ${r.status}`);
+    const text = (await r.text()).trim();
+    if (text.startsWith("{")) this.load(text);
+    else this.#script(text);
+  }
+  /** Commands of a new drawing, then a fitting view and no undo steps. */
+  #script(text: string): void {
+    try {
+      this.run(text);
+    } finally {
+      if (!this.hasAttribute("view")) this.#setLayout(this.#needsSpace() ? "3d" : "2d");
+      this.load(this.save());
+      this.fit();
+    }
+  }
+  #needsSpace(): boolean {
+    return this.#objects.some((o) => ["plane", "sphere", "solid"].includes(o.kind) || (o.kind === "point" && (this.#fig.numbers(o.id)?.[2] ?? 0) !== 0));
+  }
+
+  #watch(): void {
+    this.#size ??= new ResizeObserver(this.#onResize);
+    this.#views.forEach((v) => this.#size!.observe(v.box));
+    this.#scroll ??= new IntersectionObserver((e) => {
+      this.#seen = e[e.length - 1]!.isIntersecting;
+      if (this.#seen) this.#draw();
+    }, { rootMargin: "200px" });
+    this.#scroll.observe(this);
+    this.#darkQuery ??= matchMedia("(prefers-color-scheme: dark)");
+    this.#darkQuery.addEventListener("change", this.#onTheme);
+    addEventListener("resize", this.#onResize); // also when the pixel density changes
+  }
+  #onTheme = (): void => this.#configure("theme");
+  #onResize = (): void => {
+    this.#resize();
+    this.#touch(VIEW2 | VIEW3);
+  };
+  #resize(): void {
+    if (!this.#alive) return;
+    this.#views.forEach((v, i) => {
+      const [w, hh] = [v.box.clientWidth, v.box.clientHeight];
+      if (w > 0 && hh > 0 && (w !== v.w || hh !== v.h)) {
+        (v.w = w), (v.h = hh);
+        this.#fig.resize(i, w, hh);
+      }
+    });
+  }
+
+  /** Runs a call into the kernel. A trap there must not leave a dead page: the kernel is
+   *  started again and every figure gets its last good state back. */
+  #guard<R>(f: () => R): R | undefined {
+    try {
+      return f();
+    } catch (e) {
+      if (!(e instanceof WebAssembly.RuntimeError)) throw e;
+      console.error("GeoPen kernel restarted after", e);
+      const all = [...figures].flatMap((r) => r.deref() ?? []);
+      restart();
+      for (const g of all) if (g.#alive) g.#revive();
+      return undefined;
+    }
+  }
+  #revive(): void {
+    // The old object belongs to memory that no longer exists, so it must not free anything.
+    (this.#fig as unknown as { __destroy_into_raw(): number }).__destroy_into_raw();
+    this.#fig = new Figure();
+    this.#views.forEach((v, i) => v.w && this.#fig.resize(i, v.w, v.h));
+    if (this.#good) this.#fig.load(this.#good);
+    this.#fig.dark(this.classList.contains("dark"));
+    this.#fig.readOnly(this.readOnly);
+    this.#pointers.clear();
+    this.#sync();
+  }
+
+  // ------------------------------------------------------------------ attributes
+
+  get readOnly(): boolean {
+    return this.hasAttribute("readonly");
+  }
+  #off(name: string): boolean {
+    return /^(off|false|no|0)$/i.test(this.getAttribute(name) ?? "");
+  }
+  #shown(name: string): boolean {
+    return this.hasAttribute(name) ? !this.#off(name) : !this.readOnly;
+  }
+
+  #configure(only?: string): void {
+    const on = (n: string) => !only || only === n;
+    if (on("lang")) {
+      const wish = this.getAttribute("lang") ?? (this.closest("[lang]") ?? document.documentElement).getAttribute("lang");
+      this.#lang = pickLang([...(wish ? [wish] : []), ...navigator.languages]);
+      this.#t = translator(this.#lang);
+      this.#relabel();
+    }
+    if (on("theme")) {
+      const th = this.getAttribute("theme");
+      const dark = th === "dark" || (th === "auto" && !!this.#darkQuery?.matches);
+      this.classList.toggle("dark", dark);
+      this.#fig.dark(dark);
+    }
+    if (on("readonly")) this.#fig.readOnly(this.readOnly);
+    if (on("view")) {
+      const v = (this.getAttribute("view") ?? "").toLowerCase();
+      if (v === "2d" || v === "3d" || v === "split") this.#setLayout(v);
+      else if (!only) this.#setLayout("2d");
+    }
+    if (on("axes") && this.hasAttribute("axes")) this.settings = { axes: !this.#off("axes"), axes3: !this.#off("axes") };
+    if (on("grid") && this.hasAttribute("grid")) this.settings = { grid: !this.#off("grid"), grid3: !this.#off("grid") };
+    this.#ui.top.hidden = !this.#shown("toolbar");
+    this.#ui.panel.hidden = !this.#shown("panel") || !this.#panelOpen;
+    this.#ui.top.style.display = this.#ui.top.hidden ? "none" : "";
+    this.#ui.panel.style.display = this.#ui.panel.hidden ? "none" : "";
+    this.#views.forEach((v) => {
+      v.box.querySelectorAll<HTMLElement>(".corner").forEach((c) => (c.style.display = this.hasAttribute("controls") && this.#off("controls") ? "none" : ""));
+      // Pages must stay scrollable with a finger on a figure that is only looked at.
+      v.canvas.style.touchAction = this.readOnly ? "pan-y pinch-zoom" : "none";
+    });
+    this.#sync();
+  }
+
+  // ------------------------------------------------------------------ public interface
+
+  get layout(): Layout {
+    return this.#layout;
+  }
+  set layout(v: Layout) {
+    this.#setLayout(v);
+    this.#sync();
+  }
+  get tool(): string {
+    return this.#state.tool;
+  }
+  set tool(id: string) {
+    this.#fig.tool(id);
+    this.#sync();
+  }
+  get settings(): Settings {
+    return this.#state.settings;
+  }
+  set settings(s: Partial<Settings>) {
+    this.#fig.settings(JSON.stringify(s));
+    this.#sync();
+  }
+  /** Everything in the drawing. */
+  get objects(): readonly ObjectInfo[] {
+    return this.#objects;
+  }
+
+  /** Runs commands, one per line (`;` also separates). Returns the names of the new objects.
+   *  Lines that start with `//` are comments. */
+  run(text: string): string[] {
+    const ids: number[] = [];
+    try {
+      for (const line of splitCommands(text)) ids.push(...this.#try(() => this.#fig.command(line)));
+    } finally {
+      this.#sync();
+    }
+    return ids.flatMap((i) => this.#objects.find((o) => o.id === i)?.name ?? []);
+  }
+  /** Coordinates of a point or vector, the number, or the angle in radians. */
+  value(name: string): number | number[] | undefined {
+    const id = this.#fig.find(name);
+    const v = id === undefined ? undefined : this.#fig.numbers(id);
+    return v && (v.length === 1 ? v[0] : [...v]);
+  }
+  /** Moves a free point or changes a free number. */
+  set(name: string, value: number | readonly number[]): boolean {
+    const id = this.#fig.find(name);
+    if (id === undefined) return false;
+    const [x = 0, y = 0, z = 0] = typeof value === "number" ? [value] : value;
+    const ok = !!this.#guard(() => this.#fig.set(id, x, y, z, true));
+    this.#sync();
+    return ok;
+  }
+  /** Changes the look: `{ color: "#c62828", fill: 0.3, visible: false, label: "value" … }`. */
+  setStyle(names: string | readonly string[], patch: Partial<Pick<ObjectInfo, "color" | "fill" | "width" | "size" | "dash" | "visible" | "label" | "caption" | "fixed" | "ticks" | "range">>): void {
+    const ids = [names].flat().flatMap((n) => this.#fig.find(n as string) ?? []);
+    this.#fig.style(new Uint32Array(ids), JSON.stringify(patch), true);
+    this.#sync();
+  }
+  select(names: readonly string[]): void {
+    this.#fig.select(new Uint32Array(names.flatMap((n) => this.#fig.find(n) ?? [])));
+    this.#sync();
+  }
+  delete(names: string | readonly string[]): void {
+    this.#fig.delete(new Uint32Array([names].flat().flatMap((n) => this.#fig.find(n as string) ?? [])));
+    this.#sync();
+  }
+  undo(): boolean {
+    const r = this.#fig.undo();
+    this.#sync();
+    return r;
+  }
+  redo(): boolean {
+    const r = this.#fig.redo();
+    this.#sync();
+    return r;
+  }
+  clear(): void {
+    this.#fig.clear();
+    this.#sync();
+  }
+  /** Shows all objects. */
+  fit(): void {
+    this.#fig.fit(0);
+    this.#fig.fit(1);
+    this.#sync();
+  }
+  /** Direction of the spatial view in degrees. */
+  look(yaw: number, pitch: number): void {
+    this.#fig.look((yaw * Math.PI) / 180, (pitch * Math.PI) / 180);
+    this.#sync();
+  }
+  /** The construction as JSON text. */
+  save(): string {
+    return this.#fig.save().replace('"version":1', `"version":1,"layout":"${this.#layout}"`);
+  }
+  load(data: string | object): void {
+    const text = typeof data === "string" ? data : JSON.stringify(data);
+    this.#try(() => this.#fig.load(text));
+    const layout = (JSON.parse(text) as { layout?: Layout }).layout;
+    if (layout && !this.hasAttribute("view") && ["2d", "3d", "split"].includes(layout)) this.#setLayout(layout);
+    this.#sync();
+  }
+  svg(view: "2d" | "3d" = this.#active ? "3d" : "2d"): string {
+    return this.#fig.svg(view === "3d" ? 1 : 0);
+  }
+  async png(opt: { view?: "2d" | "3d"; scale?: number } = {}): Promise<Blob> {
+    const i = (opt.view ?? (this.#active ? "3d" : "2d")) === "3d" ? 1 : 0;
+    const v = this.#views[i]!;
+    const [w, hh] = [v.w || 800, v.h || 600];
+    // Browsers limit the size of a canvas.
+    const k = Math.min(opt.scale ?? 2, 8000 / Math.max(w, hh));
+    const c = h("canvas", { width: Math.round(w * k), height: Math.round(hh * k) });
+    const ctx = c.getContext("2d")!;
+    this.#paint(ctx, i, k, true, w, hh);
+    return new Promise((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error("PNG"))), "image/png"));
+  }
+
+  #try<R>(f: () => R): R {
+    let done = false;
+    try {
+      const r = this.#guard(() => {
+        const r = f();
+        done = true;
+        return r;
+      });
+      if (!done) throw "crash|";
+      return r as R;
+    } catch (e) {
+      throw typeof e === "string" ? this.#error(e) : e;
+    }
+  }
+  #error(s: string): GeoPenError {
+    const i = s.indexOf("|");
+    const [key, d] = [s.slice(0, i), s.slice(i + 1)];
+    return new GeoPenError(key, d, this.#t("e." + key, { d }));
+  }
+
+  // ------------------------------------------------------------------ drawing
+
+  /** Collects what changed in the kernel and updates the page. */
+  #sync(): void {
+    if (this.#alive) this.#touch(this.#fig.changes());
+  }
+  #touch(c: number): void {
+    if (!this.#alive) return;
+    if (c & VIEW2) this.#views[0]!.dirty = true;
+    if (c & VIEW3) this.#views[1]!.dirty = true;
+    if (c & (STATE | VIEW3)) this.#state = JSON.parse(this.#fig.state()) as State;
+    if (c & OBJECTS) {
+      this.#objects = JSON.parse(this.#fig.objects()) as ObjectInfo[];
+      this.#good = this.#fig.save();
+      this.#showRows();
+    } else if (c & VALUES) {
+      this.#valueTimer ||= requestAnimationFrame(() => {
+        this.#valueTimer = 0;
+        this.#showValues();
+      });
+    }
+    if (c & (STATE | OBJECTS)) this.#showState();
+    if (c & (OBJECTS | VALUES)) this.dispatchEvent(new CustomEvent("change", { detail: { dragging: !(c & OBJECTS) } }));
+    this.#draw();
+  }
+  #draw(): void {
+    if (this.#frame || !this.#alive || !this.#seen || !this.isConnected) return;
+    this.#frame = requestAnimationFrame((now) => {
+      this.#frame = 0;
+      this.#animate(now);
+      this.#views.forEach((v, i) => {
+        if (!v.dirty || v.box.hidden || !v.w) return;
+        v.dirty = false;
+        const k = devicePixelRatio || 1;
+        const [w, hh] = [Math.round(v.w * k), Math.round(v.h * k)];
+        if (v.canvas.width !== w || v.canvas.height !== hh) (v.canvas.width = w), (v.canvas.height = hh);
+        this.#guard(() => this.#paint(v.ctx, i, k, false, v.w, v.h));
+      });
+    });
+  }
+  #paint(ctx: CanvasRenderingContext2D, view: number, k: number, plain: boolean, w: number, hh: number): void {
+    const ops = this.#fig.render(view, plain);
+    const paper = this.#fig.paper();
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = "#" + paper.toString(16).padStart(6, "0");
+    ctx.fillRect(0, 0, w, hh);
+    paint(ctx, ops, this.#fig.texts(), paper);
+  }
+
+  // ------------------------------------------------------------------ building the page
+
+  #build(): void {
+    this.#built = true;
+    const root = this.attachShadow({ mode: "open", delegatesFocus: false });
+    if (!sheet) (sheet = new CSSStyleSheet()).replaceSync(CSS);
+    root.adoptedStyleSheets = [sheet];
+
+    const tools = h("div", { class: "tools", role: "toolbar" });
+    const undo = this.#button("undo", () => this.undo());
+    const redo = this.#button("redo", () => this.redo());
+    const style = this.#button("style", () => {
+      this.#styleOpen = !this.#styleOpen;
+      this.#showCard();
+    });
+    const list = this.#button("list", () => {
+      this.#panelOpen = !this.#panelOpen;
+      this.#configure("panel");
+    });
+    const layout = this.#button("flat", (e) => this.#layoutMenu(e.currentTarget as Element));
+    layout.classList.add("drop");
+    const menu = this.#button("menu", (e) => this.#mainMenu(e.currentTarget as Element));
+    const top = h("div", { class: "top" }, list, h("span", { class: "sep" }), tools, h("span", { class: "sep" }), undo, redo, style, layout, menu);
+
+    const cmd = h("input", {
+      type: "text", autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: "false", enterkeyhint: "go", role: "combobox",
+      "aria-autocomplete": "list", "aria-expanded": "false",
+      keydown: (e: KeyboardEvent) => this.#cmdKey(e), input: () => this.#suggest(), blur: () => setTimeout(() => this.#suggest(false), 150),
+    });
+    const err = h("div", { class: "err", role: "alert" });
+    const sugg = h("div", { class: "sugg", role: "listbox" });
+    sugg.hidden = true;
+    const rows = h("div", { class: "rows", role: "list" });
+    const panel = h("section", { class: "panel" }, rows, h("div", { class: "cmd" }, sugg, cmd, err));
+
+    const views = h("div", { class: "views" });
+    const hint = h("div", { class: "hint", role: "status" });
+    const sliders = h("div", { class: "sliders" });
+    const card = h("div", { class: "pop card", role: "dialog" });
+    const ask = h("div", { class: "pop ask", role: "dialog" });
+    card.hidden = ask.hidden = true;
+    const main = h("div", { class: "main" }, panel, views, card, ask);
+    const all = h("div", { class: "root", keydown: (e: KeyboardEvent) => this.#key(e), pointerdown: (e: Event) => this.#outside(e) }, top, main);
+    root.append(all);
+    this.#ui = { root: all, top, tools, undo, redo, main, panel, rows, cmd, err, sugg, views, hint, card, ask, sliders, layout, list, style };
+
+    for (const i of [0, 1] as const) {
+      const canvas = h("canvas", { tabindex: "0", role: "application" });
+      const zoom = (k: number) => () => {
+        const v = this.#views[i]!;
+        this.#fig.zoom(i, v.w / 2, v.h / 2, k);
+        this.#sync();
+      };
+      const act = (f: () => void) => () => {
+        f();
+        this.#sync();
+      };
+      const corner = h("div", { class: "corner" },
+        this.#button("plus", zoom(1.4), "zoomIn"), this.#button("minus", zoom(1 / 1.4), "zoomOut"),
+        this.#button("fit", act(() => this.#fig.fit(i))), this.#button("home", act(() => this.#fig.home(i))));
+      const up = h("div", { class: "corner up" });
+      if (i) up.append(this.#button("views", (e) => this.#viewMenu(e.currentTarget as Element)));
+      const perspective = i ? this.#button("perspective", () => (this.settings = { perspective: !this.settings.perspective })) : undefined;
+      if (perspective) up.append(perspective);
+      const box = h("div", { class: "view" }, canvas, up, corner);
+      views.append(box);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("canvas");
+      ctx.font = `15px ${FONT}`;
+      this.#views.push({ box, canvas, ctx, w: 0, h: 0, dirty: true, ...(perspective && { perspective }) });
+      this.#listen(canvas, i);
+    }
+    this.#views[0]!.box.append(hint, sliders);
+    this.#relabel();
+  }
+
+  /** Icon button. `name` is also the key of its label. */
+  #button(name: string, click: (e: MouseEvent) => void, key = name): HTMLButtonElement {
+    return h("button", { type: "button", class: "b", "data-key": key, click }, icon(name));
+  }
+  #relabel(): void {
+    this.#ui.root.lang = this.#lang;
+    this.#ui.root.querySelectorAll<HTMLElement>("[data-key]").forEach((b) => {
+      const s = this.#t(b.dataset["key"]!).split("|")[0]!;
+      b.title = s;
+      b.setAttribute("aria-label", s);
+    });
+    this.#ui.cmd.placeholder = this.#t("input");
+    this.#ui.cmd.setAttribute("aria-label", this.#t("input"));
+    this.#ui.rows.setAttribute("aria-label", this.#t("list"));
+    this.#rows.clear();
+    this.#ui.rows.replaceChildren();
+    this.#ui.tools.replaceChildren();
+    if (this.#alive) {
+      this.#showRows();
+      this.#showState();
+      this.#showCard();
+    }
+  }
+
+  // ------------------------------------------------------------------ toolbar and menus
+
+  get #groups(): Group[] {
+    return this.#active ? SPACE : FLAT;
+  }
+  #setLayout(v: Layout): void {
+    this.#layout = v;
+    this.#views[0]!.box.hidden = v === "3d";
+    this.#views[1]!.box.hidden = v === "2d";
+    if (v !== "split") this.#activate(v === "3d" ? 1 : 0);
+    this.#ui.layout.replaceChildren(icon(v === "2d" ? "flat" : v === "3d" ? "space" : "split"));
+    this.#resize();
+    this.#views.forEach((b) => (b.dirty = true));
+    this.#draw();
+  }
+  #activate(i: 0 | 1): void {
+    this.#views[i]!.box.append(this.#ui.hint, this.#ui.sliders);
+    if (this.#active === i && this.#ui.tools.childElementCount) return;
+    this.#active = i;
+    if (this.#state && !this.#groups.some((g) => g.tools.includes(this.#state.tool))) this.#fig.tool("move");
+    this.#ui.tools.replaceChildren();
+    if (this.#state) this.#showTools();
+  }
+  #showTools(): void {
+    const box = this.#ui.tools;
+    if (!box.childElementCount) {
+      for (const g of this.#groups) {
+        const b = h("button", { type: "button", class: "b" + (g.tools.length > 1 ? " drop" : ""), "data-group": g.id, click: (e: Event) => this.#pickGroup(g, e.currentTarget as Element) });
+        if (g.tools.length > 1) b.setAttribute("aria-haspopup", "menu");
+        box.append(b);
+      }
+    }
+    for (const g of this.#groups) {
+      const b = box.querySelector<HTMLElement>(`[data-group=${g.id}]`)!;
+      const on = g.tools.includes(this.#state.tool);
+      if (on) this.#chosen[g.id] = this.#state.tool;
+      const tool = g.tools.includes(this.#chosen[g.id] ?? "") ? this.#chosen[g.id]! : g.tools[0]!;
+      if (b.dataset["tool"] !== tool) {
+        b.dataset["tool"] = tool;
+        b.replaceChildren(icon(tool));
+      }
+      const label = `${this.#t("g." + g.id)}: ${this.#t(tool).split("|")[0]}`;
+      b.title = g.tools.length > 1 ? label : this.#t(tool).split("|")[0]!;
+      b.setAttribute("aria-label", b.title);
+      b.setAttribute("aria-pressed", String(on));
+    }
+  }
+  #pickGroup(g: Group, b: Element): void {
+    const again = this.#pop?.from === b;
+    this.#close();
+    const tool = (b as HTMLElement).dataset["tool"]!;
+    if (tool !== "slider") this.tool = tool;
+    if (g.tools.length < 2 || again) return;
+    this.#menu(b, g.tools.map((t) => ({
+      icon: t, label: this.#t(t).split("|")[0]!, on: this.#state.tool === t,
+      run: () => {
+        this.#chosen[g.id] = t;
+        if (t === "slider") {
+          this.#showTools();
+          this.#newSlider();
+        } else {
+          this.tool = t;
+          this.#focus();
+        }
+      },
+    })));
+  }
+  #focus(): void {
+    this.#views[this.#active]!.canvas.focus({ preventScroll: true });
+  }
+
+  /** A menu below an element or at a position. */
+  #menu(at: Element | { x: number; y: number }, items: (null | { icon?: string; label: string | Node; on?: boolean; run?: () => void; more?: Node })[]): void {
+    this.#close();
+    const el = h("div", { class: "pop", role: "menu", keydown: (e: KeyboardEvent) => {
+      const all = [...el.querySelectorAll<HTMLElement>("button")];
+      const i = all.indexOf(this.shadowRoot!.activeElement as HTMLElement);
+      const d = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+      if (d) {
+        all[(i + d + all.length) % all.length]?.focus();
+        e.preventDefault();
+      }
+    } });
+    for (const it of items) {
+      if (!it) {
+        el.append(h("hr"));
+        continue;
+      }
+      const lead = it.icon ? icon(it.icon) : h("span", { class: "tick" });
+      if (it.on && !it.icon) lead.replaceChildren(icon("check"));
+      if (it.run) {
+        el.append(h("button", {
+          type: "button", class: it.icon ? "item pick" : "item", role: it.on === undefined ? "menuitem" : "menuitemradio", "aria-checked": it.on === undefined ? null : String(it.on),
+          click: () => {
+            this.#close();
+            it.run!();
+          },
+        }, lead, it.label));
+      } else el.append(h("label", { class: "item wide" }, it.label, it.more));
+    }
+    this.#ui.root.append(el);
+    const from = at instanceof Element ? at : null;
+    this.#pop = { el, from };
+    from?.setAttribute("aria-expanded", "true");
+    const R = this.#ui.root.getBoundingClientRect();
+    const k = R.width / this.#ui.root.offsetWidth || 1; // the page may be scaled
+    const r = from?.getBoundingClientRect();
+    const [x, y] = r ? [(r.left - R.left) / k, (r.bottom - R.top) / k + 4] : [(at as { x: number }).x, (at as { y: number }).y];
+    el.style.left = Math.max(8, Math.min(x, R.width / k - el.offsetWidth - 8)) + "px";
+    el.style.top = Math.max(8, Math.min(y, R.height / k - el.offsetHeight - 8)) + "px";
+    if (from ? from.matches(":focus-visible") : false) el.querySelector<HTMLElement>("button")?.focus();
+  }
+  #close(): boolean {
+    const p = this.#pop;
+    if (!p) return false;
+    this.#pop = undefined;
+    p.from?.setAttribute("aria-expanded", "false");
+    p.el.remove();
+    return true;
+  }
+  #outside(e: Event): void {
+    const path = e.composedPath();
+    if (this.#pop && !path.includes(this.#pop.el) && !(this.#pop.from && path.includes(this.#pop.from))) this.#close();
+  }
+
+  #layoutMenu(b: Element): void {
+    if (this.#pop?.from === b) return void this.#close();
+    this.#menu(b, (["2d", "3d", "split"] as const).map((v) => ({
+      icon: { "2d": "flat", "3d": "space", split: "split" }[v], label: this.#t({ "2d": "flat", "3d": "space", split: "split" }[v]), on: this.#layout === v, run: () => (this.layout = v),
+    })));
+  }
+  #viewMenu(b: Element): void {
+    if (this.#pop?.from === b) return void this.#close();
+    const go = (yaw: number, pitch: number) => () => this.look(yaw, pitch);
+    this.#menu(b, [
+      { label: this.#t("v.std"), run: go(30, 20) }, { label: this.#t("v.top"), run: go(-90, 90) },
+      { label: this.#t("v.front"), run: go(-90, 0) }, { label: this.#t("v.side"), run: go(0, 0) },
+    ]);
+  }
+  #mainMenu(b: Element): void {
+    if (this.#pop?.from === b) return void this.#close();
+    const t = this.#t;
+    const s = this.settings;
+    const name = "geopen";
+    const [ax, gr] = this.#active ? (["axes3", "grid3"] as const) : (["axes", "grid"] as const);
+    const range = (key: "digits" | "font", min: number, max: number) =>
+      h("input", { type: "number", min, max, value: s[key], change: (e: Event) => (this.settings = { [key]: +(e.target as HTMLInputElement).value }) });
+    const lang = h("select", { change: (e: Event) => this.setAttribute("lang", (e.target as HTMLSelectElement).value) },
+      ...Object.entries(LANGS).map(([k, l]) => h("option", { value: k, selected: k === this.#lang }, l.name)));
+    this.#menu(b, [
+      ...(this.readOnly ? [] : [{ label: t("new"), run: () => this.clear() }, { label: t("open"), run: () => this.#open() }]),
+      { label: t("save"), run: () => saveFile(name + ".json", new Blob([this.save()], { type: "application/json" })) },
+      { label: t("png"), run: () => void this.png({ scale: 3 }).then((x) => saveFile(name + ".png", x)) },
+      { label: t("svg"), run: () => saveFile(name + ".svg", new Blob([this.svg()], { type: "image/svg+xml" })) },
+      { label: t("embed"), run: () => void copy(this.embedCode()).then((ok) => ok && this.#say(t("copied"))) },
+      null,
+      { label: t("axes"), on: s[ax], run: () => (this.settings = { [ax]: !s[ax] }) },
+      { label: t("grid"), on: s[gr], run: () => (this.settings = { [gr]: !s[gr] }) },
+      { label: t("snap"), on: s.snap, run: () => (this.settings = { snap: !s.snap }) },
+      { label: t("theme"), on: this.classList.contains("dark"), run: () => this.setAttribute("theme", this.classList.contains("dark") ? "light" : "dark") },
+      { label: t("digits"), more: range("digits", 0, 12) },
+      { label: t("font"), more: range("font", 8, 48) },
+      { label: t("language"), more: lang },
+      null,
+      { label: t("help"), run: () => this.#help() },
+    ]);
+  }
+  /** HTML that shows this drawing on another page. */
+  embedCode(): string {
+    const json = this.save().replace(/</g, "\\u003c");
+    return `<script type="module" src="${import.meta.url.split("?")[0]}"></script>\n<geo-pen readonly style="height: 420px"><script type="application/json">${json}</script></geo-pen>`;
+  }
+  #open(): void {
+    const f = h("input", { type: "file", accept: ".json,application/json", change: () => {
+      void f.files?.[0]?.text().then((s) => this.load(s)).catch((e: unknown) => this.#say(e instanceof Error ? e.message : String(e)));
+    } });
+    f.click();
+  }
+  #help(): void {
+    this.#form(this.#t("help"), [], () => {}, this.#t("keys"));
+  }
+
+  #say(text: string): void {
+    this.#ui.root.querySelector(".toast")?.remove();
+    clearTimeout(this.#toast);
+    const el = h("div", { class: "toast", role: "status" }, text);
+    this.#ui.root.append(el);
+    this.#toast = setTimeout(() => el.remove(), 3000);
+  }
+
+  // ------------------------------------------------------------------ forms
+
+  /** Small form over the drawing. `submit` may throw a text to show. */
+  #form(title: string, fields: { key: string; label?: string; value: string; long?: boolean }[], submit: (v: Record<string, string>) => void, note?: string, cancel?: () => void): void {
+    const box = this.#ui.ask;
+    const err = h("div", { class: "err", role: "alert" });
+    const done = () => {
+      box.hidden = true;
+      box.replaceChildren();
+      this.#focus();
+    };
+    const inputs = fields.map((f) => {
+      const el = f.long ? h("textarea", { rows: 3, "aria-label": f.label ?? title }) : h("input", { type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: "false", "aria-label": f.label ?? title });
+      el.value = f.value;
+      return el;
+    });
+    const go = () => {
+      try {
+        submit(Object.fromEntries(fields.map((f, i) => [f.key, inputs[i]!.value])));
+        done();
+      } catch (e) {
+        err.textContent = e instanceof Error ? e.message : String(e);
+        inputs[0]?.focus();
+      }
+      this.#sync();
+    };
+    const stop = () => {
+      done();
+      cancel?.();
+    };
+    box.replaceChildren(
+      h("label", {}, title),
+      ...inputs.map((el, i) => (fields.length > 1 ? h("div", { class: "field" }, h("span", {}, fields[i]!.label ?? ""), el) : el)),
+      ...(note ? [h("small", { style: "white-space:pre-line" }, note)] : []), err,
+      h("div", { class: "acts" }, fields.length ? h("button", { type: "button", class: "btn", click: stop }, this.#t("cancel")) : null, h("button", { type: "button", class: "btn go", click: go }, this.#t("ok"))),
+    );
+    box.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === "Escape") stop();
+      else if (e.key === "Enter" && !e.isComposing && !(e.target instanceof HTMLTextAreaElement && e.shiftKey) && (e.target as Element).localName !== "button") {
+        e.preventDefault();
+        go();
+      }
+    };
+    box.hidden = false;
+    const first = inputs[0] ?? box.querySelector<HTMLElement>(".go");
+    first?.focus();
+    if (first instanceof HTMLInputElement) first.select();
+  }
+  /** Shows the question the current tool has. */
+  #showAsk(): void {
+    const s = this.#state;
+    const key = s.ask ? `${s.tool}:${s.ask}` : "";
+    if (key === this.#askKey) return;
+    this.#askKey = key;
+    if (!s.ask) {
+      this.#ui.ask.hidden = true;
+      return;
+    }
+    const text = s.ask === "text";
+    this.#form(this.#t("ask." + s.ask), [{ key: "v", value: s.default ?? "", long: text }], ({ v }) => this.#try(() => this.#fig.answer(v!)),
+      text ? this.#t("ask.textHint") : undefined, () => {
+        this.#fig.escape();
+        this.#sync();
+      });
+  }
+  #newSlider(): void {
+    const t = this.#t;
+    this.#form(t("slider").split("|")[0]!, [
+      { key: "name", label: t("name"), value: "" }, { key: "value", label: t("value"), value: "1" },
+      { key: "min", label: t("min"), value: "-5" }, { key: "max", label: t("max"), value: "5" }, { key: "step", label: t("step"), value: "0.1" },
+    ], (v) => {
+      const angle = Object.values(v).some((x) => x.includes("°"));
+      const num = (s: string) => {
+        const x = Number(s.replace("°", "").replace(",", ".").trim());
+        if (!Number.isFinite(x) || !s.trim()) throw this.#error("syntax|" + s);
+        return angle ? (x * Math.PI) / 180 : x;
+      };
+      const range = [num(v["min"]!), num(v["max"]!), num(v["step"]!)];
+      if (range[0]! >= range[1]! || range[2]! <= 0) throw this.#error(`syntax|${v["min"]} < ${v["max"]}`);
+      num(v["value"]!);
+      const def = v["value"]!.replace(",", ".").replace("°", "") + (angle ? "°" : "");
+      const [id] = this.#try(() => this.#fig.command((v["name"]!.trim() ? v["name"]!.trim() + " = " : "") + def));
+      this.#fig.style(new Uint32Array([id!]), JSON.stringify({ range }), false);
+    });
+  }
+
+  // ------------------------------------------------------------------ state
+
+  #showState(): void {
+    const s = this.#state;
+    this.#ui.undo.disabled = !s.canUndo;
+    this.#ui.redo.disabled = !s.canRedo;
+    this.#ui.list.setAttribute("aria-pressed", String(!this.#ui.panel.hidden));
+    this.#showTools();
+    this.#showAsk();
+    const sel = new Set(s.selected);
+    this.#rows.forEach((r, id) => {
+      r.el.classList.toggle("sel", sel.has(id));
+      if (sel.has(id) && s.selected.length === 1 && !r.el.matches(":hover")) r.el.scrollIntoView?.({ block: "nearest" });
+    });
+    const [name, what] = this.#t(s.tool).split("|") as [string, string];
+    this.#ui.hint.replaceChildren();
+    if (s.tool !== "move") {
+      this.#ui.hint.append(h("b", {}, name), " ", h("span", {}, what));
+      if (s.canFinish) this.#ui.hint.append(h("button", { type: "button", click: () => this.#act(() => this.#fig.finish()) }, this.#t("finish")));
+    } else if (this.#active && s.vertical) this.#ui.hint.append(h("b", {}, "↕ " + this.#t("vertical")));
+    this.#views[1]!.perspective?.setAttribute("aria-pressed", String(s.settings.perspective));
+    this.#views.forEach((v, i) => v.canvas.setAttribute("aria-label", `${this.#t(i ? "drawing3" : "drawing2")}. ${this.#t("many", { n: this.#objects.length })}`));
+    this.#showCard();
+    this.#showSliders();
+  }
+  #act(f: () => unknown): void {
+    this.#guard(f);
+    this.#sync();
+  }
+
+  #nameOf(id: number): ObjectInfo | undefined {
+    return this.#objects.find((o) => o.id === id);
+  }
+
+  #showRows(): void {
+    const box = this.#ui.rows;
+    if (!this.#objects.length) {
+      this.#rows.clear();
+      box.replaceChildren(h("div", { class: "empty" }, this.#t("empty")));
+      return;
+    }
+    if (!this.#rows.size) box.replaceChildren();
+    const keep = new Set(this.#objects.map((o) => o.id));
+    for (const [id, r] of this.#rows) {
+      if (!keep.has(id)) {
+        r.el.remove();
+        this.#rows.delete(id);
+      }
+    }
+    let last: Element | null = null;
+    for (const o of this.#objects) {
+      const key = [o.name, o.def, o.color, o.visible, o.range, o.kind].join();
+      let r = this.#rows.get(o.id);
+      if (!r || r.key !== key) {
+        const el = this.#row(o);
+        if (r) r.el.replaceWith(el.el);
+        this.#rows.set(o.id, (r = { ...el, key }));
+      }
+      const next: Element | null = last ? last.nextElementSibling : box.firstElementChild;
+      if (next !== r.el) box.insertBefore(r.el, next);
+      last = r.el;
+    }
+    this.#showValues();
+  }
+  #showValues(): void {
+    if (!this.#alive) return;
+    const v = JSON.parse(this.#fig.values()) as string[];
+    this.#objects.forEach((o, i) => {
+      o.value = v[i] ?? o.value;
+      const r = this.#rows.get(o.id);
+      if (!r) return;
+      if (r.val && r.val.textContent !== o.value) r.val.textContent = o.value;
+      r.el.classList.toggle("undef", o.value === "?");
+      if (o.num !== undefined) {
+        o.num = this.#fig.numbers(o.id)?.[0] ?? o.num;
+        if (r.input && Number(r.input.value) !== o.num) r.input.value = String(o.num);
+      }
+    });
+  }
+  #row(o: ObjectInfo): { el: HTMLElement; val: HTMLElement; input?: HTMLInputElement } {
+    const val = h("span", { class: "val" }, o.value);
+    const plain = o.free && o.kind !== "text";
+    const title = h("b", {}, ...rich(o.name));
+    const txt = h("div", { class: "txt", tabindex: "0", role: "button", "aria-label": `${this.#t("k." + o.kind)} ${o.name.replace(/[_{}]/g, "")}` },
+      title, " = ", ...(plain ? [val] : [...rich(o.def), h("br"), val]));
+    txt.addEventListener("click", (e) => {
+      const keep = e.ctrlKey || e.metaKey || e.shiftKey ? this.#state.selected.filter((i) => i !== o.id) : [];
+      this.#act(() => this.#fig.select(new Uint32Array([...keep, o.id])));
+    });
+    txt.addEventListener("dblclick", () => !this.readOnly && this.#edit(o.id, txt));
+    txt.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        if (this.#state.selected[0] === o.id && !this.readOnly) this.#edit(o.id, txt);
+        else this.#act(() => this.#fig.select(new Uint32Array([o.id])));
+      }
+    });
+    const eye = h("button", { type: "button", class: "eye", "aria-pressed": String(o.visible), "aria-label": `${this.#t(o.visible ? "hideObject" : "showObject")} ${o.name}`, "--c": o.color,
+      click: () => this.#act(() => this.#fig.style(new Uint32Array([o.id]), `{"visible":${!o.visible}}`, true)) }, h("i"));
+    const more = h("button", { type: "button", class: "b", style: "width:34px;height:34px", "aria-label": this.#t("menu"), click: (e: Event) => this.#objectMenu(o.id, e.currentTarget as Element) }, icon("more"));
+    const el = h("div", { class: "row" + (o.visible ? "" : " off"), role: "listitem", contextmenu: (e: MouseEvent) => {
+      e.preventDefault();
+      this.#objectMenu(o.id, more);
+    } }, eye, txt, more);
+    if (!o.free || !o.range) return { el, val };
+    const input = this.#range(o);
+    const play = h("button", { type: "button", class: "b", "aria-label": this.#t("play"), click: () => this.#play(o.id, play) }, icon("play"));
+    el.append(h("div", { class: "slide" }, input, play));
+    return { el, val, input };
+  }
+  #range(o: ObjectInfo): HTMLInputElement {
+    const [min, max, step] = o.range!;
+    let fresh = true;
+    const input = h("input", { type: "range", min, max, step: "any", "aria-label": o.name });
+    input.value = String(o.num);
+    input.addEventListener("input", () => {
+      // One undo step for the whole movement.
+      if (fresh) this.#fig.mark();
+      fresh = false;
+      const v = Math.min(max, Math.max(min, min + Math.round((+input.value - min) / step) * step));
+      this.#act(() => this.#fig.set(o.id, Number(v.toPrecision(12)), 0, 0, false));
+    });
+    input.addEventListener("change", () => {
+      fresh = true;
+      this.#touch(OBJECTS);
+    });
+    input.addEventListener("keydown", (e) => {
+      const d = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
+      if (!d) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const now = this.#fig.numbers(o.id)?.[0] ?? 0;
+      this.#act(() => this.#fig.set(o.id, Number(Math.min(max, Math.max(min, now + d * step)).toPrecision(12)), 0, 0, true));
+    });
+    return input;
+  }
+  /** Sliders over the drawing when there is no object list. */
+  #showSliders(): void {
+    const box = this.#ui.sliders;
+    const list = this.#ui.panel.hidden ? this.#objects.filter((o) => o.free && o.range && o.visible) : [];
+    const key = list.map((o) => [o.id, o.name, o.range, o.num].join()).join(";");
+    if (box.dataset["key"] === key) return;
+    if (this.shadowRoot!.activeElement?.closest(".sliders") && list.length) return;
+    box.dataset["key"] = key;
+    box.replaceChildren(...list.map((o) => {
+      const val = h("span", {}, o.value);
+      const input = this.#range(o);
+      input.addEventListener("input", () => (val.textContent = this.#nameOf(o.id)?.value ?? ""));
+      return h("label", {}, h("span", {}, ...rich(o.name), " = ", val), input);
+    }));
+  }
+  #edit(id: number, txt: HTMLElement): void {
+    const o = this.#nameOf(id);
+    if (!o || txt.querySelector("input")) return;
+    const old = [...txt.childNodes];
+    const input = h("input", { class: "edit", value: o.def, spellcheck: "false", autocapitalize: "off", "aria-label": this.#t("redefine") });
+    const err = h("div", { class: "err", role: "alert" });
+    let open = true;
+    const end = () => {
+      open = false;
+      txt.replaceChildren(...old);
+    };
+    const go = () => {
+      if (!open) return;
+      if (input.value.trim() === o.def) return end();
+      try {
+        this.#try(() => this.#fig.redefine(id, input.value));
+        end();
+      } catch (e) {
+        err.textContent = (e as Error).message;
+      }
+      this.#sync();
+    };
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter" && !e.isComposing) go();
+      else if (e.key === "Escape") end(), txt.focus();
+    });
+    input.addEventListener("click", (e) => e.stopPropagation());
+    input.addEventListener("blur", () => (err.textContent ? end() : go()));
+    txt.replaceChildren(input, err);
+    input.focus();
+    input.select();
+  }
+
+  #objectMenu(id: number, at: Element | { x: number; y: number }): void {
+    const o = this.#nameOf(id);
+    if (!o) return;
+    const t = this.#t;
+    const ids = this.#state.selected.includes(id) ? this.#state.selected : [id];
+    if (!this.#state.selected.includes(id)) this.#act(() => this.#fig.select(new Uint32Array([id])));
+    const style = (p: object) => () => this.#act(() => this.#fig.style(new Uint32Array(ids), JSON.stringify(p), true));
+    const lab = o.label !== "none";
+    this.#menu(at, [
+      { label: h("b", {}, `${t("k." + o.kind)} `, ...rich(o.name)) },
+      ...(this.readOnly ? [] : [
+        { label: t("showLabel"), on: lab, run: style({ label: lab ? "none" : "name" }) },
+        { label: t("showObject"), on: o.visible, run: style({ visible: !o.visible }) },
+        ...(o.movable || o.fixed ? [{ label: t("fixed"), on: o.fixed, run: style({ fixed: !o.fixed }) }] : []),
+        null,
+        { label: t("rename") + "…", run: () => this.#form(t("rename"), [{ key: "v", value: o.name }], ({ v }) => this.#try(() => this.#fig.rename(id, v!))) },
+        { label: t("redefine") + "…", run: () => this.#form(t("redefine"), [{ key: "v", value: o.def }], ({ v }) => this.#try(() => this.#fig.redefine(id, v!))) },
+        { label: t("properties"), run: () => {
+          this.#styleOpen = true;
+          this.#showCard();
+        } },
+        null,
+        { label: t("delete2"), run: () => this.#act(() => this.#fig.delete(new Uint32Array(ids))) },
+      ]),
+    ]);
+  }
+
+  // ------------------------------------------------------------------ style editor
+
+  #showCard(): void {
+    const card = this.#ui.card;
+    const t = this.#t;
+    this.#ui.style.setAttribute("aria-pressed", String(this.#styleOpen));
+    if (!this.#styleOpen || this.readOnly) {
+      card.hidden = true;
+      card.replaceChildren();
+      return;
+    }
+    const list = this.#state.selected.flatMap((i) => this.#nameOf(i) ?? []);
+    const key = JSON.stringify([this.#lang, list.map((o) => [o.id, o.name, o.color, o.fill, o.width, o.size, o.dash, o.label, o.caption, o.fixed, o.ticks, o.range])]);
+    card.hidden = false;
+    card.style.right = "8px";
+    card.style.top = "8px";
+    card.setAttribute("aria-label", t("style"));
+    if (card.dataset["key"] === key && card.childElementCount) return;
+    if (card.contains(this.shadowRoot!.activeElement) && card.dataset["ids"] === String(this.#state.selected)) return; // being used
+    card.dataset["key"] = key;
+    card.dataset["ids"] = String(this.#state.selected);
+    const x = h("button", { type: "button", class: "b", style: "width:28px;height:28px", "aria-label": t("close"), click: () => {
+      this.#styleOpen = false;
+      this.#showCard();
+    } }, icon("close"));
+    const o = list[0];
+    if (!o) return void card.replaceChildren(h("h3", {}, t("style"), x), h("div", {}, t("noSelection")));
+
+    const ids = () => new Uint32Array(this.#state.selected);
+    let fresh = true;
+    const set = (p: object, live = false) => {
+      this.#act(() => this.#fig.style(ids(), JSON.stringify(p), fresh));
+      fresh = !live;
+    };
+    const field = (label: string, el: Node) => h("label", { class: "field" }, h("span", {}, t(label)), el);
+    const range = (key: "width" | "size" | "fill", min: number, max: number, step: number) => {
+      const i = h("input", { type: "range", min, max, step, input: () => set({ [key]: +i.value }, true), change: () => (fresh = true) });
+      i.value = String(o[key]);
+      return i;
+    };
+    const seg = <V extends string | number>(key: string, vals: [V, string][], now: V) => {
+      const box = h("div", { class: "seg", role: "radiogroup" });
+      for (const [v, s] of vals) {
+        box.append(h("button", { type: "button", role: "radio", "aria-checked": String(v === now), click: () => {
+          set({ [key]: v });
+          box.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-checked", String(vals[i]![0] === v)));
+        } }, s));
+      }
+      return box;
+    };
+    const has = (f: (o: ObjectInfo) => boolean) => list.some(f);
+    const area = (k: ObjectInfo) => ["polygon", "circle", "arc", "conic", "plane", "sphere", "solid", "angle", "curve"].includes(k.kind);
+    const custom = h("input", { type: "color", "aria-label": t("color"), input: () => set({ color: custom.value }, true), change: () => (fresh = true) });
+    custom.value = o.color;
+    const colors = h("div", { class: "colors", role: "radiogroup", "aria-label": t("color") },
+      ...COLORS.map((c) => h("button", { type: "button", role: "radio", "--c": c, "aria-label": c, "aria-checked": String(c === o.color), click: (e: Event) => {
+        set({ color: c });
+        colors.querySelectorAll("button").forEach((b) => b.setAttribute("aria-checked", String(b === e.currentTarget)));
+      } })), h("label", {}, custom));
+    const label = h("select", { change: () => set({ label: label.value }) },
+      ...(["none", "name", "value", "both", "caption"] as const).map((v) => h("option", { value: v, selected: v === o.label }, t("l." + v))));
+    const caption = h("input", { type: "text", change: () => set({ caption: caption.value, ...(caption.value && { label: "caption" }) }) });
+    caption.value = o.caption;
+    const fixed = h("input", { type: "checkbox", change: () => set({ fixed: fixed.checked }) });
+    fixed.checked = o.fixed;
+    const limits = () => {
+      const deg = o.kind === "angle" ? 180 / Math.PI : 1;
+      const el = o.range!.map((v, i) => h("input", { type: "text", inputmode: "decimal", "aria-label": t(["min", "max", "step"][i]!), value: Number((v * deg).toPrecision(9)), change: () => {
+        const r = el.map((e) => Number(e.value.replace(",", ".")) / deg);
+        if (r.every(Number.isFinite) && r[0]! < r[1]! && r[2]! > 0) set({ range: r });
+      } }));
+      return ["min", "max", "step"].map((k, i) => field(k, el[i]!));
+    };
+    const kids: (Node | false)[] = [
+      h("h3", {}, h("span", {}, ...(list.length > 1 ? [t("many", { n: list.length })] : [`${t("k." + o.kind)} `, ...rich(o.name)])), x),
+      colors,
+      has((k) => k.kind === "point") && field("size", range("size", 2, 12, 0.5)),
+      has((k) => k.kind === "text") && !has((k) => k.kind === "point") && field("textSize", range("size", 2, 16, 0.5)),
+      has((k) => !["point", "text", "number"].includes(k.kind)) && field("width", range("width", 0.5, 8, 0.5)),
+      has(area) && field("fill", range("fill", 0, 1, 0.05)),
+      has((k) => !["point", "text", "number", "angle"].includes(k.kind)) && field("dash", seg("dash", [[0, "—"], [1, "- -"], [2, "···"]], o.dash)),
+      has((k) => k.kind === "segment" || k.kind === "angle") && field("ticks", seg("ticks", [[0, "0"], [1, "1"], [2, "2"], [3, "3"]], o.ticks)),
+      o.kind !== "text" && field("showLabel", label),
+      list.length === 1 && o.kind !== "text" && field("caption", caption),
+      ...(list.length === 1 && o.range ? limits() : []),
+      has((k) => k.movable || k.fixed) && field("fixed", fixed),
+    ];
+    card.replaceChildren(...kids.filter((k): k is Node => !!k));
+  }
+
+  // ------------------------------------------------------------------ command line
+
+  #forms?: { name: string; args: string }[];
+  #suggest(show = true): void {
+    const { cmd, sugg } = this.#ui;
+    const word = /[A-Za-z]{2,}$/.exec(cmd.value.slice(0, cmd.selectionStart ?? cmd.value.length))?.[0].toLowerCase();
+    this.#forms ??= commandForms().map((s) => ({ name: s.slice(0, s.indexOf("(")), args: s.slice(s.indexOf("(") + 1, -1) }));
+    const hits = show && word ? this.#forms.filter((f) => f.name.toLowerCase().startsWith(word)).slice(0, 12) : [];
+    sugg.hidden = !hits.length;
+    cmd.setAttribute("aria-expanded", String(!!hits.length));
+    sugg.replaceChildren(...hits.map((f) =>
+      h("button", { type: "button", role: "option", tabindex: "-1", pointerdown: (e: Event) => e.preventDefault(), click: () => this.#complete(f.name, word!) },
+        f.name, h("small", {}, ` (${f.args.split(",").map((a) => this.#argName(a)).join(", ")})`))));
+  }
+  #argName(a: string): string {
+    const k: Record<string, string> = { P: "point", L: "line", S: "segment", V: "vector", Pl: "plane", F: "plane", C: "circle", G: "polygon", Sphere: "sphere", Solid: "solid", N: "number", Path: "line", X: "" };
+    return a in k ? (k[a] ? this.#t("k." + k[a]).toLowerCase() : "…") : a;
+  }
+  #complete(name: string, word: string): void {
+    const { cmd } = this.#ui;
+    const at = cmd.selectionStart ?? cmd.value.length;
+    cmd.setRangeText(name + "()", at - word.length, at, "end");
+    cmd.selectionStart = cmd.selectionEnd = at - word.length + name.length + 1;
+    cmd.focus();
+    this.#suggest(false);
+  }
+  #history: string[] = [];
+  #back = 0;
+  #cmdKey(e: KeyboardEvent): void {
+    e.stopPropagation();
+    const { cmd, err, sugg } = this.#ui;
+    const opts = [...sugg.querySelectorAll("button")];
+    const hot = opts.findIndex((b) => b.classList.contains("hot"));
+    if (e.isComposing) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (hot >= 0 && !sugg.hidden) return opts[hot]!.click();
+      if (!cmd.value.trim()) return;
+      try {
+        this.run(cmd.value);
+        this.#history.push(cmd.value);
+        this.#back = this.#history.length;
+        cmd.value = err.textContent = "";
+      } catch (x) {
+        err.textContent = (x as Error).message;
+      }
+      this.#suggest(false);
+    } else if (e.key === "Tab" && !sugg.hidden && !e.shiftKey) {
+      e.preventDefault();
+      opts[Math.max(hot, 0)]!.click();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const d = e.key === "ArrowDown" ? 1 : -1;
+      e.preventDefault();
+      if (!sugg.hidden) {
+        opts[hot]?.classList.remove("hot");
+        const n = opts[(hot + d + opts.length) % opts.length]!;
+        n.classList.add("hot");
+        n.scrollIntoView({ block: "nearest" });
+      } else {
+        this.#back = Math.max(0, Math.min(this.#history.length, this.#back + d));
+        cmd.value = this.#history[this.#back] ?? "";
+      }
+    } else if (e.key === "Escape") {
+      if (sugg.hidden) this.#focus();
+      this.#suggest(false);
+    } else err.textContent = "";
+  }
+
+  // ------------------------------------------------------------------ keyboard
+
+  #key(e: KeyboardEvent): void {
+    const target = e.composedPath()[0] as HTMLElement;
+    if (e.defaultPrevented || /^(input|select|textarea)$/.test(target.localName)) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    const view = this.#views[this.#active]!;
+    const canvas = target.localName === "canvas";
+    const zoom = (f: number) => this.#fig.zoom(this.#active, view.w / 2, view.h / 2, f);
+    const run = (f: () => unknown) => {
+      e.preventDefault();
+      this.#act(f);
+    };
+    if (mod && !e.altKey) {
+      if (k === "z") run(() => (e.shiftKey ? this.#fig.redo() : this.#fig.undo()));
+      else if (k === "y") run(() => this.#fig.redo());
+      else if (k === "a" && canvas) run(() => this.#fig.select(new Uint32Array(this.#objects.filter((o) => o.visible).map((o) => o.id))));
+      return;
+    }
+    if (e.altKey) return;
+    if (k === "Escape") {
+      if (!this.#close()) run(() => this.#fig.escape());
+      return;
+    }
+    if ((k === "Delete" || k === "Backspace") && !this.readOnly) return run(() => this.#fig.deleteSelected());
+    if (!canvas) return;
+    const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[k] as [number, number] | undefined;
+    if (arrow) {
+      const f = e.shiftKey ? 10 : 1;
+      const [dx, dy] = arrow;
+      return run(() => {
+        const up = this.#active && this.#state.vertical;
+        if (this.#fig.nudge(dx * f, up ? 0 : dy * f, up ? dy * f : 0)) return;
+        if (this.#active) this.#fig.orbit(-dx * 12, dy * 12);
+        else this.#fig.pan(0, -dx * 40, dy * 40);
+      });
+    }
+    if (k === "+" || k === "=") run(() => zoom(1.25));
+    else if (k === "-") run(() => zoom(0.8));
+    else if (k === "Enter") run(() => this.#fig.finish());
+  }
+
+  // ------------------------------------------------------------------ pointer
+
+  #listen(c: HTMLCanvasElement, i: 0 | 1): void {
+    const mods = (e: PointerEvent | MouseEvent) =>
+      (e.shiftKey ? 1 : 0) | (e.ctrlKey || e.metaKey ? 2 : 0) | (e.altKey ? 4 : 0) | ((e as PointerEvent).pointerType === "touch" ? 8 : 0);
+    const cancelPress = () => clearTimeout(this.#press);
+
+    c.addEventListener("pointerdown", (e) => {
+      if (!this.#alive) return;
+      this.#activate(i);
+      c.focus({ preventScroll: true });
+      if (e.pointerType === "touch") {
+        this.#pointers.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+        if (this.#pointers.size === 2) {
+          // The second finger starts a pinch and ends whatever the first one did.
+          cancelPress();
+          this.#act(() => this.#fig.stop());
+          this.#pinch = this.#spread();
+          return;
+        }
+        if (this.#pointers.size > 2) return;
+      }
+      // Drags go on outside of the canvas. A pointer that is gone already cannot be captured.
+      try {
+        c.setPointerCapture(e.pointerId);
+      } catch { /* nothing to capture */ }
+      const pan = e.button === 1 || e.button === 2;
+      this.#act(() => this.#fig.down(i, e.offsetX, e.offsetY, pan ? 1 : 0, mods(e)));
+      cancelPress();
+      if (e.pointerType === "touch" && this.#state.tool === "move") {
+        const { offsetX: x, offsetY: y } = e;
+        this.#press = setTimeout(() => {
+          this.#fig.stop();
+          this.#contextMenu(i, x, y, true);
+        }, 600) as unknown as number;
+      }
+    });
+    c.addEventListener("pointermove", (e) => {
+      if (!this.#alive) return;
+      const p = this.#pointers.get(e.pointerId);
+      if (p) {
+        if (Math.hypot(e.offsetX - p.x, e.offsetY - p.y) > 8) cancelPress();
+        if (this.#pinch) {
+          (p.x = e.offsetX), (p.y = e.offsetY);
+          if (this.#pointers.size !== 2) return;
+          const [a, b] = [this.#pinch, this.#spread()];
+          this.#pinch = b;
+          this.#act(() => {
+            this.#fig.pan(i, b.x - a.x, b.y - a.y);
+            this.#fig.zoom(i, b.x, b.y, b.d / a.d);
+          });
+          return;
+        }
+      }
+      this.#act(() => this.#fig.move(i, e.offsetX, e.offsetY, e.buttons !== 0, mods(e)));
+      if (e.pointerType !== "touch" && !e.buttons) c.style.cursor = this.#cursor(i, e);
+    });
+    const end = (e: PointerEvent) => {
+      cancelPress();
+      const pinching = !!this.#pinch;
+      this.#pointers.delete(e.pointerId);
+      if (!this.#pointers.size) this.#pinch = undefined;
+      return pinching;
+    };
+    c.addEventListener("pointerup", (e) => {
+      if (!this.#alive || end(e)) return;
+      this.#act(() => this.#fig.up(i, e.offsetX, e.offsetY, mods(e)));
+    });
+    c.addEventListener("pointercancel", (e) => {
+      if (this.#alive && !end(e)) this.#act(() => this.#fig.stop());
+    });
+    c.addEventListener("pointerleave", () => this.#alive && this.#act(() => this.#fig.leave()));
+    c.addEventListener("dblclick", () => this.#act(() => this.#fig.finish()));
+    c.addEventListener("touchstart", (e) => {
+      // A figure that is only looked at lets the page scroll, except when an object is touched.
+      const r = c.getBoundingClientRect();
+      const t = e.touches[0]!;
+      const k = r.width / c.offsetWidth || 1;
+      if (this.#alive && (!this.readOnly || this.#fig.at(i, (t.clientX - r.left) / k, (t.clientY - r.top) / k, true) !== undefined) && e.cancelable) e.preventDefault();
+    }, { passive: false });
+    c.addEventListener("wheel", (e) => {
+      if (!this.#alive || (this.readOnly && !e.ctrlKey && this.shadowRoot!.activeElement !== c)) return;
+      e.preventDefault();
+      const px = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
+      this.#act(() => this.#fig.zoom(i, e.offsetX, e.offsetY, Math.exp(-Math.max(-240, Math.min(240, px)) * (e.ctrlKey ? 0.01 : 0.0018))));
+    }, { passive: false });
+    let down = { x: 0, y: 0 };
+    c.addEventListener("mousedown", (e) => {
+      down = { x: e.clientX, y: e.clientY };
+      if (e.button === 1) e.preventDefault(); // no automatic scrolling
+    });
+    c.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      // On some systems the menu event comes on press, on others on release after a drag.
+      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5 && (e as PointerEvent).pointerType !== "touch") this.#contextMenu(i, e.offsetX, e.offsetY, false);
+    });
+  }
+  #spread(): { x: number; y: number; d: number } {
+    const [a, b] = [...this.#pointers.values()] as [{ x: number; y: number }, { x: number; y: number }];
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)) };
+  }
+  #cursor(i: number, e: PointerEvent): string {
+    if (this.#state.tool !== "move") return "crosshair";
+    const id = this.#fig.at(i, e.offsetX, e.offsetY, false);
+    if (id === undefined) return "";
+    return this.#nameOf(id)?.movable ? "move" : "pointer";
+  }
+  #contextMenu(i: 0 | 1, x: number, y: number, touch: boolean): void {
+    const R = this.#ui.root.getBoundingClientRect();
+    const c = this.#views[i]!.canvas.getBoundingClientRect();
+    const k = R.width / this.#ui.root.offsetWidth || 1;
+    const at = { x: x + (c.left - R.left) / k, y: y + (c.top - R.top) / k };
+    const id = this.#fig.at(i, x, y, touch);
+    if (id !== undefined) return this.#objectMenu(id, at);
+    const s = this.settings;
+    const [ax, gr] = i ? (["axes3", "grid3"] as const) : (["axes", "grid"] as const);
+    this.#menu(at, [
+      { label: this.#t("axes"), on: s[ax], run: () => (this.settings = { [ax]: !s[ax] }) },
+      { label: this.#t("grid"), on: s[gr], run: () => (this.settings = { [gr]: !s[gr] }) },
+      { label: this.#t("snap"), on: s.snap, run: () => (this.settings = { snap: !s.snap }) },
+      null,
+      { icon: "fit", label: this.#t("fit"), run: () => this.#act(() => this.#fig.fit(i)) },
+      { icon: "home", label: this.#t("home"), run: () => this.#act(() => this.#fig.home(i)) },
+    ]);
+  }
+
+  // ------------------------------------------------------------------ animation
+
+  #play(id: number, b: HTMLElement): void {
+    const on = !this.#playing.delete(id);
+    if (on) {
+      this.#fig.mark();
+      this.#playing.set(id, { dir: 1, last: 0 });
+    }
+    b.replaceChildren(icon(on ? "pause" : "play"));
+    b.setAttribute("aria-label", this.#t(on ? "pause" : "play"));
+    this.#touch(OBJECTS | VIEW2 | VIEW3);
+  }
+  #animate(now: number): void {
+    if (!this.#playing.size) return;
+    for (const [id, p] of this.#playing) {
+      const o = this.#nameOf(id);
+      if (!o?.range) {
+        this.#playing.delete(id);
+        continue;
+      }
+      const [min, max] = o.range;
+      const dt = p.last ? Math.min(now - p.last, 100) / 1000 : 0;
+      p.last = now;
+      let v = (this.#fig.numbers(id)?.[0] ?? min) + (p.dir * (max - min) * dt) / 6;
+      if (o.kind === "angle" && max - min > 6.28) v = v > max ? min + (v - max) : v; // full turns go on
+      else if (v >= max) (v = max), (p.dir = -1);
+      else if (v <= min) (v = min), (p.dir = 1);
+      this.#guard(() => this.#fig.set(id, v, 0, 0, false));
+    }
+    queueMicrotask(() => {
+      this.#sync();
+      this.#touch(VIEW2 | VIEW3);
+    });
+  }
+}
+
+/** Lines and `;` separate commands, except inside brackets and quotes. */
+export function splitCommands(text: string): string[] {
+  const out: string[] = [];
+  let depth = 0, quote = false, cur = "";
+  for (const c of text) {
+    if (c === '"') quote = !quote;
+    if (!quote) depth += c === "(" || c === "{" ? 1 : c === ")" || c === "}" ? -1 : 0;
+    if (!quote && (c === "\n" || (c === ";" && depth <= 0))) {
+      out.push(cur);
+      cur = "";
+      depth = 0;
+    } else cur += c;
+  }
+  out.push(cur);
+  return out.map((s) => s.trim()).filter((s) => s && !s.startsWith("//"));
+}

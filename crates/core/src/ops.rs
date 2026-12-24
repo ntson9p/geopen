@@ -288,7 +288,21 @@ pub static CMDS: &[Cmd] = cmds! {
 
 /// Finds the command form for a name (any case) and argument kinds. `Polygon` takes any
 /// number of points and is handled here as well.
+/// Other names that are understood.
+const ALIASES: &[(&str, &str)] = &[
+    ("Perpendicular", "PerpendicularLine"), ("Parallel", "ParallelLine"), ("Centre", "Center"), ("Mirror", "Reflect"),
+    ("Bisector", "AngleBisector"), ("Circumcircle", "Circle"), ("Circumcentre", "Circumcenter"), ("Incentre", "Incenter"),
+    ("Orthocentre", "Orthocenter"), ("Enlarge", "Dilate"), ("Intersection", "Intersect"), ("CrossSection", "Section"),
+];
+
+pub fn is_cmd(name: &str) -> bool {
+    name.eq_ignore_ascii_case("polygon")
+        || CMDS.iter().any(|c| c.name.eq_ignore_ascii_case(name))
+        || ALIASES.iter().any(|a| a.0.eq_ignore_ascii_case(name))
+}
+
 pub fn find_cmd(name: &str, kinds: &[Kind]) -> Option<(Op, Out, bool)> {
+    let name = ALIASES.iter().find(|a| a.0.eq_ignore_ascii_case(name)).map_or(name, |a| a.1);
     let fits = |c: &&Cmd| {
         c.name.eq_ignore_ascii_case(name)
             && (c.args.len() == kinds.len() || c.multi && c.args.len() == kinds.len() + 1)
@@ -308,6 +322,7 @@ pub fn cmd_name(op: Op) -> &'static str {
         Op::AxisY => "yAxis",
         Op::AxisZ => "zAxis",
         Op::PlaneXY => "xOyPlane",
+        Op::Section => "Section",
         _ => CMDS.iter().find(|c| c.op == op).map_or("", |c| c.name),
     }
 }

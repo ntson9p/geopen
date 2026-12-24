@@ -211,11 +211,123 @@ pub fn middle_of(p: &[V3]) -> V3 {
     p.iter().fold(ORIGIN, |s, &q| s + q) * (1.0 / p.len().max(1) as f64)
 }
 
-/// Label with its position after the user moved it.
-pub fn label(pr: &impl Proj, s: &Settings, n: &Node, v: &Value) -> Option<([f64; 2], Anchor, String)> {
-    let t = label_text(s, n, v)?;
-    let (p, a) = label_place(pr, n, v)?;
-    Some(([p[0] + n.style.off[0] as f64, p[1] + n.style.off[1] as f64], a, t))
+/// What is drawn near points, so that their names can keep clear of it.
+#[derive(Default)]
+pub struct Strokes {
+    seg: Vec<[[f64; 2]; 2]>,
+    /// Angle marks: the corner and the direction of the middle
+    marks: Vec<[[f64; 2]; 2]>,
+}
+
+impl Strokes {
+    pub fn new<'a>(pr: &impl Proj, axes: &[(V3, V3)], shown: impl Iterator<Item = (&'a Node, &'a Value)>) -> Strokes {
+        let mut st = Strokes::default();
+        let mut marks = vec![];
+        for &(a, b) in axes {
+            st.seg.push([pr.at(a), pr.at(b)]);
+        }
+        let mut chain = |p: &mut dyn Iterator<Item = V3>, closed: bool| {
+            let q: Vec<_> = p.map(|p| pr.at(p)).collect();
+            st.seg.extend(q.windows(2).map(|w| [w[0], w[1]]));
+            if let (true, [a, .., b]) = (closed, &q[..]) {
+                st.seg.push([*b, *a]);
+            }
+        };
+        for (_, v) in shown {
+            match v {
+                Value::Line(l) => {
+                    if let Some((a, b)) = pr.clip(l, 40.0) {
+                        chain(&mut [l.at(a), l.at(b)].into_iter(), false);
+                    }
+                }
+                Value::Vector { at, v } => chain(&mut [*at, *at + *v].into_iter(), false),
+                Value::Conic(c) => {
+                    let (a, w) = c.arc.unwrap_or(if c.kind == ConicKind::Ellipse { (0.0, TAU) } else { (-3.0, 6.0) });
+                    chain(&mut (0..=72).map(|i| c.at(a + w * i as f64 / 72.0)), false);
+                }
+                Value::Polygon(p) => chain(&mut p.iter().copied(), true),
+                Value::Curve { runs, closed } => runs.iter().filter(|r| r.len() < 400).for_each(|r| chain(&mut r.iter().copied(), *closed)),
+                Value::Solid(s) => {
+                    if let Solid::Poly { verts, .. } = s {
+                        for (a, b) in s.edges() {
+                            chain(&mut [verts[a as usize], verts[b as usize]].into_iter(), false);
+                        }
+                    }
+                }
+                Value::Angle(a) => marks.push([pr.at(a.at), pr.at(a.at + a.u.rotated(a.n, a.v / 2.0) * (ANGLE_R / pr.px(a.at)))]),
+                _ => {}
+            }
+        }
+        st.marks = marks;
+        st
+    }
+
+    /// Free direction around a screen point, preferably up and to the right.
+    fn free(&self, p: [f64; 2]) -> [f64; 2] {
+        let mut dirs: Vec<f64> = vec![];
+        for [a, b] in &self.seg {
+            if a[0].min(b[0]) > p[0] + 3.0 || a[0].max(b[0]) < p[0] - 3.0 || a[1].min(b[1]) > p[1] + 3.0 || a[1].max(b[1]) < p[1] - 3.0 {
+                continue;
+            }
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let l2 = d[0] * d[0] + d[1] * d[1];
+            let t = if l2 > 0.0 { (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0) } else { 0.0 };
+            if (a[0] + d[0] * t - p[0]).hypot(a[1] + d[1] * t - p[1]) < 3.0 {
+                for e in [a, b] {
+                    let (x, y) = (e[0] - p[0], e[1] - p[1]);
+                    if x.hypot(y) > 5.0 {
+                        dirs.push(y.atan2(x));
+                    }
+                }
+            }
+        }
+        for [c, d] in &self.marks {
+            if (c[0] - p[0]).hypot(c[1] - p[1]) < 3.0 {
+                dirs.push((d[1] - c[1]).atan2(d[0] - c[0]));
+            }
+        }
+        let apart = |a: f64, b: f64| {
+            let d = (a - b).abs() % TAU;
+            d.min(TAU - d)
+        };
+        let mut best = (f64::MIN, -PI / 4.0);
+        for i in 0..16 {
+            let a = -PI / 4.0 + TAU * i as f64 / 16.0;
+            let clear = dirs.iter().fold(1.1, |m: f64, &d| m.min(apart(a, d)));
+            let score = clear - 0.16 * apart(a, -PI / 4.0);
+            if score > best.0 + 1e-9 {
+                best = (score, a);
+            }
+        }
+        [best.1.cos(), best.1.sin()]
+    }
+}
+
+/// Offset of a label: where the user dragged it, or for points a place next to the lines.
+fn label_off(pr: &impl Proj, s: &Settings, n: &Node, v: &Value, t: &str, st: &Strokes) -> Option<[f64; 2]> {
+    let o = n.style.off.map(f64::from);
+    let (Value::Point(p), true) = (v, o == [0.0; 2]) else { return Some(o) };
+    let p = pr.at(*p);
+    let d = st.free(p);
+    let (hw, hh) = (text_width(t, s.font as f64) / 2.0, s.font as f64 * 0.46);
+    let gap = n.style.size as f64 * 0.8 + 2.5;
+    let k = ((hw + gap) / d[0].abs().max(1e-9)).min((hh + gap) / d[1].abs().max(1e-9));
+    let (base, _) = label_place(pr, n, v)?;
+    Some([p[0] + d[0] * k - hw - base[0], p[1] + d[1] * k - base[1]])
+}
+
+pub struct Tag {
+    pub at: [f64; 2],
+    pub anchor: Anchor,
+    pub text: String,
+    pub off: [f32; 2],
+}
+
+pub fn label(pr: &impl Proj, s: &Settings, n: &Node, v: &Value, st: &Strokes) -> Option<Tag> {
+    let text = label_text(s, n, v)?;
+    let off = label_off(pr, s, n, v, &text, st)?;
+    let (p, anchor) = label_place(pr, n, v)?;
+    Some(Tag { at: [p[0] + off[0], p[1] + off[1]], anchor, text, off: off.map(|v| v as f32) })
 }
 
 /// Label under the pointer, for dragging it.
@@ -235,8 +347,8 @@ pub fn font_of(s: &Settings, n: &Node) -> f64 {
     if n.kind == Kind::Text { s.font as f64 * (n.style.size as f64 / 4.0).clamp(0.4, 6.0) } else { s.font as f64 }
 }
 
-pub fn draw_label(out: &mut DrawList, pr: &impl Proj, sc: &Scene, n: &Node, v: &Value) {
-    let Some((p, a, t)) = label(pr, sc.set, n, v) else { return };
+pub fn draw_label(out: &mut DrawList, pr: &impl Proj, sc: &Scene, n: &Node, v: &Value, st: &Strokes) {
+    let Some(Tag { at: p, anchor: a, text: t, .. }) = label(pr, sc.set, n, v, st) else { return };
     let size = font_of(sc.set, n);
     if let Some((c, k)) = sc.glow(n.id).filter(|_| matches!(v, Value::Text { .. } | Value::Num(_))) {
         let b = label_box(p, a, &t, size);
