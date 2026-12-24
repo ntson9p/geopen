@@ -163,9 +163,6 @@ fn special_positions_of_the_plane() {
     assert!(!val(&d, "c_1").is_defined() && !val(&d, "c_2").is_defined());
     let d = doc(&format!("{arrow}; p = Plane((0,0,0),(1,0,0),(0,0,1)); c = Cut(k, p)"));
     near(num(&d, "Volume(c_1)"), num(&d, "Volume(k)") / 2.0);
-    // Round bodies cannot be divided, and say so by being undefined.
-    let d = doc("k = Cylinder((0,0,0),(0,0,2),1); p = Plane((0,0,1), xOyPlane); c = Cut(k, p)");
-    assert!(!val(&d, "c_1").is_defined());
 }
 
 #[test]
@@ -244,5 +241,95 @@ fn parts_of_conics() {
     for q in ["Axis(c,1)", "Directrix(c,1)", "Asymptote(c,1)", "Asymptote(k,1)", "Vertex(c,1)", "Vertex(k,5)"] {
         let id = d.define(q).unwrap_or_else(|x| panic!("{q}: {x:?}"))[0];
         assert!(!d.value(id).is_defined(), "{q}");
+    }
+}
+
+#[test]
+fn truncated_cones() {
+    let d = doc("A = (0,0,0); B = (0,0,4); k = Frustum(A, B, 3, 1); m = Frustum(B, A, 1, 3); c = Circle(A, 3); w = Cone(c, (0,0,6)); f = Frustum(c, (0,0,6), 2/3); y1 = Frustum(A, B, 2, 2)");
+    // V = πh/3 (r² + rq + q²), side π (r + q) l
+    let (v, l) = (PI * 4.0 / 3.0 * 13.0, (16.0f64 + 4.0).sqrt());
+    for n in ["k", "m", "f"] {
+        near(num(&d, &format!("Volume({n})")), v);
+        near(num(&d, &format!("Area({n})")), PI * (9.0 + 1.0 + 4.0 * l));
+    }
+    near(num(&d, "Volume(y1)"), PI * 16.0);
+    // The centre of a body is its centre of gravity: that of the whole is between those of the parts.
+    let d2 = doc("w = Cone((0,0,0),(0,0,6),3); p = Plane((0,0,4),xOyPlane); c = Cut(w, p)");
+    let at = |n: &str| match val(&d2, n) {
+        Value::Solid(s) => s.center() * s.volume(),
+        v => panic!("{v:?}"),
+    };
+    assert!((at("w") - at("c_1") - at("c_2")).mag() < 1e-9);
+    // Nothing without a height, a radius or a top
+    for bad in ["Frustum(A, A, 3, 1)", "Frustum(A, B, 3, 0)", "Frustum(A, B, 0, 3)", "Frustum(A, B, -1, 3)", "Frustum(c, B, 0)", "Frustum(c, B, 1)", "Frustum(c, (5,5,0), 0.5)"] {
+        let mut d = d.clone();
+        d.define(&format!("bad = {bad}")).unwrap();
+        assert!(!val(&d, "bad").is_defined(), "{bad}");
+    }
+    // Sections: a circle parallel to the ends, a trapezoid through the axis, a cut-off oval
+    near(num(&d, "Area(Section(k, Plane((0,0,2), xOyPlane)))"), PI * 4.0);
+    near(num(&d, "Area(Section(k, Plane((0,0,0),(1,0,0),(0,0,1))))"), 0.5 * (6.0 + 2.0) * 4.0);
+    assert!(!val(&doc("k = Frustum((0,0,0),(0,0,4),3,1); s = Section(k, Plane((0,0,5), xOyPlane))"), "s").is_defined());
+    // A steep plane meets both ends. Compared with the sum over thin strips
+    let steep = "Plane((0.5,0,0),(0.5,1,0),(1,0,4))";
+    let (n, tilt) = (200_000, (16.0f64 + 0.25).sqrt() / 4.0);
+    let strips: f64 = (0..n).map(|i| {
+        let z = 4.0 * (i as f64 + 0.5) / n as f64;
+        let (r, x) = (3.0 - z / 2.0, 0.5 + z / 8.0);
+        2.0 * (r * r - x * x).max(0.0).sqrt() * 4.0 / n as f64 * tilt
+    }).sum();
+    let got = num(&d, &format!("Area(Section(k, {steep}))"));
+    assert!((got - strips).abs() < 2e-3 * strips, "{got} {strips}");
+    // The sphere through both rims, and the one that touches everything if h² = 4rq
+    let s = doc("k = Frustum((0,0,0),(0,0,4),3,1); s = Circumsphere(k); i = Insphere(k); j = Insphere(Frustum((0,0,0),(0,0,4),4,1)); P = (3,0,0); Q = (0,1,4)");
+    near(num(&s, "Distance(Center(s), P)"), num(&s, "Radius(s)"));
+    near(num(&s, "Distance(Center(s), Q)"), num(&s, "Radius(s)"));
+    assert!(!val(&s, "i").is_defined());
+    near(num(&s, "Radius(j)"), 2.0);
+}
+
+#[test]
+fn planes_divide_round_bodies() {
+    let mut r = Rng(0x9e37_79b9_7f4a_7c15);
+    for body in ["Cone(c, S)", "Cylinder(c, S)", "Frustum(c, S, 0.7)"] {
+        for _ in 0..100 {
+            let mut x = |a: f64, b: f64| format!("{:.4}", a + (b - a) * r.next());
+            let d = doc(&format!(
+                "A = (0,0,0); c = Circle(A, 2, Plane(A,(1,0,{}),(0,1,{}))); S = ({},{},4); k = {body}; p = Plane(({},{},{}), c); h = Cut(k, p)",
+                x(-0.5, 0.5), x(-0.5, 0.5), x(-1.0, 1.0), x(-1.0, 1.0), x(-1.0, 1.0), x(-1.0, 1.0), x(-1.0, 5.0)
+            ));
+            let whole = num(&d, "Volume(k)");
+            let parts: Vec<&str> = ["h_1", "h_2"].into_iter().filter(|n| val(&d, n).is_defined()).collect();
+            near(parts.iter().map(|n| num(&d, &format!("Volume({n})"))).sum(), whole);
+            if let [a, b] = parts[..] {
+                let cut = num(&d, "Area(Section(p, k))");
+                near(num(&d, &format!("Area({a})")) + num(&d, &format!("Area({b})")), num(&d, "Area(k)") + 2.0 * cut);
+            }
+        }
+    }
+    // Only along the base: other parts would be no cones.
+    assert!(!val(&doc("k = Cone((0,0,0),(0,0,4),2); h = Cut(k, Plane((0,0,1),(1,0,1),(0,1,2)))"), "h_1").is_defined());
+}
+
+#[test]
+fn points_on_truncated_cones() {
+    let mut r = Rng(0x1234_5678_9abc_def1);
+    let mut d = doc("k = Frustum((1,0,0),(0,1,3),2,0.8); P = Point(k)");
+    let p = d.find("P").unwrap();
+    let Value::Solid(k) = val(&d, "k").clone() else { panic!() };
+    for _ in 0..2000 {
+        // A place on the side or on one of the ends
+        let l = k.ruling(TAU * r.next()).unwrap();
+        let (rims, u) = (k.rims(), r.next());
+        let want = match (r.next() * 3.0) as u32 {
+            0 => l.at(u),
+            1 => l.p.lerp(rims[0].c, u),
+            _ => (l.p + l.d).lerp(rims[1].c, u),
+        };
+        d.move_point(p, want);
+        d.update(&[p]);
+        let Value::Point(got) = *d.value(p) else { panic!() };
+        assert!(got.dist(want) < 1e-6, "{got:?} is not {want:?}");
     }
 }

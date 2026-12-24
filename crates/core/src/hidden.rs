@@ -63,11 +63,9 @@ impl Occluder {
         Occluder { shape: Shape::Ball { c, r }, opaque: false, bb: [b[0] - 2.0, b[1] - 2.0, b[2] + 2.0, b[3] + 2.0] }
     }
     pub fn round(v: &View3, s: &Solid) -> Occluder {
-        let (rims, rulings) = (rims(s), rulings(v, s));
+        let (rims, rulings) = (s.rims(), rulings(v, s));
         let mut pts: Vec<V3> = rims.iter().flat_map(|k| (0..48).map(|i| k.at(TAU * i as f64 / 48.0))).collect();
-        if let Solid::Cone { apex, .. } = s {
-            pts.push(*apex);
-        }
+        pts.extend(s.tip());
         let front = pts.iter().all(|&p| v.in_front(p));
         let b = if front { box_of(&pts.iter().map(|&p| v.project(p)).collect::<Vec<_>>()) } else { EVERYWHERE };
         Occluder {
@@ -143,21 +141,12 @@ impl Occluder {
     }
 }
 
-/// Base circles of a cone or cylinder.
-pub fn rims(s: &Solid) -> Vec<Conic> {
-    match s {
-        Solid::Cone { base, .. } => vec![*base],
-        Solid::Cylinder { base, h } => vec![*base, Conic { c: base.c + *h, ..*base }],
-        Solid::Poly { .. } => vec![],
-    }
-}
-
 /// Base parameters of the two rulings that form the outline of a cone or cylinder.
 pub fn ruling_params(v: &View3, s: &Solid) -> Option<(f64, f64)> {
     // The surface normal along a ruling is perpendicular to the view direction:
     // A cos t + B sin t = C.
     let (base, a, b, c) = match s {
-        Solid::Cone { base, apex } => {
+        Solid::Cone { base, apex, .. } => {
             let e = v.toward(*apex) * v.distance_or_one(*apex);
             let m = (*apex - base.c).cross(e);
             (base, base.b * base.v.dot(m), -base.a * base.u.dot(m), -base.a * base.b * e.dot(base.n()))
@@ -183,11 +172,8 @@ pub fn ruling_params(v: &View3, s: &Solid) -> Option<(f64, f64)> {
 
 pub fn rulings(v: &View3, s: &Solid) -> Vec<(V3, V3)> {
     let Some((t0, t1)) = ruling_params(v, s) else { return vec![] };
-    match s {
-        Solid::Cone { base, apex } => vec![(base.at(t0), *apex), (base.at(t1), *apex)],
-        Solid::Cylinder { base, h } => vec![(base.at(t0), base.at(t0) + *h), (base.at(t1), base.at(t1) + *h)],
-        Solid::Poly { .. } => vec![],
-    }
+    // The tip of a cone has to be the same point for both.
+    [t0, t1].iter().filter_map(|&t| s.ruling(t)).map(|l| (l.p, s.tip().unwrap_or(l.p + l.d))).collect()
 }
 
 /// Splits `[t0, t1]` of a straight line into visible and hidden pieces `(from, to, hidden)`.

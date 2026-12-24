@@ -251,6 +251,8 @@ pub static CMDS: &[Cmd] = cmds! {
     "Pyramid" Pyramid(G, P) Solid;
     "Pyramid" PyramidH(G, N) Solid;
     "Frustum" Frustum(G, P, N) Solid;
+    "Frustum" Frustum(C, P, N) Solid;
+    "Frustum" Frustum(P, P, N, N) Solid;
     "Cut" Half(Solid, F, N) Solid multi;
     "Cut" Half(F, Solid, N) Solid multi;
     "Cube" Cube(P, P) Solid;
@@ -437,9 +439,9 @@ pub fn place(x: &Value, inside: bool, s: [f64; 3]) -> Option<V3> {
             along(run, *closed, s[0] * run.len() as f64)
         }
         // The third number leads from the rim to the middle of a flat end.
-        Value::Solid(Solid::Cone { base, apex }) => {
-            let q = base.at(s[0]);
-            Some(if s[2] > 0.0 { q.lerp(base.c, s[2].min(1.0)) } else { q.lerp(*apex, s[1].clamp(0.0, 1.0)) })
+        Value::Solid(Solid::Cone { base, apex, cut }) => {
+            let k = s[1].clamp(0.0, *cut);
+            Some(base.at(s[0]).lerp(*apex, k).lerp(base.c.lerp(*apex, k), s[2].clamp(0.0, 1.0)))
         }
         Value::Solid(Solid::Cylinder { base, h }) => Some(base.at(s[0]).lerp(base.c, s[2].clamp(0.0, 1.0)) + *h * s[1].clamp(0.0, 1.0)),
         // The number of the face and the place in it
@@ -498,15 +500,19 @@ fn position(x: &Value, inside: bool, p: V3) -> Option<[f64; 3]> {
                 .min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
             [best.1 / runs[i].len() as f64, i as f64, 0.0]
         }
-        Value::Solid(Solid::Cone { base, apex }) => {
+        Value::Solid(k @ Solid::Cone { base, apex, cut }) => {
             // Move along the ruling through p.
             let n = base.n();
             let h = (*apex - base.c).dot(n);
-            let k = ((p - base.c).dot(n) / h).clamp(0.0, 0.999);
-            let q = *apex + (p - *apex) * (1.0 / (1.0 - k));
+            let up = ((p - base.c).dot(n) / h).clamp(0.0, cut.min(0.999));
+            let q = *apex + (p - *apex) * (1.0 / (1.0 - up));
             let t = base.nearest(q);
             let l = Line { p: base.at(t), d: *apex - base.at(t), ext: Extent::Segment };
-            nearer(x, p, [t, l.clamp(l.param(p)), 0.0], on_end(base, 0.0, p))
+            let end = match &k.rims()[..] {
+                [_, top] if up > 0.5 * cut => on_end(top, *cut, p),
+                _ => on_end(base, 0.0, p),
+            };
+            nearer(x, p, [t, l.param(p).clamp(0.0, *cut), 0.0], end)
         }
         Value::Solid(Solid::Cylinder { base, h }) => {
             let n = base.n();
@@ -715,10 +721,48 @@ fn regular((verts, faces): Regular, a: V3, b: V3) -> Option<Value> {
 }
 
 /// The part of a body on the side of a plane that `side` tells. The cut has to be in one piece.
+/// Part of a cone or cylinder on one side of a plane parallel to its base.
+fn slice(s: &Solid, pl: &Plane, side: f64) -> Option<Value> {
+    let (base, axis) = match s {
+        Solid::Cone { base, apex, .. } => (base, *apex - base.c),
+        Solid::Cylinder { base, h } => (base, *h),
+        Solid::Poly { .. } => return None,
+    };
+    let up = pl.n.dot(axis);
+    if !parallel(pl.n, base.n()) {
+        return None;
+    }
+    let end = if let Solid::Cone { cut, .. } = s { *cut } else { 1.0 };
+    // Where the plane crosses the axis, as a part of its length
+    let k = -pl.dist(base.c) / up;
+    let upper = up * side > 0.0;
+    if k <= 1e-9 || k >= end - 1e-9 {
+        // All of it, or nothing
+        return ((k < 0.5 * end) == upper).then(|| Value::Solid(s.clone()));
+    }
+    let c = base.c + axis * k;
+    Some(Value::Solid(match s {
+        Solid::Cone { apex, cut, .. } if upper => {
+            let left = 1.0 - k;
+            // A whole cone has a tip above the plane, too.
+            let cut = if *cut == 1.0 { 1.0 } else { (cut - k) / left };
+            Solid::Cone { base: Conic { c, a: base.a * left, b: base.b * left, ..*base }, apex: *apex, cut }
+        }
+        Solid::Cone { apex, .. } => Solid::Cone { base: *base, apex: *apex, cut: k },
+        _ if upper => Solid::Cylinder { base: Conic { c, ..*base }, h: axis * (1.0 - k) },
+        _ => Solid::Cylinder { base: *base, h: axis * k },
+    }))
+}
+
+fn cone(base: Conic, apex: V3, cut: f64) -> Option<Value> {
+    let ok = base.kind == ConicKind::Ellipse && base.arc.is_none() && !base.plane().contains(apex);
+    ok.then_some(Value::Solid(Solid::Cone { base, apex, cut }))
+}
+
 fn half(s: &Solid, pl: &Plane, side: f64) -> Option<Value> {
     /// A corner twice, or the ends of the edge that is cut
     type Key = (u32, u32);
-    let Solid::Poly { verts, faces } = s else { return None };
+    let Solid::Poly { verts, faces } = s else { return slice(s, pl, side) };
     let size = verts.iter().map(|p| p.dist(verts[0])).fold(0.0, f64::max);
     let d = |i: u32| {
         let p = verts[i as usize];
@@ -1263,9 +1307,22 @@ fn compute(op: Op, a: &[Value], st: [f64; 3]) -> Option<Value> {
         Op::Pyramid => pyramid(g(0)?, p(1)?),
         Op::PyramidH => pyramid(g(0)?, centroid(g(0)?)? + polygon_plane(g(0)?)?.n * n(1)?),
         Op::Frustum => {
-            let (base, apex, k) = (g(0)?, p(1)?, n(2)?);
-            let top = base.iter().map(|q| q.lerp(apex, k)).collect();
-            (k > 1e-9 && k < 1.0 - 1e-9).then(|| tower(base, top, apex - base[0]))?
+            let inside = |k: f64| (k > 1e-9 && k < 1.0 - 1e-9).then_some(k);
+            match v(0)? {
+                Value::Point(a) => {
+                    // The larger end is the base.
+                    let (d, r, q) = (distinct(*a, p(1)?)?, n(2)?, n(3)?);
+                    let ((a, d), (r, q)) = if r < q { ((*a + d, -d), (q, r)) } else { ((*a, d), (r, q)) };
+                    let base = Conic::circle(a, (q > 0.0).then_some(r)?, canonical(d.unit()?));
+                    let cut = 1.0 - q / r;
+                    Some(Value::Solid(if cut < 1e-9 { Solid::Cylinder { base, h: d } } else { Solid::Cone { base, apex: a + d * (1.0 / cut), cut: inside(cut)? } }))
+                }
+                Value::Conic(_) => cone(*c(0)?, p(1)?, inside(n(2)?)?),
+                _ => {
+                    let (base, apex, k) = (g(0)?, p(1)?, inside(n(2)?)?);
+                    tower(base, base.iter().map(|q| q.lerp(apex, k)).collect(), apex - base[0])
+                }
+            }
         }
         Op::Half => {
             let (k, pl) = if let Value::Solid(k) = v(0)? { (k, f(1)?) } else { (s(1)?, f(0)?) };
@@ -1305,8 +1362,7 @@ fn compute(op: Op, a: &[Value], st: [f64; 3]) -> Option<Value> {
                     (Conic::circle(p(0)?, (n(2)? > 0.0).then_some(n(2)?)?, canonical(d)), p(1)?)
                 }
             };
-            let ok = base.kind == ConicKind::Ellipse && base.arc.is_none() && !base.plane().contains(apex);
-            ok.then_some(Value::Solid(Solid::Cone { base, apex }))
+            cone(base, apex, 1.0)
         }
         Op::Cylinder | Op::CylinderH | Op::CylinderR => {
             let (base, h) = match op {
@@ -1329,12 +1385,8 @@ fn compute(op: Op, a: &[Value], st: [f64; 3]) -> Option<Value> {
             let ring;
             let pts: &[V3] = match s(0)? {
                 Solid::Poly { verts, .. } => verts,
-                Solid::Cone { base, apex } => {
-                    ring = [0.0, 1.0, 2.0, 3.0, 4.0].map(|t| base.at(t)).into_iter().chain([*apex]).collect::<Vec<_>>();
-                    &ring
-                }
-                Solid::Cylinder { base, h } => {
-                    ring = [0.0, 1.0, 2.0, 4.0].iter().flat_map(|&t| [base.at(t), base.at(t) + *h]).collect::<Vec<_>>();
+                k => {
+                    ring = k.rims().iter().flat_map(|c| [0.0, 1.0, 2.0, 3.0, 4.0].map(|t| c.at(t))).chain(k.tip()).collect::<Vec<_>>();
                     &ring
                 }
             };
@@ -1510,10 +1562,15 @@ fn insphere(s: &Solid) -> Option<Value> {
             }
             None
         }
-        Solid::Cone { base, apex } => {
+        Solid::Cone { base, apex, cut } => {
             let h = (*apex - base.c).len();
             if !base.is_circle() || !parallel(*apex - base.c, base.n()) {
                 return None;
+            }
+            if *cut < 1.0 {
+                // It has to be just as high as the sphere: h² = 4 r q.
+                let (r, q, h) = (base.a, base.a * (1.0 - cut), h * cut);
+                return ((h * h - 4.0 * r * q).abs() <= 1e-9 * r * r).then(|| Value::Sphere { c: base.c.lerp(*apex, 0.5 * cut), r: 0.5 * h });
             }
             let r = base.a * h / (base.a + hypot(base.a, h));
             Some(Value::Sphere { c: base.c + (*apex - base.c) * (r / h), r })

@@ -181,7 +181,7 @@ pub static TOOLS: &[Tool] = tools! {
     "octahedron" Form { (P, P) => "Octahedron($1, $2)"; }
     "dodecahedron" Form { (P, P) => "Dodecahedron($1, $2)"; }
     "icosahedron" Form { (P, P) => "Icosahedron($1, $2)"; }
-    "frustum" Form = "0.5" ^1 { [space] (G, P, N) => "Frustum($1, $2, $3)"; }
+    "frustum" Form = "0.5" ^1 { [space] (G, P, N) => "Frustum($1, $2, $3)"; [space] (C, P, N) => "Frustum($1, $2, $3)"; }
     "cut" Form !yes { [space] (Solid, F) => "Cut($1, $2)"; }
     "sphere" Form { (P, P) => "Sphere($1, $2)"; }
     "sphereRadius" Form = "2" { (P, N) => "Sphere($1, $2)"; }

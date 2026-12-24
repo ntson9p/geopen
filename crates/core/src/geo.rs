@@ -247,7 +247,7 @@ pub fn line_solid(l: &Line, s: &Solid) -> Vec<f64> {
                 }
             }
         }
-        Solid::Cone { base, apex } => {
+        Solid::Cone { base, apex, cut } => {
             // Homogeneous coordinates: scale each point of the line onto the base plane.
             let n = base.n();
             let h = (*apex - base.c).dot(n);
@@ -268,12 +268,12 @@ pub fn line_solid(l: &Line, s: &Solid) -> Vec<f64> {
             ) {
                 for t in [s0, s1] {
                     let k = (l.p + l.d * t - base.c).dot(n) / h;
-                    if (-1e-9..=1.0 + 1e-9).contains(&k) {
+                    if (-1e-9..=cut + 1e-9).contains(&k) {
                         ts.push(t);
                     }
                 }
             }
-            push_disk(l, base, &mut ts);
+            s.rims().iter().for_each(|c| push_disk(l, c, &mut ts));
         }
         Solid::Cylinder { base, h } => {
             let n = base.n();
@@ -651,37 +651,31 @@ pub fn section(pl: &Plane, s: &Solid) -> Option<Value> {
             }
         }
         Solid::Cone { base, .. } | Solid::Cylinder { base, .. } => {
-            let ruling = |t: f64| {
-                let p = base.at(t);
-                let d = match s {
-                    Solid::Cone { apex, .. } => *apex - p,
-                    Solid::Cylinder { h, .. } => *h,
-                    Solid::Poly { .. } => ORIGIN,
-                };
-                Line { p, d, ext: Extent::Segment }
+            let ruling = |t: f64| s.ruling(t).unwrap_or(Line { p: base.at(t), d: ORIGIN, ext: Extent::Segment });
+            let rims = s.rims();
+            // Signed distance of a rim from the plane: g + r cos(t - m). Where is it zero?
+            let roots = |c: &Conic| {
+                let (g, x, y) = (pl.dist(c.c), c.a * pl.n.dot(c.u), c.b * pl.n.dot(c.v));
+                let (r, m) = (x.hypot(y), y.atan2(x));
+                (g.abs() < r).then(|| (-g / r).acos()).map(|w| [wrap(m - w), wrap(m + w)])
             };
-            // Signed distance of the base circle from the plane: g0 + r cos(t - m).
-            let (g0, x, y) = (pl.dist(base.c), base.a * pl.n.dot(base.u), base.b * pl.n.dot(base.v));
-            let (r, m) = (x.hypot(y), y.atan2(x));
-            // Where the rim is at the distance `d` from the plane
-            let roots = |d: f64| ((d - g0).abs() < r).then(|| ((d - g0) / r).acos()).map(|w| [wrap(m - w), wrap(m + w)]);
             let size = base.a + base.b + ruling(0.0).d.len();
             // How far the plane is from the apex, or how much a ruling of a cylinder leaves it
-            let (top, flat) = match s {
-                Solid::Cone { apex, .. } => (pl.dist(*apex), true),
-                Solid::Cylinder { h, .. } => (-pl.n.dot(*h), false),
-                Solid::Poly { .. } => (0.0, false),
+            let away = match s {
+                Solid::Cone { apex, .. } => pl.dist(*apex),
+                Solid::Cylinder { h, .. } => pl.n.dot(*h),
+                Solid::Poly { .. } => 0.0,
             };
-            if top.abs() <= 1e-9 * size {
-                // The plane contains rulings: a triangle or a parallelogram.
-                let [a, b] = roots(0.0)?.map(ruling);
+            if away.abs() <= 1e-9 * size {
+                // The plane contains rulings: a triangle or four corners.
+                let [a, b] = roots(base)?.map(ruling);
                 let mut v = vec![a.p, b.p, b.p + b.d];
-                if !flat {
+                if s.tip().is_none() {
                     v.push(a.p + a.d);
                 }
                 return Some(Value::Polygon(v));
             }
-            let mut cuts: Vec<f64> = roots(0.0).into_iter().chain(if flat { None } else { roots(top) }).flatten().collect();
+            let mut cuts: Vec<f64> = rims.iter().filter_map(roots).flatten().collect();
             cuts.sort_by(f64::total_cmp);
             let all = cuts.is_empty();
             if all {
@@ -820,8 +814,8 @@ impl Xf {
                         .collect(),
                 })
             }
-            Value::Solid(Solid::Cone { base, apex }) => {
-                Value::Solid(Solid::Cone { base: self.conic(base), apex: self.pt(*apex) })
+            Value::Solid(Solid::Cone { base, apex, cut }) => {
+                Value::Solid(Solid::Cone { base: self.conic(base), apex: self.pt(*apex), cut: *cut })
             }
             Value::Solid(Solid::Cylinder { base, h }) => {
                 Value::Solid(Solid::Cylinder { base: self.conic(base), h: self.dir(*h) * self.k })

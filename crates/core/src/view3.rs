@@ -675,7 +675,7 @@ impl View3 {
             }
             Value::Solid(s) => {
                 occ.push(Occluder::round(self, s));
-                for k in rims(s) {
+                for k in s.rims() {
                     ink(Path::Conic(k, 0.0, TAU), width, 1);
                     patches.extend(Patch::flat(self, ring(&k), color, alpha));
                 }
@@ -700,26 +700,16 @@ impl View3 {
         for (a, b) in parts {
             let arc = |c: &Conic| (0..=N).map(|i| c.at(a + (b - a) * i as f64 / N as f64)).collect::<Vec<_>>();
             let m = 0.5 * (a + b);
-            let (pts, mid, normal) = match s {
-                Solid::Cone { base, apex } => {
-                    let mut p = arc(base);
-                    p.push(*apex);
-                    let q = base.at(m);
-                    let t = base.at(m + 1e-3) - base.at(m - 1e-3);
-                    (p, q.lerp(*apex, 0.5), (t.cross(*apex - q), q - base.c))
-                }
-                Solid::Cylinder { base, h } => {
-                    let mut p = arc(base);
-                    p.extend(p.clone().iter().rev().map(|&q| q + *h));
-                    let q = base.at(m);
-                    let t = base.at(m + 1e-3) - base.at(m - 1e-3);
-                    (p, q + *h * 0.5, (t.cross(*h), q - base.c))
-                }
-                Solid::Poly { .. } => return,
-            };
+            let (rims, Some(l)) = (s.rims(), s.ruling(m)) else { return };
+            let mut pts = arc(&rims[0]);
+            match rims.get(1) {
+                Some(top) => pts.extend(arc(top).iter().rev()),
+                None => pts.extend(s.tip()),
+            }
             // Outward normal at the middle of the part.
-            let out = if normal.0.dot(normal.1) < 0.0 { -normal.0 } else { normal.0 };
-            let near = out.dot(self.toward(mid)) > 0.0;
+            let normal = (rims[0].at(m + 1e-3) - rims[0].at(m - 1e-3)).cross(l.d);
+            let out = if normal.dot(l.p - rims[0].c) < 0.0 { -normal } else { normal };
+            let near = out.dot(self.toward(l.at(0.5))) > 0.0;
             patches.push(Patch::new(self, pts, Surface::Round(s.clone(), near), color, alpha));
         }
     }
@@ -732,11 +722,8 @@ impl View3 {
                 Value::Sphere { c, r } => Some((*c, *r)),
                 Value::Solid(s @ (Solid::Cone { .. } | Solid::Cylinder { .. })) => {
                     let c = s.center();
-                    let rims = rims(s);
-                    let far = rims.iter().flat_map(|k| (0..8).map(|i| k.at(i as f64 * 0.8)).collect::<Vec<_>>()).chain(match s {
-                        Solid::Cone { apex, .. } => Some(*apex),
-                        _ => None,
-                    });
+                    let rims = s.rims();
+                    let far = rims.iter().flat_map(|k| (0..8).map(|i| k.at(i as f64 * 0.8)).collect::<Vec<_>>()).chain(s.tip());
                     Some((c, far.map(|p| p.dist(c)).fold(0.0, f64::max) * 1.02))
                 }
                 _ => None,
@@ -754,7 +741,7 @@ impl View3 {
                     && match &p.surface {
                         Surface::Flat(pl) => {
                             // Bases belong to the body itself.
-                            let base = matches!(v, Value::Solid(s) if rims(s).iter().any(|k| k.plane().contains(p.pts[0]) && pl.contains(k.c)));
+                            let base = matches!(v, Value::Solid(s) if s.rims().iter().any(|k| k.plane().contains(p.pts[0]) && pl.contains(k.c)));
                             !base && pl.dist(c).abs() < r && p.pts.iter().map(|q| q.dist(c)).fold(f64::MAX, f64::min) < r * 6.0
                         }
                         Surface::Ball(a, b, _) => a.dist(c) < b + r,
@@ -782,15 +769,14 @@ impl View3 {
                         }
                     }
                 }
-                Value::Solid(Solid::Cone { base, apex }) => {
+                Value::Solid(s) => {
                     for i in 0..48 {
-                        quad(vec![base.at(TAU * i as f64 / 48.0), base.at(TAU * (i + 1) as f64 / 48.0), *apex]);
-                    }
-                }
-                Value::Solid(Solid::Cylinder { base, h }) => {
-                    for i in 0..48 {
-                        let (p, q) = (base.at(TAU * i as f64 / 48.0), base.at(TAU * (i + 1) as f64 / 48.0));
-                        quad(vec![p, q, q + *h, p + *h]);
+                        let (Some(a), Some(b)) = (s.ruling(TAU * i as f64 / 48.0), s.ruling(TAU * (i + 1) as f64 / 48.0)) else { continue };
+                        let mut q = vec![a.p, b.p, b.p + b.d];
+                        if s.tip().is_none() {
+                            q.push(a.p + a.d);
+                        }
+                        quad(q);
                     }
                 }
                 _ => {}

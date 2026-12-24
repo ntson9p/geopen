@@ -294,13 +294,9 @@ fn corners(v: &Value, out: &mut Vec<V3>) {
         Value::Curve { runs, .. } => out.extend(runs.iter().flatten()),
         Value::Sphere { c, r } => out.extend([*c - X * *r, *c + X * *r, *c + Z * *r]),
         Value::Solid(Solid::Poly { verts, .. }) => out.extend(verts),
-        Value::Solid(Solid::Cone { base, apex }) => {
-            corners(&Value::Conic(*base), out);
-            out.push(*apex);
-        }
-        Value::Solid(Solid::Cylinder { base, h }) => {
-            corners(&Value::Conic(*base), out);
-            out.push(base.c + *h);
+        Value::Solid(k) => {
+            k.rims().iter().for_each(|c| corners(&Value::Conic(*c), out));
+            out.extend(k.tip());
         }
         _ => {}
     }

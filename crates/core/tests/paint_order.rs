@@ -73,7 +73,7 @@ fn the_nearest_opaque_body_is_seen() {
         let (mut d, mut defs) = (Doc::new(), vec![]);
         for color in &[0xd02020, 0x20d020, 0x2020d0][..2 + round % 2] {
             let (a, b, c, t, k, h) = (r.point(3.0), r.point(3.0), r.point(2.0), r.point(4.0), r.at(0.4, 2.0), r.at(0.5, 4.0));
-            let cmd = match r.at(0.0, 10.0) as u32 {
+            let cmd = match r.at(0.0, 11.0) as u32 {
                 0 => format!("Tetrahedron({a},{b})"),
                 1 => format!("Cube({a},{b})"),
                 2 => format!("Pyramid(Polygon({a},{b},{c}),{t})"),
@@ -83,6 +83,7 @@ fn the_nearest_opaque_body_is_seen() {
                 6 => format!("Polygon({a},{b},{c})"),
                 7 => format!("Prism(Polygon({a},{b},{c}),{h})"),
                 8 => format!("Circle({a},{k},Plane({t},{b},{c}))"),
+                9 => format!("Frustum({a},{t},{k},{:.3})", 0.4 * h),
                 _ => format!("Octahedron({a},{b})"),
             };
             let ids = d.define(&cmd).unwrap();

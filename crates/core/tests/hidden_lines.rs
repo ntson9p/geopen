@@ -28,10 +28,10 @@ fn gauge(v: &Value, q: V3) -> f64 {
     let disc = |k: &Conic, d: V3| (d.dot(k.u) / k.a).hypot(d.dot(k.v) / k.b);
     match v {
         Value::Sphere { c, r } => q.dist(*c) / r - 1.0,
-        Value::Solid(Solid::Cone { base, apex }) => {
+        Value::Solid(Solid::Cone { base, apex, cut }) => {
             let n = base.u.cross(base.v);
             let s = (q - base.c).dot(n) / (*apex - base.c).dot(n);
-            (disc(base, q - base.c - (*apex - base.c) * s) + s - 1.0).max(-s)
+            (disc(base, q - base.c - (*apex - base.c) * s) + s - 1.0).max(-s).max(s - cut)
         }
         Value::Solid(Solid::Cylinder { base, h }) => {
             let n = base.u.cross(base.v);
@@ -126,7 +126,7 @@ fn agrees_with_walking_to_the_viewer() {
             let (a, b, c, t) = (p(3.0), p(3.0), p(3.0), p(4.0));
             let (z, h) = (p(1.0), r.at(0.5, 4.0));
             let k = r.at(0.4, 2.0);
-            let cmd = match (r.next() * 13.0) as u32 {
+            let cmd = match (r.next() * 15.0) as u32 {
                 0 => format!("Tetrahedron({a},{b})"),
                 1 => format!("Cube({a},{b})"),
                 2 => format!("Pyramid(Polygon({a},{b},{c}),{t})"),
@@ -140,6 +140,8 @@ fn agrees_with_walking_to_the_viewer() {
                 9 => format!("Dodecahedron({z},{b})"),
                 10 => format!("Icosahedron({z},{b})"),
                 11 => format!("Frustum(Polygon({a},{b},{c}),{t},{:.3})", 0.2 + 0.15 * k),
+                12 => format!("Frustum({a},{t},{k},{:.3})", 0.3 * h),
+                13 => format!("Frustum(Circle({a},{k},Plane({z},{b},{c})),{t},{:.3})", 0.2 * h),
                 _ => format!("Cut(Icosahedron({z},{b}),Plane({a},{c},{t}))"),
             };
             let Ok(ids) = d.define(&cmd) else { continue };

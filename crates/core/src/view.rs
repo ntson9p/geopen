@@ -513,14 +513,9 @@ pub fn extent(doc: &Doc, keep: impl Fn(&Node, &Value) -> bool) -> Vec<(V3, f64)>
             Value::Polygon(p) => each(p),
             Value::Sphere { c, r } => out.push((*c, *r)),
             Value::Solid(Solid::Poly { verts, .. }) => each(verts),
-            Value::Solid(Solid::Cone { base, apex }) => {
-                each(&ring(base));
-                each(&[*apex]);
-            }
-            Value::Solid(Solid::Cylinder { base, h }) => {
-                let r = ring(base);
-                each(&r);
-                each(&r.iter().map(|&p| p + *h).collect::<Vec<_>>());
+            Value::Solid(k) => {
+                k.rims().iter().for_each(|c| each(&ring(c)));
+                each(k.tip().as_slice());
             }
             // A locus may run off to infinity.
             Value::Curve { runs, .. } if n.op != Op::Locus => runs.iter().for_each(|r| each(r)),

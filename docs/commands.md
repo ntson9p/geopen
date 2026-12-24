@@ -91,9 +91,10 @@ plane it lies in, and a segment, ray or vector mostly for a line.
 | `PerpendicularPlane(A, f)`, `PerpendicularPlane(A, u)` | Plane perpendicular to a line or vector |
 | `PlaneBisector(A, B)`, `PlaneBisector(s)` | Plane of equal distance to two points |
 | `Pyramid(t, D)`, `Pyramid(t, 3)`, `Prism(t, D)`, `Prism(t, 3)` | Solid over a polygon with an apex, a first top corner, or a height |
-| `Frustum(t, D, 0.5)` | Pyramid without its top: cut parallel to the base at this part of the way to the apex |
+| `Frustum(t, D, 0.5)`, `Frustum(c, D, 0.5)` | Pyramid or cone without its top: cut parallel to the base at this part of the way to the apex |
+| `Frustum(A, B, 3, 1)` | Truncated cone with the centres of its ends and their radii |
 | `Cube(A, B)`, `Tetrahedron(A, B)`, `Octahedron(A, B)`, `Dodecahedron(A, B)`, `Icosahedron(A, B)` | The five regular solids over an edge |
-| `Cut(k, p)`, `Cut(k, p, 1)` | The two parts into which a plane divides a solid with flat faces; the solid itself is hidden |
+| `Cut(k, p)`, `Cut(k, p, 1)` | The two parts into which a plane divides a solid; the solid itself is hidden. Cones and cylinders are divided only parallel to their base |
 | `Cone(A, D, 2)`, `Cone(c, D)`, `Cone(c, 3)` | Centre of the base, apex and radius; circle and apex; circle and height |
 | `Cylinder(A, D, 2)`, `Cylinder(c, D)`, `Cylinder(c, 3)` | The same for cylinders |
 | `Sphere(A, B)`, `Sphere(A, 2)`, `Sphere(A, B, C, D)` | Centre and point, centre and radius, four points |

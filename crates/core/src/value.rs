@@ -269,7 +269,8 @@ pub struct Angle {
 pub enum Solid {
     /// Faces list vertex indices counter-clockwise seen from outside.
     Poly { verts: Vec<V3>, faces: Vec<Vec<u32>> },
-    Cone { base: Conic, apex: V3 },
+    /// From the base to `cut` of the way to the apex: 1 for a whole cone
+    Cone { base: Conic, apex: V3, cut: f64 },
     Cylinder { base: Conic, h: V3 },
 }
 
@@ -312,8 +313,10 @@ impl Solid {
                 }
                 s.abs() / 6.0
             }
-            Solid::Cone { base, apex } => {
-                PI * base.a * base.b * (*apex - base.c).dot(base.n()).abs() / 3.0
+            Solid::Cone { base, apex, cut } => {
+                let whole = PI * base.a * base.b * (*apex - base.c).dot(base.n()).abs() / 3.0;
+                // 1 - (1 - cut)³ without loss for thin slices
+                whole * cut * (3.0 - cut * (3.0 - cut))
             }
             Solid::Cylinder { base, h } => PI * base.a * base.b * h.dot(base.n()).abs(),
         }
@@ -326,21 +329,49 @@ impl Solid {
                 .map(|f| polygon_area(&f.iter().map(|&k| verts[k as usize]).collect::<Vec<_>>()))
                 .sum(),
             // The lateral area has a closed form for right cones only; integrate the rulings.
-            Solid::Cone { base, apex } => {
-                PI * base.a * base.b
-                    + integrate_ring(|t| (base.at(t), base_tangent(base, t), *apex - base.at(t)), 0.5)
+            Solid::Cone { base, apex, cut } => {
+                PI * base.a * base.b * (1.0 + (1.0 - cut) * (1.0 - cut))
+                    + integrate_ring(|t| (base.at(t), base_tangent(base, t), *apex - base.at(t)), 0.5) * cut * (2.0 - cut)
             }
             Solid::Cylinder { base, h } => {
                 2.0 * PI * base.a * base.b + integrate_ring(|t| (base.at(t), base_tangent(base, t), *h), 1.0)
             }
         }
     }
+    /// The flat ends of a cone or cylinder, first the base.
+    pub fn rims(&self) -> Vec<Conic> {
+        match self {
+            Solid::Cone { base, cut: 1.0, .. } => vec![*base],
+            Solid::Cone { base, apex, cut } => {
+                let k = 1.0 - cut;
+                vec![*base, Conic { c: base.c.lerp(*apex, *cut), a: base.a * k, b: base.b * k, ..*base }]
+            }
+            Solid::Cylinder { base, h } => vec![*base, Conic { c: base.c + *h, ..*base }],
+            Solid::Poly { .. } => vec![],
+        }
+    }
+    /// The point of a cone, if it has one.
+    pub fn tip(&self) -> Option<V3> {
+        if let Solid::Cone { apex, cut: 1.0, .. } = self { Some(*apex) } else { None }
+    }
+    /// The straight line on the side of a cone or cylinder that starts at the parameter `t` of the base.
+    pub fn ruling(&self, t: f64) -> Option<Line> {
+        let (p, d) = match self {
+            Solid::Cone { base, apex, cut } => (base.at(t), (*apex - base.at(t)) * *cut),
+            Solid::Cylinder { base, h } => (base.at(t), *h),
+            Solid::Poly { .. } => return None,
+        };
+        Some(Line { p, d, ext: Extent::Segment })
+    }
     pub fn center(&self) -> V3 {
         match self {
             Solid::Poly { verts, .. } => {
                 verts.iter().fold(ORIGIN, |s, &p| s + p) * (1.0 / verts.len().max(1) as f64)
             }
-            Solid::Cone { base, apex } => base.c.lerp(*apex, 0.25),
+            Solid::Cone { base, apex, cut } => {
+                let k = 1.0 - cut;
+                base.c.lerp(*apex, 0.25 * cut * (1.0 + 2.0 * k + 3.0 * k * k) / (1.0 + k + k * k))
+            }
             Solid::Cylinder { base, h } => base.c + *h * 0.5,
         }
     }
@@ -406,7 +437,7 @@ impl Value {
             Value::Polygon(p) => p.iter().all(|p| p.is_finite()),
             Value::Sphere { c, r } => c.is_finite() && r.is_finite(),
             Value::Solid(Solid::Poly { verts, .. }) => verts.iter().all(|p| p.is_finite()),
-            Value::Solid(Solid::Cone { base, apex }) => c(base) && apex.is_finite(),
+            Value::Solid(Solid::Cone { base, apex, cut }) => c(base) && apex.is_finite() && cut.is_finite(),
             Value::Solid(Solid::Cylinder { base, h }) => c(base) && h.is_finite(),
             Value::Angle(a) => a.v.is_finite() && a.at.is_finite() && a.u.is_finite() && a.n.is_finite(),
             Value::Curve { runs, .. } => runs.iter().flatten().all(|p| p.is_finite()),
