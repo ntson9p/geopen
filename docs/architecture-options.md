@@ -11,7 +11,7 @@ run for this study. Everything else links to its source.
 **Build a pure Rust core that also works out everything to be drawn, with a very thin
 drawing layer and a native UI on each platform (option 1).** On the web the thin layer is
 Canvas 2D, for both the flat view and the 3D view. On iOS it would be Core Graphics. This
-is the option we are building.
+is the option that was built.
 
 | Rank | Option | Free for commercial use | iOS reuse | Smallest download **[measured]** | Effort to MVP |
 |---|---|---|---|---|---|
@@ -228,15 +228,21 @@ control. What we can do is make bugs rare and catch them early:
 - **No GeoGebra as an automatic test reference** without legal advice, because the apps are
   for non-commercial use.
 
-## Proposed MVP scope
+## What was built
 
-| Step | Content | Done when |
+Option 1, from the kernel to the finished editor. [README](../README.md) describes how to use it.
+
+| Step | Content | Checked by |
 |---|---|---|
-| 1. Core | Objects, dependencies, undo, save and load | Theorem tests and fuzzing pass |
-| 2. 2D tool | Points, lines, circles, polygons, conics, angles, measurements, transformations | Every tool works with mouse, touch and keyboard |
-| 3. Embedding | One HTML element, JavaScript API, iframe version | 40 figures run on one page |
-| 4. 3D tool | Points, lines, planes, spheres, prisms, pyramids, cones, cylinders, cross-sections | Hidden edges appear dashed and correct |
-| 5. Hardening | Device testing, accessibility, speed limits checked on every change | No known serious bugs |
+| 1. Core | Objects, dependencies, undo, save and load | Classical theorems in random positions, random editing with undo, every documented command |
+| 2. 2D tool | Points, lines, circles, polygons, conics, angles, measurements, transformations, paths | Every tool in the kernel; the interface with mouse, touch and keyboard in a real browser |
+| 3. Embedding | One HTML element, JavaScript API, one-file and frame versions | Tests with a strict security policy, 40 figures, hidden tabs, hostile page styles, printing |
+| 4. 3D tool | Points, lines, planes, spheres, prisms, pyramids, cones, cylinders, cross-sections, nets | Hidden lines compared with a slow independent method on random scenes |
+| 5. Hardening | Chromium, Firefox and WebKit on every change; compiles for iOS on every change | GitHub Actions |
+
+The finished editor downloads **290 KB** (brotli), a tenth of GeoGebra's embed. In a drawing with 602 objects, one
+step of dragging takes 0.6 ms in the kernel. Painting is the browser's work: 130 objects at normal density ran at 60
+frames per second on the test machine, which has no graphics card, and 602 objects at 20.
 
 Left out on purpose: algebra system, spreadsheet, function graphs, statistics, `.ggb` import.
 
@@ -244,12 +250,10 @@ Left out on purpose: algebra system, spreadsheet, function graphs, statistics, `
 texts or toolbar artwork, and do not use its name in ours. Ideas and geometry are free to
 use. This is not legal advice.
 
-## What this study did not check
+## What has not been checked
 
-- Drawing speed on real graphics hardware. The test machine has no GPU, so frame rates on
-  phones are unknown. This should be the first thing tested in step 2.
-- WebGPU output. The build starts, but software WebGPU is broken on the test machine: a
+- Drawing speed on real graphics hardware and on phones. The test machine has no graphics card.
+- A real iPhone, iPad or Android device. Touch was tested with emulated events.
+- WebGPU output of the alternatives. Software WebGPU is broken on the test machine: a
   plain JavaScript test failed as well. The WebGL2 builds do draw correctly.
-- Safari and Firefox. All browser tests ran in Chromium.
-- Anything on a real iPhone.
 - Whether the name "GeoPen" is free to use as a trademark.
