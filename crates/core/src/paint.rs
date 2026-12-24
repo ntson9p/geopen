@@ -81,11 +81,7 @@ fn split(v: &View3, p: &Patch, q: &Patch, tol: f64) -> Option<[Patch; 2]> {
     if !overlap(&p.bb, &q.bb) {
         return None;
     }
-    let side = |pl: &Plane, pts: &[V3]| {
-        let (lo, hi) = pts.iter().map(|&x| pl.dist(x)).fold((0.0f64, 0.0f64), |(l, h), d| (l.min(d), h.max(d)));
-        lo < -tol && hi > tol
-    };
-    if !side(b, &p.pts) || !side(a, &q.pts) {
+    if !straddles(&p.pts, b, tol) || !straddles(&q.pts, a, tol) {
         return None;
     }
     // Do both outlines really reach the common line at the same place?
@@ -106,7 +102,18 @@ fn split(v: &View3, p: &Patch, q: &Patch, tol: f64) -> Option<[Patch; 2]> {
     if !s.iter().any(|x| t.iter().any(|y| x.1.min(y.1) - x.0.max(y.0) > min)) {
         return None;
     }
-    let half = |sign: f64| {
+    Some(halves(v, p, b))
+}
+
+/// Does an outline go through a plane?
+fn straddles(pts: &[V3], pl: &Plane, tol: f64) -> bool {
+    let (lo, hi) = pts.iter().map(|&x| pl.dist(x)).fold((0.0f64, 0.0f64), |(l, h), d| (l.min(d), h.max(d)));
+    lo < -tol && hi > tol
+}
+
+/// The parts of a flat patch on both sides of a plane
+fn halves(v: &View3, p: &Patch, b: &Plane) -> [Patch; 2] {
+    [1.0, -1.0].map(|sign| {
         let mut out = vec![];
         for i in 0..p.pts.len() {
             let (x, y) = (p.pts[i], p.pts[(i + 1) % p.pts.len()]);
@@ -118,9 +125,13 @@ fn split(v: &View3, p: &Patch, q: &Patch, tol: f64) -> Option<[Patch; 2]> {
                 out.push(x.lerp(y, dx / (dx - dy)));
             }
         }
-        Patch::new(v, out, Surface::Flat(*a), p.color, p.alpha)
-    };
-    Some([half(1.0), half(-1.0)])
+        let surface = match &p.surface {
+            Surface::Flat(a) => Surface::Flat(*a),
+            Surface::Ball(c, r, n) => Surface::Ball(*c, *r, *n),
+            Surface::Round(s, n) => Surface::Round(s.clone(), *n),
+        };
+        Patch::new(v, out, surface, p.color, p.alpha)
+    })
 }
 
 /// Positive if `a` is in front of `b` where they overlap on the screen.
@@ -163,43 +174,87 @@ fn compare(v: &View3, a: &Patch, b: &Patch, tol: f64) -> f64 {
     0.0
 }
 
-/// Indices of the patches from back to front.
-pub fn order(v: &View3, list: &[Patch], tol: f64) -> Vec<usize> {
-    let n = list.len();
-    let mut after: Vec<Vec<usize>> = vec![vec![]; n];
-    let mut waits = vec![0usize; n];
-    for i in 0..n {
-        for j in 0..i {
-            if !overlap(&list[i].bb, &list[j].bb) {
+/// Who has to be painted before whom
+#[derive(Default)]
+struct Order {
+    list: Vec<Patch>,
+    depth: Vec<f64>,
+    before: Vec<Vec<usize>>,
+    after: Vec<Vec<usize>>,
+    waits: Vec<usize>,
+    left: Vec<usize>,
+}
+
+impl Order {
+    fn add(&mut self, v: &View3, p: Patch, tol: f64) {
+        let i = self.list.len();
+        self.depth.push(p.pts.iter().map(|&q| v.depth(q)).sum::<f64>() / p.pts.len().max(1) as f64);
+        self.before.push(vec![]);
+        self.after.push(vec![]);
+        self.waits.push(0);
+        for &j in &self.left {
+            if !overlap(&p.bb, &self.list[j].bb) {
                 continue;
             }
-            let d = compare(v, &list[i], &list[j], tol);
+            let d = compare(v, &p, &self.list[j], tol);
             if d != 0.0 {
                 let (back, front) = if d > 0.0 { (j, i) } else { (i, j) };
-                after[back].push(front);
-                waits[front] += 1;
+                self.after[back].push(front);
+                self.before[front].push(back);
+                self.waits[front] += 1;
             }
         }
+        self.list.push(p);
+        self.left.push(i);
     }
-    let depth: Vec<f64> = list
-        .iter()
-        .map(|p| p.pts.iter().map(|&q| v.depth(q)).sum::<f64>() / p.pts.len().max(1) as f64)
-        .collect();
-    let mut left: Vec<usize> = (0..n).collect();
-    let mut out = Vec::with_capacity(n);
-    while !left.is_empty() {
-        // Nothing waits behind it; in a cycle take the one with the fewest left.
-        let k = (0..left.len())
-            .min_by(|&a, &b| {
-                let (a, b) = (left[a], left[b]);
-                waits[a].cmp(&waits[b]).then(depth[a].total_cmp(&depth[b])).then(a.cmp(&b))
-            })
-            .unwrap_or(0);
-        let i = left.swap_remove(k);
-        for &j in &after[i] {
-            waits[j] = waits[j].saturating_sub(1);
+    fn remove(&mut self, i: usize) {
+        self.left.retain(|&j| j != i);
+        for &j in &self.after[i] {
+            self.waits[j] = self.waits[j].saturating_sub(1);
         }
+    }
+    /// Patches that lie around in a ring, each over the next: one that goes through the plane of
+    /// another. There always is one if all are flat.
+    fn knot(&self, start: usize, tol: f64) -> Option<(usize, Plane)> {
+        let mut path = vec![start];
+        let ring = loop {
+            let last = path[path.len() - 1];
+            let next = *self.before[last].iter().find(|j| self.left.contains(j))?;
+            if let Some(k) = path.iter().position(|&j| j == next) {
+                break path.split_off(k);
+            }
+            path.push(next);
+        };
+        ring.iter().find_map(|&a| {
+            let Surface::Flat(pl) = self.list[a].surface else { return None };
+            let through = |b: usize| self.list[b].alpha > 0.98 && matches!(self.list[b].surface, Surface::Flat(_)) && straddles(&self.list[b].pts, &pl, tol);
+            ring.iter().find(|&&b| b != a && through(b)).map(|&b| (b, pl))
+        })
+    }
+}
+
+/// The patches from back to front. Opaque ones are cut where no order would be right.
+pub fn order(v: &View3, list: Vec<Patch>, tol: f64) -> Vec<Patch> {
+    let mut o = Order::default();
+    list.into_iter().for_each(|p| o.add(v, p, tol));
+    let mut out = Vec::with_capacity(o.list.len());
+    let mut budget = 200;
+    // Nothing waits behind it; if there is no such patch, take the one with the fewest left.
+    while let Some(&i) = o.left.iter().min_by(|&&a, &&b| o.waits[a].cmp(&o.waits[b]).then(o.depth[a].total_cmp(&o.depth[b])).then(a.cmp(&b))) {
+        if o.waits[i] > 0
+            && budget > 0
+            && let Some((k, pl)) = o.knot(i, tol)
+        {
+            budget -= 1;
+            o.remove(k);
+            for p in halves(v, &o.list[k], &pl) {
+                o.add(v, p, tol);
+            }
+            continue;
+        }
+        o.remove(i);
         out.push(i);
     }
-    out
+    let mut list: Vec<Option<Patch>> = o.list.into_iter().map(Some).collect();
+    out.into_iter().filter_map(|i| list[i].take()).collect()
 }

@@ -390,9 +390,7 @@ impl View3 {
         heads.iter().filter(|h| h.2).for_each(|h| head(out, h, 0.75));
 
         let patches = cut(self, patches, eps * 10.0);
-        for i in order(self, &patches, eps * 100.0) {
-            self.fill(out, &patches[i]);
-        }
+        order(self, patches, eps * 100.0).iter().for_each(|p| self.fill(out, p));
         out.ops.append(&mut glow.ops);
         out.ops.append(&mut front.ops);
 

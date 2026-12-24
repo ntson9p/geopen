@@ -4,6 +4,9 @@ const quiet = { label: "none" };
 const helper = { color: "#8a94a6", width: 1.5, dash: 1, label: "none" };
 const red = "#d33a2c", blue = "#2563c9", green = "#1f8a4c", orange = "#d97706", violet = "#7c3aed";
 
+// All corners of the drawing of the regular solids
+const corners = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ", ..."ABCDEFGHIJKLMN"].map((c, i) => (i < 26 ? c : c + "_1")).join();
+
 export default [
   ["2d", `
 A = (-3, -1.5)
@@ -186,4 +189,34 @@ s = PerpendicularLine(Line(A, B), g)
     { q: { fill: 0.05 }, text1: { at: [2, -2.4, 5] }, a: { color: blue, width: 4, label: "none" }, g: { color: blue, label: "none" }, s: { color: red, width: 4, label: "none" } },
     "Distance of two lines in space", "The common perpendicular is the shortest way from one line to the other.",
     "Khoảng cách giữa hai đường thẳng chéo nhau", "Đoạn vuông góc chung là đường ngắn nhất nối hai đường thẳng chéo nhau."],
+
+  ["3d", `
+A = (1.6, -2.6, 0)
+B = (2.6, 2.4, 0)
+C = (-2.8, 1.2, 0)
+S = (0.2, 0, 4.6)
+t = Polygon(A, B, C)
+k = Pyramid(t, S)
+a = Segment(S, A)
+b = Segment(S, B)
+c = Segment(S, C)
+M = Point(a)
+N = Point(b)
+P = Point(c)
+d = Cut(k, Plane(M, N, P))
+"SM/SA · SN/SB · SP/SC = {Distance(S, M) / Distance(S, A) * Distance(S, N) / Distance(S, B) * Distance(S, P) / Distance(S, C)}"
+"V(SMNP) : V(SABC) = {Volume(d_1) / Volume(k)}"`,
+    { t: { fill: 0, label: "none" }, "a,b,c": quiet, M: { at: [0.9, -1.3, 2.3] }, N: { at: [1.64, 1.44, 1.84] }, P: { at: [-1, 0.48, 2.76] }, text1: { at: [1.6, -2.6, -2] }, text2: { at: [1.6, -2.6, -2.8] }, "d_1,d_2": { fill: 0.35, label: "none" }, "M,N,P": { color: red } },
+    "A plane divides a pyramid", "The ratio of the volumes is the product of the three ratios on the edges. Drag M, N and P.",
+    "Tỉ số thể tích", "Tỉ số thể tích hai khối chóp bằng tích ba tỉ số trên các cạnh bên. Hãy kéo M, N và P."],
+
+  ["3d", `
+a = Tetrahedron((3, -4.6, 0), (3, -1.8, 0))
+b = Cube((4, -0.6, 0), (4, 1.4, 0))
+c = Octahedron((4, 3, 0), (4, 4.9, 0))
+d = Dodecahedron((-4, -3, 0), (-4, -1.8, 0))
+f = Icosahedron((-4, 2, 0), (-4, 3.8, 0))`,
+    { a: { color: red }, b: { color: blue }, c: { color: green }, d: { color: orange }, f: { color: violet }, "a,b,c,d,f": { fill: 1, label: "none" }, [corners]: { visible: false } },
+    "The five regular solids", "Corners plus faces is always two more than edges. There are no other regular solids. Turn them around.",
+    "Năm khối đa diện đều", "Số đỉnh trừ số cạnh cộng số mặt luôn bằng hai. Chỉ có đúng năm loại khối đa diện đều. Hãy xoay hình."],
 ];

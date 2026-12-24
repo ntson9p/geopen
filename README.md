@@ -7,8 +7,8 @@ WebAssembly in the reader's browser. There is no server, no framework and no dep
 
 - **Plane**: points, lines, circles, arcs, conics, polygons, angles, transformations, paths, measurements, sliders, check boxes, texts with live values, objects that are
   shown under a condition
-- **Space**: planes, pyramids, prisms, regular solids, cones, cylinders, spheres, cross-sections, nets, angles and distances. Hidden
-  edges are dashed exactly where they are hidden, in every direction
+- **Space**: planes, pyramids, frustums, prisms, the five regular solids, cones, cylinders, spheres, cross-sections, solids divided
+  by a plane, nets, angles and distances. Hidden edges are dashed exactly where they are hidden, in every direction
 - **Editor**: more than 70 tools, a command line, object list, undo, styles, copy and paste, comparison of objects, step by step playback, mouse,
   touch and keyboard, English and Vietnamese, light and dark
 - **Export**: SVG, PNG, LaTeX (TikZ), a file of its own (JSON), HTML to paste into another page

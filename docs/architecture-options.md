@@ -240,7 +240,7 @@ Option 1, from the kernel to the finished editor. [README](../README.md) describ
 | 4. 3D tool | Points, lines, planes, spheres, prisms, pyramids, cones, cylinders, cross-sections, nets | Hidden lines compared with a slow independent method on random scenes |
 | 5. Hardening | Chromium, Firefox and WebKit on every change; compiles for iOS on every change | GitHub Actions |
 
-The finished editor downloads **300 KB** (brotli), a tenth of GeoGebra's embed. In a drawing with 602 objects, one
+The finished editor downloads **320 KB** (brotli), a tenth of GeoGebra's embed. In a drawing with 602 objects, one
 step of dragging takes 0.6 ms in the kernel. Painting is the browser's work: 130 objects at normal density ran at 60
 frames per second on the test machine, which has no graphics card, and 602 objects at 20.
 
