@@ -40,6 +40,7 @@ test("sliders follow the pointer and the keys", async (t) => {
   near(await t.value("a"), v - 0.2, 1e-9);
   eq(await t.el(".slide input").getAttribute("aria-valuetext"), String(+(v - 0.2).toFixed(2)));
   await t.p.keyboard.press("Control+z");
+  near(await t.value("a"), v - 0.1, 1e-9);
   // Over the drawing
   await t.p.evaluate(() => document.querySelector("geo-pen").setAttribute("readonly", ""));
   await slide(t, ".sliders input", 0.2, 0.75);
@@ -111,6 +112,43 @@ test("the keys go on working after a menu, a deletion and undo", async (t) => {
   eq((await t.names()).length > 0, true);
 });
 
+test("clicks that give no focus, as in Safari", async (t) => {
+  await t.p.evaluate(() => {
+    const g = document.querySelector("geo-pen");
+    g.shadowRoot.addEventListener("mousedown", (e) => {
+      if (!e.target.closest("button, input[type=range]")) return;
+      e.preventDefault();
+      g.shadowRoot.activeElement?.blur();
+    }, true);
+  });
+  await t.run(TRI + "\na = 1");
+  await t.el("[data-group=line]").click();
+  eq(await t.el("[role=menu]").count(), 1);
+  await t.p.keyboard.press("Escape");
+  eq(await t.el("[role=menu]").count(), 0);
+  await t.p.keyboard.press("Escape");
+  eq(await t.g((g) => g.tool), "move");
+  await t.el(".txt").nth(1).click();
+  await t.el("[data-key=style]").click();
+  await t.p.keyboard.press("Delete");
+  eq(await t.names(), ["A", "C", "a"]);
+  await t.p.keyboard.press("Control+z");
+  eq((await t.names()).length, 5);
+  await t.el("[data-key=menu]").click();
+  await t.el(".item", { hasText: "Keyboard and mouse" }).click();
+  await t.p.keyboard.press("Escape");
+  eq(await t.el(".ask").isVisible(), false);
+});
+
+test("a new object ends the playing of the steps", async (t) => {
+  await t.run(TRI);
+  await t.p.evaluate(() => document.querySelector("geo-pen").setAttribute("steps", ""));
+  await t.el(".steps [data-key=play]").click();
+  await t.run("Z = (5,5)");
+  await t.p.waitForTimeout(1200);
+  eq(await t.g((g) => g.step ?? null), null);
+});
+
 test("the full page remembers the last moment and undo keeps the drawing", async (t) => {
   await t.run(TRI);
   await t.g((g) => (g.layout = "split"));
@@ -150,6 +188,20 @@ test("page zoom and page direction", async (t) => {
   await t.p.mouse.move(...p[1]);
   await t.p.mouse.up();
   eq(await t.value("A"), [-1, 2, 0]);
+  // Browsers that do not tell the zoom
+  eq(await t.g(async (g) => {
+    delete Element.prototype.currentCSSZoom;
+    const c = g.shadowRoot.querySelector("canvas");
+    g.style.height = "430px";
+    await new Promise((ok) => setTimeout(ok, 100));
+    return [c.width, c.clientWidth];
+  }).then(([w, c]) => Math.abs(w - 1.5 * c) <= 1), true);
+  await t.p.mouse.move(p[1][0], p[1][1] - 7.5);
+  await t.p.mouse.down();
+  await t.p.mouse.move(p[0][0], p[0][1] - 10);
+  await t.p.mouse.move(p[0][0], p[0][1] - 7.5);
+  await t.p.mouse.up();
+  eq(await t.value("A"), [-2, 1, 0]);
   eq(await t.el(".rows").evaluate((e) => [getComputedStyle(e).direction, getComputedStyle(e).textTransform]), ["ltr", "none"]);
 }, { html: doc('<geo-pen lang="en" style="height:440px"></geo-pen>', "<style>html{direction:rtl;text-transform:uppercase}body{margin:0;zoom:1.5}</style>") });
 
@@ -438,7 +490,8 @@ test("several lines pasted into the command field", async (t) => {
   await t.g((g) => {
     const d = new DataTransfer();
     d.setData("text/plain", "A = (0,0) // first\nB = (3,4)\n\nd = Distance(A,B)");
-    g.shadowRoot.querySelector(".cmd input").dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, cancelable: true, bubbles: true }));
+    // Firefox gives artificial clipboard events no data.
+    g.shadowRoot.querySelector(".cmd input").dispatchEvent(Object.assign(new Event("paste", { cancelable: true, bubbles: true }), { clipboardData: d }));
   });
   await t.p.keyboard.press("Enter");
   eq([await t.names(), await t.value("d")], [["A", "B", "d"], 5]);

@@ -653,7 +653,7 @@ export class GeoPen extends Base {
     this.#views.forEach((v, i) => {
       if (!v.dirty || v.box.hidden || !v.w) return;
       v.dirty = false;
-      const k = devicePixelRatio || 1;
+      const k = (devicePixelRatio || 1) * zoomOf(v.canvas);
       const [w, hh] = [Math.round(v.w * k), Math.round(v.h * k)];
       if (v.canvas.width !== w || v.canvas.height !== hh) (v.canvas.width = w), (v.canvas.height = hh);
       this.#guard(() => this.#paint(v.ctx, i, k, false, v.w, v.h));
@@ -727,6 +727,11 @@ export class GeoPen extends Base {
     card.hidden = ask.hidden = true;
     const main = h("div", { class: "main" }, panel, views, card, ask);
     const all = h("div", { class: "root", keydown: (e: KeyboardEvent) => this.#key(e), pointerdown: (e: Event) => this.#outside(e) }, top, main);
+    // Safari gives buttons and sliders no focus when they are clicked, and the keys would be lost.
+    all.addEventListener("click", (e) => {
+      const el = (e.composedPath()[0] as Element).closest<HTMLElement>("button, input");
+      if (el && root.activeElement !== el) el.focus({ preventScroll: true });
+    }, true);
     root.append(all);
     this.#ui = { root: all, top, tools, undo, redo, main, panel, rows, cmd, err, sugg, views, hint, card, ask, sliders, steps, low, facts, layout, list, style };
 
@@ -1165,6 +1170,7 @@ export class GeoPen extends Base {
     const box = this.#ui.steps;
     const n = this.steps;
     const k = this.step ?? n;
+    if (this.step === undefined) this.#stopSteps(); // a new object ends the playing
     box.hidden = !this.#stepping;
     if (box.hidden) {
       this.#rows.forEach((r) => r.el.classList.remove("later"));
@@ -1619,8 +1625,9 @@ export class GeoPen extends Base {
 
   #key(e: KeyboardEvent): void {
     const target = e.composedPath()[0] as HTMLElement;
-    if (e.defaultPrevented || /^(input|select|textarea)$/.test(target.localName)) return;
     const mod = e.ctrlKey || e.metaKey;
+    if (e.defaultPrevented || target.matches("select, textarea, input:not([type=range], [type=checkbox], [type=color])")) return;
+    if (target.localName === "input" && !mod && e.key !== "Escape") return; // the keys of the slider itself
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     const view = this.#views[this.#active]!;
     const canvas = target.localName === "canvas";
@@ -1836,10 +1843,18 @@ export class GeoPen extends Base {
   }
 }
 
-/** Position of the pointer in the canvas. Browsers do not take the CSS property `zoom` out of `offsetX`. */
+/** What the CSS property `zoom` does to an element. Safari does not tell. */
+const zoomOf = (el: Element): number => {
+  const now = (el as { currentCSSZoom?: number }).currentCSSZoom;
+  if (now) return now;
+  let k = 1;
+  for (let n: Element | null = el; n; n = n.parentElement ?? (n.getRootNode() as ShadowRoot).host ?? null) k *= Number(getComputedStyle(n).zoom) || 1;
+  return k;
+};
+/** Position of the pointer in the canvas. Browsers do not take `zoom` out of `offsetX`. */
 const spot = (e: MouseEvent): [number, number] => {
-  const z = (e.currentTarget as { currentCSSZoom?: number } | null)?.currentCSSZoom ?? 1;
-  return [e.offsetX / z, e.offsetY / z];
+  const k = zoomOf(e.currentTarget as Element);
+  return [e.offsetX / k, e.offsetY / k];
 };
 /** Puts a slider where its number is. */
 const slide = (i: HTMLInputElement, o: ObjectInfo): void => {
