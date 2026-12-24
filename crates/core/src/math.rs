@@ -50,6 +50,24 @@ impl Neg for V3 {
     }
 }
 
+/// Length of a vector. The method `hypot` of numbers is slow in WebAssembly.
+pub fn norm(x: f64, y: f64, z: f64) -> f64 {
+    let s = x * x + y * y + z * z;
+    if s > 1e-280 && s < 1e280 {
+        return s.sqrt();
+    }
+    // The squares do not fit into a number, or the vector is zero or not finite.
+    let m = x.abs().max(y.abs()).max(z.abs());
+    if m == 0.0 || m.is_infinite() || s.is_nan() {
+        return if s.is_nan() { f64::NAN } else { m };
+    }
+    let (x, y, z) = (x / m, y / m, z / m);
+    m * (x * x + y * y + z * z).sqrt()
+}
+pub fn hypot(x: f64, y: f64) -> f64 {
+    norm(x, y, 0.0)
+}
+
 impl V3 {
     pub fn dot(self, o: V3) -> f64 {
         self.x * o.x + self.y * o.y + self.z * o.z
@@ -62,7 +80,7 @@ impl V3 {
         )
     }
     pub fn len(self) -> f64 {
-        self.x.hypot(self.y).hypot(self.z)
+        norm(self.x, self.y, self.z)
     }
     pub fn dist(self, o: V3) -> f64 {
         (self - o).len()
@@ -184,7 +202,7 @@ impl Cx {
         cx((self.re * o.re + self.im * o.im) / d, (self.im * o.re - self.re * o.im) / d)
     }
     pub fn abs(self) -> f64 {
-        self.re.hypot(self.im)
+        hypot(self.re, self.im)
     }
 }
 

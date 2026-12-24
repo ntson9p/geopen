@@ -162,7 +162,7 @@ pub fn ruling_params(v: &View3, s: &Solid) -> Option<(f64, f64)> {
         }
         Solid::Poly { .. } => return None,
     };
-    let r = a.hypot(b);
+    let r = hypot(a, b);
     let k = c / r;
     if r < 1e-12 * base.a * base.b || k.abs() >= 1.0 {
         return None;
@@ -198,7 +198,7 @@ pub fn split_line(v: &View3, occ: &[Occluder], l: &Line, range: (f64, f64), eps:
     ts.sort_by(f64::total_cmp);
     let mut out: Vec<(f64, f64, bool)> = vec![];
     // Pieces shorter than a hundredth of a pixel do not matter.
-    let px = (sa[0] - sb[0]).hypot(sa[1] - sb[1]).max(1e-9);
+    let px = hypot(sa[0] - sb[0], sa[1] - sb[1]).max(1e-9);
     let tiny = 0.01 / px * (range.1 - range.0);
     for w in ts.windows(2) {
         if w[1] - w[0] <= tiny {

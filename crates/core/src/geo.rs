@@ -280,7 +280,7 @@ pub fn line_solid(l: &Line, s: &Solid) -> Vec<f64> {
                 (p.dot(e) - p.dot(n) * sh, d.dot(e) - d.dot(n) * sh)
             };
             let ((x0, x1), (y0, y1)) = (f(base.u), f(base.v));
-            if x1.hypot(y1) > EPS * l.d.len()
+            if hypot(x1, y1) > EPS * l.d.len()
                 && let Some((s0, s1)) = quadratic(
                     q[0] * x1 * x1 + q[2] * y1 * y1,
                     2.0 * (q[0] * x0 * x1 + q[2] * y0 * y1),

@@ -108,6 +108,13 @@ pub type Snapshot = Vec<Arc<Node>>;
 
 impl Scope for Doc {
     fn lookup(&self, name: &str) -> Option<Id> {
+        let plain;
+        let name = if name.contains('{') {
+            plain = plain_name(name);
+            &plain
+        } else {
+            name
+        };
         self.nodes.iter().find(|n| n.name == name).map(|n| n.id)
     }
     fn kind(&self, id: Id) -> Kind {
@@ -469,6 +476,7 @@ impl Doc {
         let id = self.next_id();
         let name = name
             .filter(|n| valid_name(n) && self.lookup(n).is_none())
+            .map(|n| plain_name(&n))
             .unwrap_or_else(|| self.auto_name(&def));
         let node = self.node(id, name, def);
         debug_assert!(node.deps.iter().all(|&d| self.index(d).is_some()));
@@ -535,7 +543,7 @@ impl Doc {
                     0 if long => continue,
                     0 => l.to_string(),
                     _ if long => format!("{l}{i}"),
-                    _ => format!("{l}_{{{i}}}"),
+                    _ => format!("{l}_{i}"),
                 };
                 if self.lookup(&n).is_none() {
                     return n;
@@ -638,7 +646,7 @@ impl Doc {
             .into_iter()
             .enumerate()
             .map(|(i, d)| {
-                let n = name.as_ref().map(|n| if many { format!("{n}_{{{}}}", i + 1) } else { n.clone() });
+                let n = name.as_ref().map(|n| if many { format!("{n}_{}", i + 1) } else { n.clone() });
                 self.add(n, d)
             })
             .collect())
@@ -784,7 +792,7 @@ impl Doc {
             None => {}
         }
         match self.get_mut(id) {
-            Some(n) if id >= FIRST_ID => n.name = name.into(),
+            Some(n) if id >= FIRST_ID => n.name = plain_name(name),
             _ => return err("unknown", name),
         }
         Ok(())
@@ -1161,6 +1169,26 @@ mod tests {
         "bi = AngleBisector(f, s)", "cn = Conic(A, B, C, M, (5, 5))", "rp = Polygon(A, B, 6)",
         "G = Reflect(poly, f)", "sec = CircumcircularSector(A, B, C)",
     ];
+
+    #[test]
+    fn names_with_subscripts() {
+        let mut d = Doc::new();
+        for c in ["A_{1} = (1, 2)", "P_10 = (3, 4)", "s = Segment(A_1, P_{10})", "M' = Midpoint(s)", "my_point' = (0, 1)"] {
+            d.define(c).unwrap();
+        }
+        assert_eq!(d.find("A_1"), d.find("A_{1}"));
+        let s = d.find("s").unwrap();
+        assert_eq!(d.show_def(d.get(s).unwrap()), "Segment(A_1, P_10)");
+        d.rename(s, "s_{12}").unwrap();
+        assert_eq!(d.get(s).unwrap().name, "s_12");
+        assert_eq!(d.rename(s, "A_{1}"), err("taken", "A_{1}"));
+        // Defining it again changes the object instead of adding another one.
+        let n = d.len();
+        d.define("A_{1} = (5, 5)").unwrap();
+        assert_eq!(d.len(), n);
+        assert_eq!(crate::draw::marked("my_point'"), "my_{point}'");
+        assert_eq!(crate::draw::marked("AB"), "AB");
+    }
 
     #[test]
     fn files_round_trip() {

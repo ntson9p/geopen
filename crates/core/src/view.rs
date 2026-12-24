@@ -94,6 +94,8 @@ pub trait Proj {
     fn px(&self, p: V3) -> f64;
     /// Part of a line that is visible, as parameters
     fn clip(&self, l: &Line, margin: f64) -> Option<(f64, f64)>;
+    /// Width and height of the window
+    fn window(&self) -> [f64; 2];
 }
 
 /// An object under the pointer.
@@ -125,12 +127,12 @@ pub fn label_text(s: &Settings, n: &Node, v: &Value) -> Option<String> {
     match (n.style.label, v) {
         (_, Value::Undef) | (Label::None, _) => None,
         (_, Value::Text { s, .. }) => Some(s.clone()),
-        (Label::Name, _) => Some(n.name.clone()),
+        (Label::Name, _) => Some(marked(&n.name)),
         (Label::Value, _) => Some(show::value(v, d)).filter(|s| !s.is_empty()),
-        (Label::NameValue, Value::Point(_)) => Some(format!("{} {}", n.name, show::value(v, d))),
-        (Label::NameValue, _) => Some(format!("{} = {}", n.name, show::value(v, d))),
-        (Label::Caption, _) if n.style.caption.is_empty() => Some(n.name.clone()),
-        (Label::Caption, _) => Some(n.style.caption.replace("%n", &n.name).replace("%v", &show::value(v, d))),
+        (Label::NameValue, Value::Point(_)) => Some(format!("{} {}", marked(&n.name), show::value(v, d))),
+        (Label::NameValue, _) => Some(format!("{} = {}", marked(&n.name), show::value(v, d))),
+        (Label::Caption, _) if n.style.caption.is_empty() => Some(marked(&n.name)),
+        (Label::Caption, _) => Some(n.style.caption.replace("%n", &marked(&n.name)).replace("%v", &show::value(v, d))),
     }
 }
 
@@ -156,7 +158,7 @@ pub fn label_place(pr: &impl Proj, n: &Node, v: &Value) -> Option<([f64; 2], Anc
         // Next to the middle of a segment, on its upper or left side.
         let (a, b) = (pr.at(p), pr.at(q));
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        let l = dx.hypot(dy).max(1e-9);
+        let l = hypot(dx, dy).max(1e-9);
         let (mut nx, mut ny) = (dy / l, -dx / l);
         if ny > 0.05 || (ny.abs() <= 0.05 && nx < 0.0) {
             (nx, ny) = (-nx, -ny);
@@ -219,7 +221,14 @@ pub struct Strokes {
     seg: Vec<[[f64; 2]; 2]>,
     /// Angle marks: the corner and the direction of the middle
     marks: Vec<[[f64; 2]; 2]>,
+    /// The window in square cells with the numbers of the strokes in them
+    cells: Vec<Vec<u32>>,
+    cols: usize,
 }
+/// Side of a cell in pixels
+const CELL: f64 = 40.0;
+/// Strokes that are closer to a point than this belong to it.
+const NEAR: f64 = 3.0;
 
 impl Strokes {
     pub fn new<'a>(pr: &impl Proj, axes: &[(V3, V3)], shown: impl Iterator<Item = (&'a Node, &'a Value)>) -> Strokes {
@@ -261,36 +270,70 @@ impl Strokes {
             }
         }
         st.marks = marks;
+        st.sort_into_cells(pr.window());
         st
+    }
+    fn sort_into_cells(&mut self, [w, h]: [f64; 2]) {
+        self.cols = (w / CELL) as usize + 1;
+        let rows = (h / CELL) as usize + 1;
+        self.cells = vec![vec![]; self.cols * rows];
+        let cell = |v: f64, n: usize| ((v / CELL).floor().max(0.0) as usize).min(n - 1);
+        for (i, [a, b]) in self.seg.iter().enumerate() {
+            let (a, b) = if a[1] <= b[1] { (a, b) } else { (b, a) };
+            if b[1] < -NEAR || a[1] > h + NEAR || a[0].min(b[0]) > w + NEAR || a[0].max(b[0]) < -NEAR {
+                continue;
+            }
+            for r in cell(a[1] - NEAR, rows)..=cell(b[1] + NEAR, rows) {
+                // Where the stroke is while it crosses this row
+                let x = |y: f64| if b[1] - a[1] > 1e-9 { a[0] + (b[0] - a[0]) * ((y - a[1]) / (b[1] - a[1])).clamp(0.0, 1.0) } else { a[0] };
+                let (mut p, mut q) = (x(r as f64 * CELL - NEAR), x((r + 1) as f64 * CELL + NEAR));
+                if b[1] - a[1] <= 1e-9 {
+                    (p, q) = (a[0], b[0]);
+                }
+                if p.max(q) < -NEAR || p.min(q) > w + NEAR {
+                    continue;
+                }
+                for c in cell(p.min(q) - NEAR, self.cols)..=cell(p.max(q) + NEAR, self.cols) {
+                    self.cells[r * self.cols + c].push(i as u32);
+                }
+            }
+        }
+    }
+    /// Strokes that may be close to a point of the window
+    fn around(&self, p: [f64; 2]) -> &[u32] {
+        if p[0] < 0.0 || p[1] < 0.0 {
+            return &[];
+        }
+        let c = (p[0] / CELL) as usize;
+        if c >= self.cols { &[] } else { self.cells.get((p[1] / CELL) as usize * self.cols + c).map_or(&[], |v| v) }
     }
 
     /// Free direction around a screen point, preferably up and to the right.
     fn free(&self, p: [f64; 2]) -> [f64; 2] {
         let mut dirs: Vec<f64> = vec![];
-        for [a, b] in &self.seg {
-            if a[0].min(b[0]) > p[0] + 3.0 || a[0].max(b[0]) < p[0] - 3.0 || a[1].min(b[1]) > p[1] + 3.0 || a[1].max(b[1]) < p[1] - 3.0 {
-                continue;
-            }
+        for &i in self.around(p) {
+            let [a, b] = self.seg[i as usize];
             let d = [b[0] - a[0], b[1] - a[1]];
             let l2 = d[0] * d[0] + d[1] * d[1];
             let t = if l2 > 0.0 { (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0) } else { 0.0 };
-            if (a[0] + d[0] * t - p[0]).hypot(a[1] + d[1] * t - p[1]) < 3.0 {
+            if hypot(a[0] + d[0] * t - p[0], a[1] + d[1] * t - p[1]) < NEAR {
                 for e in [a, b] {
                     let (x, y) = (e[0] - p[0], e[1] - p[1]);
-                    if x.hypot(y) > 5.0 {
+                    if hypot(x, y) > 5.0 {
                         dirs.push(y.atan2(x));
                     }
                 }
             }
         }
         for [c, d] in &self.marks {
-            if (c[0] - p[0]).hypot(c[1] - p[1]) < 3.0 {
+            if hypot(c[0] - p[0], c[1] - p[1]) < NEAR {
                 dirs.push((d[1] - c[1]).atan2(d[0] - c[0]));
             }
         }
         let apart = |a: f64, b: f64| {
-            let d = (a - b).abs() % TAU;
-            d.min(TAU - d)
+            // Both are at most one and a half turns apart.
+            let d = (a - b).abs();
+            (d - if d > TAU { TAU } else { 0.0 }).min((TAU - d).abs())
         };
         let mut best = (f64::MIN, -PI / 4.0);
         for i in 0..16 {
@@ -368,7 +411,7 @@ pub fn draw_label(out: &mut DrawList, pr: &impl Proj, sc: &Scene, n: &Node, v: &
 /// Short strokes across the middle of a segment that mark equal lengths.
 pub fn ticks(a: [f64; 2], b: [f64; 2], n: u8) -> Vec<[[f64; 2]; 2]> {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let l = dx.hypot(dy);
+    let l = hypot(dx, dy);
     if l < 14.0 {
         return vec![];
     }
@@ -386,7 +429,7 @@ pub fn ticks(a: [f64; 2], b: [f64; 2], n: u8) -> Vec<[[f64; 2]; 2]> {
 /// Filled arrow head at `b`. Returns where the shaft should end.
 pub fn arrow(a: [f64; 2], b: [f64; 2], width: f64) -> ([[f64; 2]; 3], [f64; 2]) {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let l = dx.hypot(dy).max(1e-9);
+    let l = hypot(dx, dy).max(1e-9);
     let (ux, uy) = (dx / l, dy / l);
     let s = (8.0 + 2.0 * width).min(l * 0.7);
     let back = [b[0] - ux * s, b[1] - uy * s];
@@ -421,7 +464,7 @@ pub fn segment_dist(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> (f64, f64) {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let l = dx * dx + dy * dy;
     let t = if l > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l).clamp(0.0, 1.0) } else { 0.0 };
-    ((a[0] + dx * t - p[0]).hypot(a[1] + dy * t - p[1]), t)
+    (hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]), t)
 }
 
 /// Even-odd test on the screen.
@@ -501,4 +544,64 @@ pub fn bounds(doc: &Doc, keep: impl Fn(&Node, &Value) -> bool) -> Option<(V3, f6
         hi = v3(hi.x.max(p.x + r), hi.y.max(p.y + r), hi.z.max(p.z + r));
     }
     (lo.x <= hi.x).then(|| (lo.lerp(hi, 0.5), lo.dist(hi) / 2.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cells_hold_every_stroke_near_a_point() {
+        let mut x = 7u64;
+        let mut rnd = |lo: f64, hi: f64| {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            lo + (hi - lo) * (x >> 40) as f64 / (1u64 << 24) as f64
+        };
+        let mut found = 0;
+        for round in 0..60 {
+            let mut st = Strokes::default();
+            for i in 0..60 {
+                let a = [rnd(-300.0, 900.0), rnd(-300.0, 700.0)];
+                // Long, short, level, upright and vanishing strokes
+                let b = match i % 6 {
+                    0 => [a[0], rnd(-300.0, 700.0)],
+                    1 => [rnd(-1e6, 1e6), a[1]],
+                    2 => a,
+                    3 => [a[0] + rnd(-9.0, 9.0), a[1] + rnd(-9.0, 9.0)],
+                    _ => [rnd(-300.0, 900.0), rnd(-300.0, 700.0)],
+                };
+                st.seg.push([a, b]);
+            }
+            let (w, h) = if round % 2 == 0 { (613.0, 407.0) } else { (640.0, 400.0) };
+            st.sort_into_cells([w, h]);
+            for k in 0..400 {
+                // Half of the points lie right next to a stroke.
+                let [a, b] = st.seg[k % 60];
+                let t = rnd(0.0, 1.0);
+                let near = [a[0] + (b[0] - a[0]) * t + rnd(-3.0, 3.0), a[1] + (b[1] - a[1]) * t + rnd(-3.0, 3.0)];
+                let p = if k % 2 == 0 { near } else { [rnd(0.0, w), rnd(0.0, h)] };
+                if p[0] < 0.0 || p[1] < 0.0 || p[0] > w || p[1] > h {
+                    continue;
+                }
+                for (i, [a, b]) in st.seg.iter().enumerate() {
+                    let (d, _) = segment_dist(p, *a, *b);
+                    if d < NEAR {
+                        found += 1;
+                        assert!(st.around(p).contains(&(i as u32)), "{p:?} {a:?} {b:?}");
+                    }
+                }
+            }
+        }
+        assert!(found > 5000, "{found}");
+    }
+
+    #[test]
+    fn lengths_of_all_sizes() {
+        assert_eq!(norm(3.0, 4.0, 12.0), 13.0);
+        assert_eq!(hypot(0.0, 0.0), 0.0);
+        for k in [1e-300, 1e-200, 1e-140, 1.0, 1e140, 1e200, 1e300] {
+            assert!((hypot(3.0 * k, 4.0 * k) / (5.0 * k) - 1.0).abs() < 1e-15, "{k}");
+        }
+        assert!(norm(f64::INFINITY, 1.0, 0.0).is_infinite() && norm(f64::NAN, 1.0, 0.0).is_nan());
+    }
 }

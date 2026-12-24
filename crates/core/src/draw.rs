@@ -406,6 +406,13 @@ fn escape(out: &mut String, s: &str) {
     }
 }
 
+/// A name as text with a subscript: `A_12'` becomes `A_{12}'`.
+pub fn marked(name: &str) -> String {
+    let Some((a, b)) = name.split_once('_') else { return name.into() };
+    let n = b.find('\'').unwrap_or(b.len());
+    format!("{a}_{{{}}}{}", &b[..n], &b[n..])
+}
+
 /// Splits `A_{12}'` into `A`, subscript `12` and `'`.
 pub fn subscripts(s: &str) -> Vec<(bool, &str)> {
     let mut out = vec![];

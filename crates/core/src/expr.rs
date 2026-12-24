@@ -447,7 +447,7 @@ fn lex(src: &str) -> Result<Vec<Tok>, Error> {
                 _ => return err("syntax", t),
             }
         } else if let Some(n) = name_len(&c[i..]) {
-            out.push(Tok::Name(c[i..i + n].iter().collect()));
+            out.push(Tok::Name(c[i..i + n].iter().filter(|c| !matches!(c, '{' | '}')).collect()));
             i += n;
         } else if ch == '"' {
             let mut s = String::new();
@@ -488,7 +488,7 @@ fn lex(src: &str) -> Result<Vec<Tok>, Error> {
 }
 
 /// Length of the object name at the start: a letter, then letters, digits, primes and
-/// one subscript such as `_1` or `_{12}`.
+/// one subscript such as `_12` or `_{12}`.
 fn name_len(c: &[char]) -> Option<usize> {
     if !c.first()?.is_alphabetic() {
         return None;
@@ -505,12 +505,20 @@ fn name_len(c: &[char]) -> Option<usize> {
             }
         } else if c.get(i + 1).is_some_and(|x| x.is_alphanumeric()) {
             i += 2;
+            while i < c.len() && c[i].is_alphanumeric() && !matches!(c[i], '²' | '³') {
+                i += 1;
+            }
         }
     }
     while c.get(i) == Some(&'\'') {
         i += 1;
     }
     Some(i)
+}
+
+/// `A_{12}` and `A_12` are the same name. Objects carry it without braces.
+pub fn plain_name(s: &str) -> String {
+    s.trim().replace(['{', '}'], "")
 }
 
 pub fn valid_name(s: &str) -> bool {

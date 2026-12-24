@@ -321,7 +321,7 @@ impl Engine {
             n = -n;
         }
         // Looking down, x goes to the right.
-        let yaw = if n.x.hypot(n.y) < 1e-9 { -PI / 2.0 } else { n.y.atan2(n.x) };
+        let yaw = if hypot(n.x, n.y) < 1e-9 { -PI / 2.0 } else { n.y.atan2(n.x) };
         Some([yaw, n.z.clamp(-1.0, 1.0).asin()])
     }
     /// Forgets the steps that could be undone.
@@ -685,7 +685,7 @@ impl Engine {
         let tol = 12.0;
         let dist = |e: &Engine, p: V3| {
             let q = if view == 0 { e.v2.at(p) } else { e.v3.project(p) };
-            (q[0] - s[0]).hypot(q[1] - s[1])
+            hypot(q[0] - s[0], q[1] - s[1])
         };
         let name = |e: &Engine, i: Id| e.doc.get(i).map(|n| n.name.clone()).unwrap_or_default();
         let curves: Vec<&Hit> = hits.iter().filter(|h| h.rank == 2).take(4).collect();
@@ -791,7 +791,7 @@ impl Engine {
             let step = nice_step(34.0 / self.v3.scale) / 2.0;
             let q = v3((p.x / step).round() * step, (p.y / step).round() * step, p.z);
             let (a, b) = (self.v3.project(p), self.v3.project(q));
-            if (a[0] - b[0]).hypot(a[1] - b[1]) < 6.0 {
+            if hypot(a[0] - b[0], a[1] - b[1]) < 6.0 {
                 p = q;
             }
         }
@@ -1226,7 +1226,7 @@ impl Engine {
         }
         let d = [s[0] - self.last[0], s[1] - self.last[1]];
         if !self.moved {
-            if (s[0] - self.start[0]).hypot(s[1] - self.start[1]) < if m.touch { 9.0 } else { 3.5 } {
+            if hypot(s[0] - self.start[0], s[1] - self.start[1]) < if m.touch { 9.0 } else { 3.5 } {
                 return;
             }
             self.moved = true;
@@ -2051,7 +2051,7 @@ mod tests {
         let [y, t] = r.0.facing(r.last().0.id).unwrap();
         r.0.look(y, t);
         let (a, b, c) = (r.screen(1, p(0.0, 0.0)), r.screen(1, p(1.0, 0.0)), r.screen(1, v3(0.0, 1.0, 1.0)));
-        let d = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) / r.0.v3.scale;
+        let d = |a: [f64; 2], b: [f64; 2]| hypot(a[0] - b[0], a[1] - b[1]) / r.0.v3.scale;
         assert!((d(a, b) - 1.0).abs() < 1e-9 && (d(a, c) - 2f64.sqrt()).abs() < 1e-9);
     }
 

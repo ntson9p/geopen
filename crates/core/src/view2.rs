@@ -31,6 +31,9 @@ impl Proj for View2 {
     fn at(&self, p: V3) -> [f64; 2] {
         [self.w / 2.0 + (p.x - self.x) * self.scale, self.h / 2.0 - (p.y - self.y) * self.scale]
     }
+    fn window(&self) -> P2 {
+        [self.w, self.h]
+    }
     fn px(&self, _: V3) -> f64 {
         self.scale
     }
@@ -146,7 +149,7 @@ impl View2 {
     fn split(&self, f: &dyn Fn(f64) -> V3, s: f64, t: f64, p: P2, q: P2, depth: u32, out: &mut Vec<P2>) {
         let m = 0.5 * (s + t);
         let r = self.at(f(m));
-        let bulge = (r[0] - 0.5 * (p[0] + q[0])).hypot(r[1] - 0.5 * (p[1] + q[1]));
+        let bulge = hypot(r[0] - 0.5 * (p[0] + q[0]), r[1] - 0.5 * (p[1] + q[1]));
         let far = |i: usize, max: f64| {
             let (lo, hi) = (p[i].min(q[i]) - 1.5 * bulge - 9.0, p[i].max(q[i]) + 1.5 * bulge + 9.0);
             hi < 0.0 || lo > max
@@ -329,7 +332,7 @@ impl View2 {
             Value::Line(l) => self.line(out, l),
             Value::Vector { at, v } => {
                 let (a, b) = (self.at(*at), self.at(*at + *v));
-                if (a[0] - b[0]).hypot(a[1] - b[1]) > 0.5 {
+                if hypot(a[0] - b[0], a[1] - b[1]) > 0.5 {
                     let (tri, end) = arrow(a, b, width as f64);
                     self.trace(out, &[a, end]);
                     head = Some(tri);

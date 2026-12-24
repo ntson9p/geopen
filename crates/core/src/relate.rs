@@ -134,7 +134,7 @@ fn look(v: &[&Value]) -> Vec<(&'static str, String, bool)> {
                 let (mx, my) = (m.dot(c.u), m.dot(c.v));
                 let k = (l.p - c.c).dot(m);
                 match c.kind {
-                    ConicKind::Ellipse => say("tangent", near(k.abs() - (c.a * mx).hypot(c.b * my))),
+                    ConicKind::Ellipse => say("tangent", near(k.abs() - hypot(c.a * mx, c.b * my))),
                     ConicKind::Hyperbola => {
                         let q = (c.a * mx).powi(2) - (c.b * my).powi(2);
                         say("tangent", q > 0.0 && near(k.abs() - q.sqrt()));

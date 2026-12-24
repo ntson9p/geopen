@@ -141,7 +141,7 @@ impl Conic {
                 let t = if self.is_circle() {
                     y.atan2(x)
                 } else {
-                    minimize(|t| (self.a * t.cos() - x).hypot(self.b * t.sin() - y), 0.0, TAU, 96)
+                    minimize(|t| hypot(self.a * t.cos() - x, self.b * t.sin() - y), 0.0, TAU, 96)
                 };
                 match self.arc {
                     Some((s, w)) if !self.has(t) => {
@@ -155,14 +155,14 @@ impl Conic {
                 // Distance² has derivative 4f²t³ + (8f² − 4fx)·t − 4fy (over a constant).
                 let f = self.a;
                 let k = (x.abs() / f).sqrt() + (y / f).abs() + 2.0;
-                minimize(|t| (f * t * t - x).hypot(2.0 * f * t - y), -k, k, 200)
+                minimize(|t| hypot(f * t * t - x, 2.0 * f * t - y), -k, k, 200)
             }
             ConicKind::Hyperbola => {
                 let s = if x < 0.0 { -1.0 } else { 1.0 };
                 let k = ((x / self.a).abs() + (y / self.b).abs() + 2.0).ln() + 1.0;
                 let f = |e: f64| {
                     let w = s * e.exp();
-                    (0.5 * self.a * (w + 1.0 / w) - x).hypot(0.5 * self.b * (w - 1.0 / w) - y)
+                    hypot(0.5 * self.a * (w + 1.0 / w) - x, 0.5 * self.b * (w - 1.0 / w) - y)
                 };
                 s * minimize(f, -k, k, 200).exp()
             }
@@ -208,7 +208,7 @@ impl Conic {
                 (self.c - major * f, self.c + major * f)
             }
             ConicKind::Hyperbola => {
-                let f = self.a.hypot(self.b);
+                let f = hypot(self.a, self.b);
                 (self.c - self.u * f, self.c + self.u * f)
             }
             ConicKind::Parabola => (self.c + self.u * self.a, self.c + self.u * self.a),

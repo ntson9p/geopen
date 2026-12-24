@@ -1261,7 +1261,7 @@ fn insphere(s: &Solid) -> Option<Value> {
             if !base.is_circle() || !parallel(*apex - base.c, base.n()) {
                 return None;
             }
-            let r = base.a * h / (base.a + base.a.hypot(h));
+            let r = base.a * h / (base.a + hypot(base.a, h));
             Some(Value::Sphere { c: base.c + (*apex - base.c) * (r / h), r })
         }
         Solid::Cylinder { base, h } => (base.is_circle()

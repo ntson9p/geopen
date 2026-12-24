@@ -44,6 +44,9 @@ impl Proj for View3 {
     fn at(&self, p: V3) -> P2 {
         self.project(p)
     }
+    fn window(&self) -> P2 {
+        [self.w, self.h]
+    }
     fn px(&self, p: V3) -> f64 {
         self.scale * self.zoom_at(p)
     }
@@ -348,7 +351,7 @@ impl View3 {
                     continue;
                 }
                 let (a, b) = (self.project(back), self.project(tip));
-                let l = (a[0] - b[0]).hypot(a[1] - b[1]);
+                let l = hypot(a[0] - b[0], a[1] - b[1]);
                 if l > 3.0 {
                     out.begin();
                     out.poly(&arrow(a, b, 0.6).0, true);
@@ -804,7 +807,7 @@ impl View3 {
 
     fn screen_dist(&self, p: V3, s: P2) -> f64 {
         let q = self.project(p);
-        (q[0] - s[0]).hypot(q[1] - s[1])
+        hypot(q[0] - s[0], q[1] - s[1])
     }
 
     /// Objects at a screen position, best match first.

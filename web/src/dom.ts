@@ -16,9 +16,9 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = 
   return e;
 }
 
-/** `A_{1}` as text with a subscript. */
+/** Names and definitions with subscripts: `A_12` */
 export function rich(s: string): Node[] {
-  return s.split(/_\{([^}]*)\}/).map((p, i) => (i % 2 ? h("sub", {}, p) : document.createTextNode(p)));
+  return s.split(/_([\p{L}\p{N}]+)/u).map((p, i) => (i % 2 ? h("sub", {}, p) : document.createTextNode(p)));
 }
 
 export function saveFile(name: string, data: Blob): void {
