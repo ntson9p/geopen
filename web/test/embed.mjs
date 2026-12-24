@@ -244,7 +244,15 @@ test("figures below the window are there when the page is printed", async (t) =>
   });
   eq(await ink(), 0);
   await t.p.evaluate(() => dispatchEvent(new Event("beforeprint")));
-  ok((await ink()) > 100, "drawn");
+  const now = await ink();
+  if (now <= 100) {
+    await t.p.waitForTimeout(700);
+    const more = await t.p.evaluate(() => {
+      const g = document.querySelector("geo-pen"), c = g.shadowRoot.querySelector("canvas");
+      return [c.width, c.height, c.clientWidth, c.clientHeight, g.objects.length, devicePixelRatio, scrollY];
+    });
+    ok(false, `drawn: ${now} dark pixels, ${await ink()} later, ${more}`);
+  }
 }, { html: `<!doctype html><script type="module" src="geopen.js"></script><div style="height:4000px"></div><geo-pen view="2d" style="width:500px;height:260px">${TWO}</geo-pen>` });
 
 test("gallery", async (t) => {
