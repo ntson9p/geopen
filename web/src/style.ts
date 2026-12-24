@@ -3,7 +3,7 @@ export const CSS = `
   display: block; position: relative; height: 480px; min-width: 0; contain: layout paint; container-type: inline-size;
   --bg: #fff; --bar: #f7f8fa; --ink: #1f2733; --soft: #5b6675; --line: #d9dee5; --hover: #e9edf3; --on: #dbe8fd; --accent: #1a66d6; --bad: #b3261e;
   color: var(--ink); background: var(--bg); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  -webkit-text-size-adjust: 100%; text-align: left; letter-spacing: normal; color-scheme: light;
+  -webkit-text-size-adjust: 100%; text-align: left; letter-spacing: normal; direction: ltr; text-transform: none; text-indent: 0; white-space: normal; word-spacing: normal; text-shadow: none; contain-intrinsic-inline-size: 640px; max-width: 100%; color-scheme: light;
 }
 :host([hidden]) { display: none; }
 :host(.dark) {
@@ -62,7 +62,7 @@ svg text { fill: currentColor; font-weight: 600; font-family: inherit; }
 .cmd input { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .cmd input:focus { border-color: var(--accent); outline: none; }
 .err { color: var(--bad); padding: 4px 6px 0; } .err:empty { display: none; }
-.sugg { position: absolute; left: 6px; right: 6px; bottom: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px #0003; max-height: 220px; overflow: auto; }
+.sugg { position: absolute; z-index: 4; left: 6px; right: 6px; bottom: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px #0003; max-height: 220px; overflow: auto; }
 .sugg button { display: block; width: 100%; text-align: left; padding: 7px 10px; border-radius: 0; }
 .sugg button.hot, .sugg button:hover { background: var(--hover); }
 .sugg small { color: var(--soft); }
@@ -100,7 +100,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
 .colors label { background: conic-gradient(red, #ff0, lime, cyan, blue, #f0f, red); } .colors input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
 .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .seg button { flex: 1; min-height: 32px; border-radius: 0; padding: 0 6px; } .seg button[aria-checked=true] { background: var(--on); }
-.ask { left: 50%; top: 24%; transform: translateX(-50%); width: min(320px, calc(100% - 24px)); padding: 16px; display: grid; gap: 10px; }
+.ask { inset: 0; margin: auto; height: fit-content; width: min(320px, calc(100% - 24px)); padding: 16px; display: grid; gap: 10px; }
 .ask label { font-weight: 600; } .ask small { color: var(--soft); }
 .acts { display: flex; justify-content: flex-end; gap: 8px; }
 .btn { padding: 8px 16px; border: 1px solid var(--line); min-height: 36px; } .btn:hover { background: var(--hover); }
