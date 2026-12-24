@@ -1,0 +1,29 @@
+# WebKit on an ARM Mac, whose graphics differ from the Intel Mac of the CI. These machines are often busy, so this is
+# started by hand (Actions, "WebKit on ARM", Run workflow) or by a change of this file.
+name: WebKit on ARM
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/mac-arm.yml]
+permissions:
+  contents: read
+
+jobs:
+  webkit:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add wasm32-unknown-unknown
+      - run: |
+          curl -sSfL https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-aarch64-apple-darwin.tar.gz | tar xz
+          echo "$PWD/wasm-bindgen-0.2.130-aarch64-apple-darwin" >> "$GITHUB_PATH"
+      - run: npm ci && npm run build && npx playwright install webkit
+        working-directory: web
+      - run: for i in 1 2 3 4 5 6; do node test/run.mjs printed; done; npm test
+        working-directory: web
+        env:
+          BROWSER: webkit
