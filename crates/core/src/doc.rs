@@ -1,0 +1,1205 @@
+//! The construction: a dependency graph of objects in topological order.
+
+use std::sync::Arc;
+
+use crate::expr::*;
+use crate::json::{Json, ObjW};
+use crate::math::*;
+use crate::ops::*;
+use crate::value::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Label {
+    None,
+    Name,
+    Value,
+    NameValue,
+    Caption,
+}
+
+impl Label {
+    const ALL: [(Label, &'static str); 5] = [
+        (Label::None, "none"),
+        (Label::Name, "name"),
+        (Label::Value, "value"),
+        (Label::NameValue, "both"),
+        (Label::Caption, "caption"),
+    ];
+    pub fn key(self) -> &'static str {
+        Label::ALL.iter().find(|x| x.0 == self).map_or("none", |x| x.1)
+    }
+    pub fn from_key(s: &str) -> Option<Label> {
+        Label::ALL.iter().find(|x| x.1 == s).map(|x| x.0)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Style {
+    pub color: u32,
+    /// Opacity of filled areas, 0 to 1
+    pub fill: f32,
+    pub width: f32,
+    pub size: f32,
+    /// 0 solid, 1 dashed, 2 dotted
+    pub dash: u8,
+    pub visible: bool,
+    pub label: Label,
+    pub off: [f32; 2],
+    pub caption: String,
+    /// Not movable with the pointer
+    pub fixed: bool,
+    /// Equal-length or equal-angle marks
+    pub ticks: u8,
+    pub trace: bool,
+    /// Slider range and step for free numbers
+    pub range: [f64; 3],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Node {
+    pub id: Id,
+    pub name: String,
+    pub op: Op,
+    pub kind: Kind,
+    pub args: Vec<Expr>,
+    /// Coordinates of free objects, or the position on a path
+    pub st: [f64; 3],
+    /// Literal parts of a text; the arguments go in between
+    pub lits: Vec<String>,
+    pub style: Style,
+    /// Solid or polygon this vertex, edge or face was created with
+    pub owner: Option<Id>,
+    deps: Vec<Id>,
+}
+
+impl Node {
+    pub fn deps(&self) -> &[Id] {
+        &self.deps
+    }
+    pub fn is_free(&self) -> bool {
+        self.op == Op::Free
+    }
+    /// Can the pointer move it directly?
+    pub fn is_movable(&self) -> bool {
+        matches!(self.op, Op::Free | Op::PointOn | Op::PointIn) && !self.style.fixed
+    }
+}
+
+/// The built-in axes and the drawing plane. They cannot be changed or deleted.
+pub const AXIS_X: Id = 0;
+pub const AXIS_Y: Id = 1;
+pub const AXIS_Z: Id = 2;
+pub const PLANE_XY: Id = 3;
+pub const FIRST_ID: Id = 4;
+
+const NONE: u32 = u32::MAX;
+
+#[derive(Clone, Default)]
+pub struct Doc {
+    nodes: Vec<Arc<Node>>,
+    vals: Vec<Value>,
+    /// Position of each id in `nodes`
+    pos: Vec<u32>,
+}
+
+pub type Snapshot = Vec<Arc<Node>>;
+
+impl Scope for Doc {
+    fn lookup(&self, name: &str) -> Option<Id> {
+        self.nodes.iter().find(|n| n.name == name).map(|n| n.id)
+    }
+    fn kind(&self, id: Id) -> Kind {
+        self.get(id).map_or(Kind::Num, |n| n.kind)
+    }
+    fn value(&self, id: Id) -> &Value {
+        self.pos.get(id as usize).and_then(|&i| self.vals.get(i as usize)).unwrap_or(&Value::Undef)
+    }
+    fn name(&self, id: Id) -> &str {
+        self.get(id).map_or("?", |n| &n.name)
+    }
+}
+
+/// Everything needed to create an object except its name.
+pub struct Def {
+    pub op: Op,
+    pub kind: Kind,
+    pub args: Vec<Expr>,
+    pub st: [f64; 3],
+    pub lits: Vec<String>,
+}
+
+impl Def {
+    pub fn new(op: Op, kind: Kind, args: Vec<Expr>) -> Def {
+        Def { op, kind, args, st: [0.0; 3], lits: vec![] }
+    }
+    pub fn free(kind: Kind, st: [f64; 3]) -> Def {
+        Def { op: Op::Free, kind, args: vec![], st, lits: vec![] }
+    }
+    pub fn point(p: V3) -> Def {
+        Def::free(Kind::Point, [p.x, p.y, p.z])
+    }
+}
+
+/// Command call on objects with the right kinds; `None` if no command form fits.
+pub fn call(doc: &Doc, name: &str, args: Vec<Expr>) -> Option<Def> {
+    let kinds: Vec<Kind> = args.iter().map(|a| a.kind(doc).ok()).collect::<Option<_>>()?;
+    let (op, out, _) = find_cmd(name, &kinds)?;
+    Some(Def::new(op, resolve_kind(op, out, &kinds), args))
+}
+
+const BLUE: u32 = 0x1565c0;
+const DARK: u32 = 0x37474f;
+const GREEN: u32 = 0x2e7d32;
+const RED: u32 = 0xc62828;
+const PURPLE: u32 = 0x6a1b9a;
+const ORANGE: u32 = 0xb35c00;
+
+pub fn default_style(op: Op, kind: Kind) -> Style {
+    let movable = matches!(op, Op::Free | Op::PointOn | Op::PointIn);
+    let color = match kind {
+        Kind::Point if op == Op::Free => BLUE,
+        Kind::Point if movable => 0x0288a8,
+        Kind::Point => DARK,
+        Kind::Angle => GREEN,
+        Kind::Polygon | Kind::Curve => ORANGE,
+        Kind::Plane => 0x00838f,
+        Kind::Sphere | Kind::Solid => PURPLE,
+        Kind::Vector => RED,
+        _ => DARK,
+    };
+    let fill = match kind {
+        Kind::Polygon | Kind::Angle | Kind::Solid => 0.15,
+        Kind::Sphere | Kind::Plane => 0.12,
+        Kind::Curve if op != Op::Locus => 0.3,
+        Kind::Arc if matches!(op, Op::Sector | Op::Sector3) => 0.15,
+        _ => 0.0,
+    };
+    Style {
+        color,
+        fill,
+        width: 2.0,
+        size: if movable { 5.0 } else { 4.0 },
+        dash: 0,
+        visible: true,
+        label: match kind {
+            Kind::Point => Label::Name,
+            Kind::Num => Label::NameValue,
+            Kind::Angle => Label::Value,
+            Kind::Text => Label::Value,
+            _ => Label::None,
+        },
+        off: [0.0, 0.0],
+        caption: String::new(),
+        fixed: false,
+        ticks: 0,
+        trace: false,
+        range: if kind == Kind::Angle { [0.0, TAU, PI / 180.0] } else { [-5.0, 5.0, 0.1] },
+    }
+}
+
+impl Doc {
+    pub fn new() -> Doc {
+        let mut d = Doc::default();
+        for (id, name, op, kind) in [
+            (AXIS_X, "xAxis", Op::AxisX, Kind::Line),
+            (AXIS_Y, "yAxis", Op::AxisY, Kind::Line),
+            (AXIS_Z, "zAxis", Op::AxisZ, Kind::Line),
+            (PLANE_XY, "xOyPlane", Op::PlaneXY, Kind::Plane),
+        ] {
+            let node = d.node(id, name.into(), Def::new(op, kind, vec![]));
+            d.nodes.push(Arc::new(node));
+        }
+        d.rebuild();
+        d
+    }
+
+    fn node(&self, id: Id, name: String, def: Def) -> Node {
+        let mut deps = vec![];
+        def.args.iter().for_each(|a| a.deps(&mut deps));
+        Node {
+            id,
+            name,
+            op: def.op,
+            kind: def.kind,
+            style: default_style(def.op, def.kind),
+            args: def.args,
+            st: def.st,
+            lits: def.lits,
+            owner: None,
+            deps,
+        }
+    }
+
+    /// Restores positions and values after the node list changed.
+    fn rebuild(&mut self) {
+        self.pos.clear();
+        for (i, n) in self.nodes.iter().enumerate() {
+            let id = n.id as usize;
+            if self.pos.len() <= id {
+                self.pos.resize(id + 1, NONE);
+            }
+            self.pos[id] = i as u32;
+        }
+        self.vals = vec![Value::Undef; self.nodes.len()];
+        for i in 0..self.nodes.len() {
+            self.vals[i] = self.compute(i);
+        }
+    }
+
+    fn index(&self, id: Id) -> Option<usize> {
+        self.pos.get(id as usize).filter(|&&i| i != NONE).map(|&i| i as usize)
+    }
+    pub fn get(&self, id: Id) -> Option<&Node> {
+        self.index(id).map(|i| &*self.nodes[i])
+    }
+    fn get_mut(&mut self, id: Id) -> Option<&mut Node> {
+        let i = self.index(id)?;
+        Some(Arc::make_mut(&mut self.nodes[i]))
+    }
+    pub fn value(&self, id: Id) -> &Value {
+        Scope::value(self, id)
+    }
+    pub fn find(&self, name: &str) -> Option<Id> {
+        self.lookup(name)
+    }
+    /// User objects with their values, in creation order.
+    pub fn iter(&self) -> impl Iterator<Item = (&Node, &Value)> {
+        self.nodes.iter().map(|n| &**n).zip(&self.vals).filter(|(n, _)| n.id >= FIRST_ID)
+    }
+    pub fn len(&self) -> usize {
+        self.nodes.len() - FIRST_ID as usize
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        self.nodes.clone()
+    }
+    pub fn restore(&mut self, s: &Snapshot) {
+        self.nodes.clone_from(s);
+        self.rebuild();
+    }
+
+    // -------------------------------------------------------------------- evaluation
+
+    fn compute(&self, i: usize) -> Value {
+        let n = &self.nodes[i];
+        match n.op {
+            Op::Free => match n.kind {
+                Kind::Num => Value::num(n.st[0]),
+                Kind::Angle => Value::Num(Num { v: n.st[0], unit: Unit::Angle, at: None }),
+                Kind::Text => Value::Text { s: self.text(n), at: v3(n.st[0], n.st[1], n.st[2]) },
+                _ => Value::Point(v3(n.st[0], n.st[1], n.st[2])),
+            },
+            Op::Expr => match n.args.first() {
+                Some(e) if e.has_vars() => same_kind(e.solve(self), n.kind),
+                Some(e) => e.eval(self),
+                None => Value::Undef,
+            },
+            Op::Locus => self.locus(n).unwrap_or(Value::Undef),
+            op => {
+                let a: Vec<Value> = n.args.iter().map(|e| e.eval(self)).collect();
+                same_kind(eval(op, &a, n.st), n.kind)
+            }
+        }
+    }
+
+    fn text(&self, n: &Node) -> String {
+        let mut s = String::new();
+        for (i, l) in n.lits.iter().enumerate() {
+            s.push_str(l);
+            if let Some(e) = n.args.get(i) {
+                s.push_str(&crate::show::value(&e.eval(self), 2));
+            }
+        }
+        s
+    }
+
+    /// Recomputes the objects that depend on `ids`, each once.
+    pub fn update(&mut self, ids: &[Id]) {
+        let mut dirty = vec![false; self.pos.len()];
+        let mut from = usize::MAX;
+        for &id in ids {
+            if let Some(i) = self.index(id) {
+                dirty[id as usize] = true;
+                from = from.min(i);
+            }
+        }
+        for i in from.min(self.nodes.len())..self.nodes.len() {
+            let n = &self.nodes[i];
+            if dirty[n.id as usize] || n.deps.iter().any(|&d| dirty[d as usize]) {
+                dirty[n.id as usize] = true;
+                self.vals[i] = self.compute(i);
+            }
+        }
+    }
+
+    /// Every position of `args[0]` while the point `args[1]` runs along its path.
+    fn locus(&self, n: &Node) -> Option<Value> {
+        let (Expr::Ref(q), Expr::Ref(p)) = (n.args.first()?, n.args.get(1)?) else { return None };
+        let mover = self.get(*p)?;
+        // A number runs through its slider range, a point along its path.
+        let slider = mover.op == Op::Free && matches!(mover.kind, Kind::Num | Kind::Angle);
+        if mover.op != Op::PointOn && !slider {
+            return None;
+        }
+        let path = if slider { self.value(*p).clone() } else { mover.args.first()?.eval(self) };
+        let (a, b): (f64, f64) = match &path {
+            Value::Num(_) => (mover.style.range[0], mover.style.range[1]),
+            Value::Line(l) => match l.ext {
+                Extent::Segment => (0.0, 1.0),
+                Extent::Ray => (0.0, 0.5),
+                Extent::Line => (-0.5, 0.5),
+            },
+            Value::Conic(c) => match (c.kind, c.arc) {
+                (_, Some(_)) => (0.0, 1.0),
+                (ConicKind::Ellipse, _) => (0.0, TAU),
+                (ConicKind::Parabola, _) => (-0.5, 0.5),
+                (ConicKind::Hyperbola, _) => (-0.5, 1.5),
+            },
+            Value::Polygon(v) => (0.0, v.len() as f64),
+            Value::Curve { .. } => (0.0, 1.0),
+            _ => return None,
+        };
+        // Unbounded paths are walked through a tangent map that covers the whole line.
+        let unbounded = |s: f64| {
+            let scale = match &path {
+                Value::Line(l) => 10.0 / l.d.len().max(1e-9),
+                Value::Conic(c) => 2.0 + (10.0 / c.a).sqrt(),
+                _ => 1.0,
+            };
+            scale * (PI * s.clamp(-0.4999, 0.4999)).tan()
+        };
+        let pos = |s: f64| match &path {
+            Value::Line(l) if l.ext != Extent::Segment => unbounded(s),
+            Value::Conic(c) if c.kind == ConicKind::Parabola => unbounded(s),
+            Value::Conic(c) if c.kind == ConicKind::Hyperbola => {
+                let (k, sign) = if s < 0.5 { (s, 1.0) } else { (s - 1.0, -1.0) };
+                sign * (8.0 * k).exp()
+            }
+            _ => s,
+        };
+
+        // Objects between the moving point and the traced one.
+        let (ip, iq) = (self.index(*p)?, self.index(*q)?);
+        let mut from_p = vec![false; self.pos.len()];
+        from_p[*p as usize] = true;
+        let mut chain: Vec<usize> = vec![];
+        for i in ip + 1..=iq.max(ip) {
+            let m = &self.nodes[i];
+            if m.deps.iter().any(|&d| from_p[d as usize]) {
+                from_p[m.id as usize] = true;
+                chain.push(i);
+            }
+        }
+        let mut need = vec![false; self.pos.len()];
+        need[*q as usize] = true;
+        for &i in chain.iter().rev() {
+            let m = &self.nodes[i];
+            if need[m.id as usize] {
+                m.deps.iter().for_each(|&d| need[d as usize] = true);
+            }
+        }
+        chain.retain(|&i| need[self.nodes[i].id as usize]);
+        if !from_p[*q as usize] || chain.iter().any(|&i| self.nodes[i].op == Op::Locus) {
+            return None;
+        }
+
+        // The same graph with other values.
+        let mut work = Doc { nodes: self.nodes.clone(), vals: self.vals.clone(), pos: self.pos.clone() };
+        let mut at = |s: f64| -> Option<V3> {
+            work.vals[ip] = match &path {
+                Value::Num(n) => Value::Num(Num { v: s, ..*n }),
+                _ => place(&path, false, [pos(s), 0.0, 0.0]).map_or(Value::Undef, Value::Point),
+            };
+            for &i in &chain {
+                work.vals[i] = work.compute(i);
+            }
+            if let Value::Point(p) = work.vals[iq] { Some(p) } else { None }
+        };
+
+        const N: usize = 240;
+        let samples: Vec<(f64, Option<V3>)> = (0..=N)
+            .map(|i| {
+                let s = a + (b - a) * i as f64 / N as f64;
+                (s, at(s))
+            })
+            .collect();
+        let mut steps: Vec<f64> =
+            samples.windows(2).filter_map(|w| Some(w[0].1?.dist(w[1].1?))).collect();
+        steps.sort_by(f64::total_cmp);
+        let typical = steps.get(steps.len() / 2).copied().unwrap_or(0.0).max(1e-9);
+        let mut runs: Vec<Vec<V3>> = vec![];
+        let mut run: Vec<V3> = vec![];
+        for w in samples.windows(2) {
+            if let Some(p) = w[0].1
+                && run.is_empty()
+            {
+                run.push(p);
+            }
+            let broken = refine(&mut at, w[0], w[1], typical, 0, &mut run, &mut runs);
+            if broken && !run.is_empty() {
+                runs.push(std::mem::take(&mut run));
+            }
+        }
+        if !run.is_empty() {
+            runs.push(run);
+        }
+        runs.retain(|r| r.len() > 1);
+        (!runs.is_empty()).then_some(Value::Curve { runs, closed: false })
+    }
+
+    // -------------------------------------------------------------------- editing
+
+    fn next_id(&self) -> Id {
+        self.pos.len() as Id
+    }
+
+    /// Adds an object. A missing or taken name is replaced by a free one.
+    pub fn add(&mut self, name: Option<String>, def: Def) -> Id {
+        let id = self.next_id();
+        let name = name
+            .filter(|n| valid_name(n) && self.lookup(n).is_none())
+            .unwrap_or_else(|| self.auto_name(&def));
+        let node = self.node(id, name, def);
+        debug_assert!(node.deps.iter().all(|&d| self.index(d).is_some()));
+        self.pos.push(self.nodes.len() as u32);
+        self.nodes.push(Arc::new(node));
+        self.vals.push(Value::Undef);
+        let i = self.nodes.len() - 1;
+        self.vals[i] = self.compute(i);
+        id
+    }
+
+    pub fn auto_name(&self, def: &Def) -> String {
+        // Images are called A', A'' …
+        if let (Op::MirrorL | Op::MirrorP | Op::MirrorPl | Op::Invert | Op::Rotate | Op::RotateAxis | Op::Translate
+            | Op::Translate2 | Op::Dilate, Some(Expr::Ref(i))) = (def.op, def.args.first())
+        {
+            let mut n = self.name(*i).to_string();
+            for _ in 0..4 {
+                n.push('\'');
+                if self.lookup(&n).is_none() {
+                    return n;
+                }
+            }
+        }
+        let letters: &[&str] = match def.kind {
+            Kind::Point => &[
+                "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T",
+                "U", "V", "W", "X", "Y", "Z",
+            ],
+            Kind::Circle | Kind::Arc | Kind::Conic => &["c", "d", "k", "p", "q", "r", "s", "t"],
+            Kind::Vector => &["u", "v", "w"],
+            Kind::Plane => &["p", "q", "r", "s"],
+            Kind::Angle => &["α", "β", "γ", "δ", "ε", "ζ", "η", "θ", "ι", "κ", "λ", "μ", "ν", "ρ", "σ", "τ", "φ", "χ", "ψ", "ω"],
+            Kind::Num => &["a", "b", "c", "d", "k", "m", "n"],
+            Kind::Polygon if def.op == Op::Face => &["face"],
+            Kind::Polygon => &["poly"],
+            Kind::Segment if def.op == Op::Edge => &["edge"],
+            Kind::Sphere => &["sphere"],
+            Kind::Solid => match def.op {
+                Op::Prism | Op::PrismH => &["prism"],
+                Op::Pyramid | Op::PyramidH => &["pyramid"],
+                Op::Cube => &["cube"],
+                Op::Tetra => &["tetra"],
+                Op::Octa => &["octa"],
+                Op::Cone | Op::ConeH | Op::ConeR => &["cone"],
+                Op::Cylinder | Op::CylinderH | Op::CylinderR => &["cylinder"],
+                _ => &["solid"],
+            },
+            Kind::Curve => {
+                if def.op == Op::Locus { &["loc"] } else { &["section"] }
+            }
+            Kind::Text => &["text"],
+            _ => &["f", "g", "h", "i", "j", "l", "m", "n"],
+        };
+        let long = letters.len() == 1;
+        for i in 0u32.. {
+            for l in letters {
+                let n = match i {
+                    0 if long => continue,
+                    0 => l.to_string(),
+                    _ if long => format!("{l}{i}"),
+                    _ => format!("{l}_{{{i}}}"),
+                };
+                if self.lookup(&n).is_none() {
+                    return n;
+                }
+            }
+        }
+        unreachable!("there are more numbers than objects")
+    }
+
+    /// Reads a definition such as `Circle(A, 3)`. A missing solution index gives all of them.
+    pub fn read(&self, src: &str) -> Result<(Option<String>, Vec<Def>), Error> {
+        let (name, mut stmt) = parse(src, self)?;
+        // Inside of other commands `Intersect(f, c)` means the first solution.
+        match &mut stmt {
+            Stmt::Expr(Expr::Cmd(_, _, v)) => v.iter_mut().for_each(|e| e.first_solution(self)),
+            Stmt::Expr(e) => e.first_solution(self),
+            Stmt::Equation(l, r) => [l, r].into_iter().for_each(|e| e.first_solution(self)),
+            Stmt::Text(_) => {}
+        }
+        let def = match stmt {
+            Stmt::Text(t) => {
+                let (lits, args) = parse_text(&t, self);
+                Def { op: Op::Free, kind: Kind::Text, args, st: [0.0; 3], lits }
+            }
+            Stmt::Equation(l, r) => {
+                let e = Expr::Bin('-', Box::new(l), Box::new(r));
+                e.kind(self)?;
+                let kind = match e.solve(self) {
+                    Value::Line(_) => Kind::Line,
+                    Value::Plane(_) => Kind::Plane,
+                    Value::Conic(c) if c.is_circle() => Kind::Circle,
+                    Value::Conic(_) => Kind::Conic,
+                    Value::Sphere { .. } => Kind::Sphere,
+                    _ => return err("equation", src),
+                };
+                Def::new(Op::Expr, kind, vec![e])
+            }
+            Stmt::Expr(e) => {
+                let kind = e.kind(self)?;
+                match e {
+                    Expr::Num(v) => Def::free(Kind::Num, [v, 0.0, 0.0]),
+                    Expr::Deg(v) if matches!(*v, Expr::Num(_)) => {
+                        let Expr::Num(v) = *v else { return err("syntax", src) };
+                        Def::free(Kind::Angle, [v * PI / 180.0, 0.0, 0.0])
+                    }
+                    Expr::Tuple(v) if v.iter().all(|x| matches!(x, Expr::Num(_))) => {
+                        let g = |i: usize| if let Some(Expr::Num(x)) = v.get(i) { *x } else { 0.0 };
+                        Def::free(Kind::Point, [g(0), g(1), g(2)])
+                    }
+                    Expr::Cmd(op, _, args) => {
+                        let kinds: Vec<Kind> = args.iter().map(|a| a.kind(self)).collect::<Result<_, _>>()?;
+                        if find_cmd(cmd_name(op), &kinds).is_some_and(|c| c.2) {
+                            let a: Vec<Value> = args.iter().map(|e| e.eval(self)).collect();
+                            let k = count(op, &a).min(crate::geo::MAX_SLOTS);
+                            if k == 0 {
+                                return err("empty", src);
+                            }
+                            let defs = (1..=k)
+                                .map(|i| {
+                                    let mut args = args.clone();
+                                    args.push(Expr::Num(i as f64));
+                                    Def::new(op, kind, args)
+                                })
+                                .collect();
+                            return Ok((name, defs));
+                        }
+                        let mut d = Def::new(op, kind, args);
+                        if matches!(op, Op::PointOn | Op::PointIn) {
+                            // Start somewhere sensible instead of at parameter zero of nothing.
+                            let x = d.args[0].eval(self);
+                            d.st = project(&x, op == Op::PointIn, middle(&x)).unwrap_or([0.0; 3]);
+                        }
+                        d
+                    }
+                    Expr::Ref(_) if kind != Kind::Num && kind != Kind::Point && kind != Kind::Angle => {
+                        return err("copy", src);
+                    }
+                    e => Def::new(Op::Expr, kind, vec![e]),
+                }
+            }
+        };
+        Ok((name, vec![def]))
+    }
+
+    /// Runs one line of input and returns the new objects.
+    pub fn define(&mut self, src: &str) -> Result<Vec<Id>, Error> {
+        let (name, defs) = self.read(src)?;
+        if let Some(n) = &name {
+            if !valid_name(n) {
+                return err("name", n.clone());
+            }
+            if let Some(id) = self.lookup(n) {
+                self.replace(id, defs, src)?;
+                return Ok(vec![id]);
+            }
+        }
+        let many = defs.len() > 1;
+        Ok(defs
+            .into_iter()
+            .enumerate()
+            .map(|(i, d)| {
+                let n = name.as_ref().map(|n| if many { format!("{n}_{{{}}}", i + 1) } else { n.clone() });
+                self.add(n, d)
+            })
+            .collect())
+    }
+
+    /// Changes the definition of an object and keeps its name, look and dependents.
+    pub fn redefine(&mut self, id: Id, src: &str) -> Result<(), Error> {
+        let (_, defs) = self.read(src)?;
+        self.replace(id, defs, src)
+    }
+
+    fn replace(&mut self, id: Id, mut defs: Vec<Def>, src: &str) -> Result<(), Error> {
+        let Some(old) = self.get(id).filter(|_| id >= FIRST_ID).cloned() else {
+            return err("unknown", src);
+        };
+        if defs.is_empty() {
+            return err("empty", src);
+        }
+        let def = defs.swap_remove(0);
+        let mut node = self.node(id, old.name.clone(), def);
+        let below = self.dependents(id);
+        if node.deps.iter().any(|d| *d == id || below.contains(d)) {
+            return err("circular", old.name);
+        }
+        if node.kind != old.kind && !below.is_empty() {
+            return err("kind", old.name);
+        }
+        let std = (default_style(old.op, old.kind), default_style(node.op, node.kind));
+        let keep = |a: u32, b: u32, n: u32| if a == b { n } else { a };
+        let color = keep(old.style.color, std.0.color, std.1.color);
+        node.style = if node.kind == old.kind {
+            Style { color, size: if old.style.size == std.0.size { std.1.size } else { old.style.size }, ..old.style.clone() }
+        } else {
+            Style { color, ..std.1 }
+        };
+        if node.kind == Kind::Text {
+            node.st = old.st;
+        }
+        let i = self.index(id).unwrap_or(0);
+        self.nodes[i] = Arc::new(node);
+        self.sort();
+        self.rebuild();
+        Ok(())
+    }
+
+    /// Stable topological order: objects come after everything they use.
+    fn sort(&mut self) {
+        let nodes = std::mem::take(&mut self.nodes);
+        let mut done = vec![false; self.pos.len()];
+        let mut rest: Vec<Arc<Node>> = nodes;
+        while !rest.is_empty() {
+            let before = rest.len();
+            let mut later = vec![];
+            for n in rest {
+                if n.deps.iter().all(|&d| done.get(d as usize) == Some(&true)) {
+                    done[n.id as usize] = true;
+                    self.nodes.push(n);
+                } else {
+                    later.push(n);
+                }
+            }
+            rest = later;
+            if rest.len() == before {
+                break; // cannot happen: cycles are refused before
+            }
+        }
+    }
+
+    /// Everything that depends on `id`, directly or not.
+    pub fn dependents(&self, id: Id) -> Vec<Id> {
+        let mut out = vec![id];
+        for n in &self.nodes {
+            if n.id != id && n.deps.iter().any(|d| out.contains(d)) {
+                out.push(n.id);
+            }
+        }
+        out.remove(0);
+        out
+    }
+
+    /// Deletes objects together with everything that depends on them.
+    pub fn delete(&mut self, ids: &[Id]) {
+        let mut gone = vec![false; self.pos.len()];
+        for &id in ids {
+            if id >= FIRST_ID
+                && let Some(g) = gone.get_mut(id as usize)
+            {
+                *g = true;
+            }
+        }
+        for n in &self.nodes {
+            if n.deps.iter().any(|&d| gone[d as usize]) {
+                gone[n.id as usize] = true;
+            }
+        }
+        self.nodes.retain(|n| !gone[n.id as usize]);
+        self.rebuild();
+        self.pos.resize(gone.len(), NONE); // ids are never used twice
+    }
+
+    pub fn rename(&mut self, id: Id, name: &str) -> Result<(), Error> {
+        let name = name.trim();
+        if !valid_name(name) {
+            return err("name", name);
+        }
+        match self.lookup(name) {
+            Some(i) if i == id => return Ok(()),
+            Some(_) => return err("taken", name),
+            None => {}
+        }
+        match self.get_mut(id) {
+            Some(n) if id >= FIRST_ID => n.name = name.into(),
+            _ => return err("unknown", name),
+        }
+        Ok(())
+    }
+
+    pub fn set_style(&mut self, id: Id, f: impl FnOnce(&mut Style)) {
+        if id >= FIRST_ID
+            && let Some(n) = self.get_mut(id)
+        {
+            f(&mut n.style);
+        }
+    }
+    pub fn set_owner(&mut self, id: Id, owner: Id) {
+        if let Some(n) = self.get_mut(id) {
+            n.owner = Some(owner);
+        }
+    }
+    pub fn set_state(&mut self, id: Id, st: [f64; 3]) {
+        if st.iter().all(|v| v.is_finite())
+            && let Some(n) = self.get_mut(id)
+        {
+            n.st = st;
+        }
+    }
+
+    /// Moves a free point or a point on an object as close to `p` as it can get.
+    /// The caller runs [`Doc::update`] afterwards.
+    pub fn move_point(&mut self, id: Id, p: V3) -> bool {
+        let Some(n) = self.get(id).filter(|n| n.is_movable()) else { return false };
+        let st = match n.op {
+            Op::Free => Some([p.x, p.y, p.z]),
+            _ => project(&n.args[0].eval(self), n.op == Op::PointIn, p),
+        };
+        let Some(st) = st.filter(|s| s.iter().all(|v| v.is_finite())) else { return false };
+        self.set_state(id, st);
+        true
+    }
+
+    /// Definition text that [`Doc::read`] understands.
+    pub fn show_def(&self, n: &Node) -> String {
+        match (n.op, n.kind) {
+            (Op::Free, Kind::Num) => show_num(n.st[0]),
+            (Op::Free, Kind::Angle) => {
+                // Prefer a short number of degrees that means the same angle.
+                let d = n.st[0] * 180.0 / PI;
+                let r = (d * 1e9).round() / 1e9;
+                format!("{}°", show_num(if r * PI / 180.0 == n.st[0] || (r - d).abs() < 1e-12 * d.abs() { r } else { d }))
+            }
+            (Op::Free, Kind::Text) => {
+                let mut s = String::from("\"");
+                for (i, l) in n.lits.iter().enumerate() {
+                    s.push_str(&l.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"));
+                    if let Some(e) = n.args.get(i) {
+                        s.push_str(&format!("{{{}}}", e.show(self)));
+                    }
+                }
+                s + "\""
+            }
+            (Op::Free, _) => {
+                let [x, y, z] = n.st.map(show_num);
+                if n.st[2] == 0.0 { format!("({x}, {y})") } else { format!("({x}, {y}, {z})") }
+            }
+            (Op::Expr, _) => match n.args.first() {
+                // Equations were stored as left − right.
+                Some(Expr::Bin('-', l, r)) if n.args[0].has_vars() => format!("{} = {}", l.show(self), r.show(self)),
+                Some(e) => e.show(self),
+                None => String::new(),
+            },
+            _ => show_cmd(n.op, &n.args.iter().map(|e| e.show(self)).collect::<Vec<_>>().join(", ")),
+        }
+    }
+
+    // -------------------------------------------------------------------- files
+
+    pub fn write_objects(&self, out: &mut String) {
+        out.push('[');
+        let mut first = true;
+        for (n, _) in self.iter() {
+            if !std::mem::take(&mut first) {
+                out.push(',');
+            }
+            let mut o = ObjW::new(out);
+            o.str("name", &n.name).str("def", &self.show_def(n));
+            if matches!(n.op, Op::PointOn | Op::PointIn) || n.kind == Kind::Text && n.st != [0.0; 3] {
+                o.raw("at", &format!("[{},{},{}]", n.st[0], n.st[1], n.st[2]));
+            } else if n.op == Op::Free && n.kind == Kind::Angle {
+                // Radians, so that the file keeps every bit.
+                o.raw("at", &format!("[{},0,0]", n.st[0]));
+            }
+            if n.op == Op::Expr {
+                // The kind of an equation cannot change while it is loaded.
+                o.str("kind", n.kind.name());
+            }
+            if let Some(p) = n.owner.and_then(|p| self.get(p)) {
+                o.str("owner", &p.name);
+            }
+            write_style(&mut o, &n.style, &default_style(n.op, n.kind));
+            o.end();
+        }
+        out.push(']');
+    }
+
+    /// Loads objects. On any error nothing is returned, so a damaged file cannot
+    /// half-replace a construction.
+    pub fn read_objects(list: &[Json]) -> Result<Doc, Error> {
+        let mut d = Doc::new();
+        for o in list {
+            let (Some(name), Some(def)) = (o.str("name"), o.str("def")) else { return err("file", "name") };
+            if !valid_name(name) || d.lookup(name).is_some() {
+                return err("file", name);
+            }
+            let (_, mut defs) = d.read(def)?;
+            if defs.len() != 1 {
+                return err("file", name);
+            }
+            let mut def = defs.remove(0);
+            if let Some(a) = o.arr("at") {
+                let g = |i: usize| a.get(i).and_then(Json::as_f64).unwrap_or(0.0);
+                def.st = [g(0), g(1), g(2)];
+            }
+            let id = d.add(Some(name.into()), def);
+            let owner = o.str("owner").and_then(|n| d.lookup(n));
+            if let Some(n) = d.get_mut(id) {
+                n.owner = owner;
+                read_style(o, &mut n.style);
+            }
+        }
+        Ok(d)
+    }
+}
+
+fn write_style(o: &mut ObjW, s: &Style, d: &Style) {
+    if s.color != d.color {
+        o.str("color", &format!("#{:06x}", s.color));
+    }
+    for (k, v, w) in [("fill", s.fill, d.fill), ("width", s.width, d.width), ("size", s.size, d.size)] {
+        if v != w {
+            o.num(k, v as f64);
+        }
+    }
+    if s.dash != d.dash {
+        o.num("dash", s.dash as f64);
+    }
+    if !s.visible {
+        o.bool("visible", false);
+    }
+    if s.label != d.label {
+        o.str("label", s.label.key());
+    }
+    if s.off != d.off {
+        o.raw("offset", &format!("[{},{}]", s.off[0], s.off[1]));
+    }
+    if !s.caption.is_empty() {
+        o.str("caption", &s.caption);
+    }
+    if s.fixed {
+        o.bool("fixed", true);
+    }
+    if s.ticks != 0 {
+        o.num("ticks", s.ticks as f64);
+    }
+    if s.trace {
+        o.bool("trace", true);
+    }
+    if s.range != d.range {
+        o.raw("range", &format!("[{},{},{}]", s.range[0], s.range[1], s.range[2]));
+    }
+}
+
+/// Applies the style fields that are present and valid.
+pub fn read_style(o: &Json, s: &mut Style) {
+    if let Some(c) = o.str("color").and_then(|c| u32::from_str_radix(c.strip_prefix('#')?, 16).ok()) {
+        s.color = c & 0xffffff;
+    }
+    if let Some(v) = o.num("fill") {
+        s.fill = v.clamp(0.0, 1.0) as f32;
+    }
+    if let Some(v) = o.num("width") {
+        s.width = v.clamp(0.5, 20.0) as f32;
+    }
+    if let Some(v) = o.num("size") {
+        s.size = v.clamp(1.0, 30.0) as f32;
+    }
+    if let Some(v) = o.num("dash") {
+        s.dash = v.clamp(0.0, 2.0) as u8;
+    }
+    if let Some(v) = o.bool("visible") {
+        s.visible = v;
+    }
+    if let Some(v) = o.str("label").and_then(Label::from_key) {
+        s.label = v;
+    }
+    if let Some([x, y]) = o.arr("offset").map(|a| [0, 1].map(|i| a.get(i).and_then(Json::as_f64).unwrap_or(0.0))) {
+        s.off = [x.clamp(-2000.0, 2000.0) as f32, y.clamp(-2000.0, 2000.0) as f32];
+    }
+    if let Some(v) = o.str("caption") {
+        s.caption = v.chars().take(500).collect();
+    }
+    if let Some(v) = o.bool("fixed") {
+        s.fixed = v;
+    }
+    if let Some(v) = o.num("ticks") {
+        s.ticks = v.clamp(0.0, 3.0) as u8;
+    }
+    if let Some(v) = o.bool("trace") {
+        s.trace = v;
+    }
+    if let Some(a) = o.arr("range") {
+        let g = |i: usize| a.get(i).and_then(Json::as_f64).unwrap_or(f64::NAN);
+        let r = [g(0), g(1), g(2)];
+        if r[0] < r[1] && r[2] > 0.0 {
+            s.range = r;
+        }
+    }
+}
+
+/// A value that does not have the declared kind counts as undefined.
+fn same_kind(v: Value, k: Kind) -> Value {
+    let ok = match &v {
+        Value::Undef => true,
+        Value::Num(_) => matches!(k, Kind::Num | Kind::Angle),
+        Value::Angle(_) => k == Kind::Angle,
+        Value::Point(_) => k == Kind::Point,
+        Value::Vector { .. } => k == Kind::Vector,
+        Value::Line(l) => match l.ext {
+            Extent::Line => k == Kind::Line,
+            Extent::Ray => k == Kind::Ray,
+            Extent::Segment => k == Kind::Segment,
+        },
+        Value::Plane(_) => k == Kind::Plane,
+        // A section can be a circle or an ellipse as well as a polygon.
+        Value::Conic(_) => matches!(k, Kind::Circle | Kind::Arc | Kind::Conic | Kind::Curve),
+        Value::Polygon(_) => matches!(k, Kind::Polygon | Kind::Curve),
+        Value::Curve { .. } => k == Kind::Curve,
+        Value::Sphere { .. } => k == Kind::Sphere,
+        Value::Solid(_) => k == Kind::Solid,
+        Value::Text { .. } => k == Kind::Text,
+        Value::Bool(_) => false,
+    };
+    if ok { v } else { Value::Undef }
+}
+
+/// A representative point for placing new points on an object.
+fn middle(x: &Value) -> V3 {
+    match x {
+        Value::Line(l) => l.at(0.5),
+        Value::Conic(c) => c.arc.map_or(c.at(1.0), |(s, w)| c.at(s + w / 2.0)),
+        Value::Sphere { c, r } => *c + v3(1.0, 1.0, 1.0) * *r,
+        Value::Polygon(p) => p.iter().fold(ORIGIN, |s, &q| s + q) * (1.0 / p.len().max(1) as f64),
+        Value::Solid(s) => s.center() + X,
+        Value::Plane(p) => p.foot(ORIGIN),
+        _ => ORIGIN,
+    }
+}
+
+/// Adds points between two samples until the curve is smooth. Returns `true` at a jump.
+fn refine(
+    at: &mut dyn FnMut(f64) -> Option<V3>,
+    a: (f64, Option<V3>),
+    b: (f64, Option<V3>),
+    typical: f64,
+    depth: u32,
+    run: &mut Vec<V3>,
+    runs: &mut Vec<Vec<V3>>,
+) -> bool {
+    match (a.1, b.1) {
+        (Some(p), Some(q)) if p.dist(q) <= 1.5 * typical || depth >= 14 => {
+            // Still far apart after 14 halvings: the branch really jumps.
+            if p.dist(q) > 1.5 * typical {
+                return true;
+            }
+            run.push(q);
+            false
+        }
+        (None, None) => true,
+        _ if depth >= 14 => true,
+        _ => {
+            let m = 0.5 * (a.0 + b.0);
+            let mid = (m, at(m));
+            if refine(at, a, mid, typical, depth + 1, run, runs) && !run.is_empty() {
+                runs.push(std::mem::take(run));
+            }
+            if let Some(p) = mid.1
+                && run.is_empty()
+            {
+                run.push(p);
+            }
+            refine(at, mid, b, typical, depth + 1, run, runs)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc(lines: &[&str]) -> Doc {
+        let mut d = Doc::new();
+        for l in lines {
+            d.define(l).unwrap_or_else(|e| panic!("{l}: {e:?}"));
+        }
+        d
+    }
+    fn at(d: &Doc, n: &str) -> V3 {
+        match d.value(d.find(n).unwrap()) {
+            Value::Point(p) => *p,
+            v => panic!("{n} is {v:?}"),
+        }
+    }
+    fn num(d: &Doc, n: &str) -> f64 {
+        match d.value(d.find(n).unwrap()) {
+            Value::Num(p) => p.v,
+            Value::Angle(p) => p.v,
+            v => panic!("{n} is {v:?}"),
+        }
+    }
+    fn save(d: &Doc) -> String {
+        let mut s = String::new();
+        d.write_objects(&mut s);
+        s
+    }
+    fn load(s: &str) -> Doc {
+        let Some(Json::Arr(v)) = Json::parse(s) else { panic!("{s}") };
+        Doc::read_objects(&v).unwrap_or_else(|e| panic!("{e:?}\n{s}"))
+    }
+
+    const RICH: &[&str] = &[
+        "A = (0, 0)", "B = (4, 0)", "C = (1, 3)", "S = (1, 1, 4)", "r = 2", "φ = 30°",
+        "s = Segment(A, B)", "f = Line(B, C)", "t = Ray(A, C)", "u = Vector(A, C)", "c = Circle(A, B)",
+        "k = Circle(C, r + 1)", "I = Intersect(f, c)", "J = Intersect(c, k)", "M = Midpoint(A, B)",
+        "P = Point(c)", "Q = Point(f)", "poly = Polygon(A, B, C)", "a1 = Angle(B, A, C)", "R = Rotate(C, φ, A)",
+        "m = PerpendicularLine(C, s)", "el = Ellipse(A, B, C)", "h = Hyperbola(A, B, S)", "p = Plane(A, B, S)",
+        "py = Pyramid(poly, S)", "q = Plane(M, p)", "cut = Section(q, py)", "sp = Sphere(A, 3)", "cs = Section(q, sp)",
+        "cone = Cone(c, S)", "cyl = Cylinder(c, 3)", "V = Vertex(py)", "E1 = Edge(py, 2)", "F = Face(py)",
+        "loc = Locus(M, A)", "line2: y = 2x + 1", "cc: x^2 + y^2 - 4x = r", "pl: x + y + z = 3", "N = A + 2(B - A)",
+        "d = Distance(A, C) / 2", "txt = \"AB = {Distance(A, B)} cm\"", "T = Tangent(S, c)", "Z = (x(A), 1, 2)",
+        "K = Point(sp)", "L = PointIn(poly)", "par = Parabola(C, s)", "neg = -r", "w = (-2)^2 + sqrt(r)",
+        "bi = AngleBisector(f, s)", "cn = Conic(A, B, C, M, (5, 5))", "rp = Polygon(A, B, 6)",
+        "G = Reflect(poly, f)", "sec = CircumcircularSector(A, B, C)",
+    ];
+
+    #[test]
+    fn files_round_trip() {
+        let d = doc(RICH);
+        let s = save(&d);
+        let e = load(&s);
+        assert_eq!(s, save(&e));
+        assert_eq!(d.len(), e.len());
+        for ((n, v), (m, w)) in d.iter().zip(e.iter()) {
+            assert_eq!((&n.name, n.op, n.kind, &n.style), (&m.name, m.op, m.kind, &m.style));
+            assert_eq!(v, w, "{} = {}", n.name, d.show_def(n));
+        }
+    }
+
+    #[test]
+    fn commands_do_what_they_say() {
+        let d = doc(RICH);
+        assert_eq!(num(&d, "d"), 10f64.sqrt() / 2.0);
+        assert_eq!(at(&d, "N"), v3(8.0, 0.0, 0.0));
+        assert_eq!(at(&d, "I_{1}").dist(at(&d, "I_{2}")) > 1.0, true);
+        assert!((num(&d, "a1") - 3f64.atan()).abs() < 1e-15);
+        assert!(matches!(d.value(d.find("txt").unwrap()), Value::Text { s, .. } if s == "AB = 4 cm"));
+        assert!(matches!(d.value(d.find("cs").unwrap()), Value::Conic(_)));
+        assert_eq!(d.iter().filter(|(n, _)| n.op == Op::Vertex).count(), 4);
+        assert_eq!(d.iter().filter(|(n, _)| n.op == Op::Face).count(), 4);
+    }
+
+    #[test]
+    fn moving_updates_dependents_only_through_the_graph() {
+        let mut d = doc(RICH);
+        let mut seed = 7u32;
+        let mut rnd = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as f64 / (1u32 << 24) as f64 * 12.0 - 6.0
+        };
+        let movable: Vec<Id> = d.iter().filter(|(n, _)| n.is_movable()).map(|(n, _)| n.id).collect();
+        for i in 0..400 {
+            let id = movable[i % movable.len()];
+            // Snapping to whole numbers provokes degenerate positions.
+            let p = if i % 3 == 0 { v3(rnd().round(), rnd().round(), 0.0) } else { v3(rnd(), rnd(), rnd()) };
+            d.move_point(id, p);
+            d.update(&[id]);
+            let mut full = d.clone();
+            full.rebuild();
+            for ((n, v), (_, w)) in d.iter().zip(full.iter()) {
+                assert_eq!(v, w, "{} after moving {}", n.name, d.name(id));
+                assert!(v.is_finite());
+            }
+        }
+    }
+
+    #[test]
+    fn redefining_keeps_the_graph_sound() {
+        let mut d = doc(&["A = (0, 0)", "B = (2, 0)", "M = Midpoint(A, B)", "c = Circle(M, A)"]);
+        assert_eq!(d.define("A = M + (1, 1)").unwrap_err().key, "circular");
+        assert_eq!(d.define("A = 3").unwrap_err().key, "kind");
+        // B can depend on an object that was created later.
+        d.define("D = (4, 6)").unwrap();
+        d.define("B = Midpoint(A, D)").unwrap();
+        assert_eq!(at(&d, "M"), v3(1.0, 1.5, 0.0));
+        let id = d.find("D").unwrap();
+        d.move_point(id, v3(8.0, 0.0, 0.0));
+        d.update(&[id]);
+        assert_eq!(at(&d, "M"), v3(2.0, 0.0, 0.0));
+        d.delete(&[d.find("B").unwrap()]);
+        assert!(d.find("M").is_none() && d.find("c").is_none() && d.find("D").is_some());
+        assert_eq!(load(&save(&d)).len(), 2);
+    }
+
+    #[test]
+    fn locus_of_a_midpoint_is_a_circle() {
+        let d = doc(&["O = (0, 0)", "c = Circle(O, 2)", "P = Point(c)", "A = (6, 0)", "M = Midpoint(A, P)", "l = Locus(M, P)"]);
+        let Value::Curve { runs, .. } = d.value(d.find("l").unwrap()) else { panic!() };
+        assert_eq!(runs.len(), 1);
+        assert!(runs[0].iter().all(|p| (p.dist(v3(3.0, 0.0, 0.0)) - 1.0).abs() < 1e-12));
+    }
+
+    #[test]
+    fn locus_breaks_where_the_point_is_undefined() {
+        // Intersection of a rotating line with a circle exists for part of the turn only.
+        let d = doc(&[
+            "O = (0, 0)", "c = Circle(O, 1)", "P = Point(c)", "g = Line(O, P)", "k = Circle((3, 0), 1)",
+            "X = Intersect(g, k, 1)", "l = Locus(X, P)",
+        ]);
+        let Value::Curve { runs, .. } = d.value(d.find("l").unwrap()) else { panic!() };
+        assert!(!runs.is_empty());
+        for p in runs.iter().flatten() {
+            assert!((p.dist(v3(3.0, 0.0, 0.0)) - 1.0).abs() < 1e-9);
+        }
+        for r in runs {
+            assert!(r.windows(2).all(|w| w[0].dist(w[1]) < 0.3), "no line across a gap");
+        }
+    }
+
+    #[test]
+    fn locus_follows_a_slider() {
+        let d = doc(&["a = 1", "P = (a, a^2)", "l = Locus(P, a)"]);
+        let Value::Curve { runs, .. } = d.value(d.find("l").unwrap()) else { panic!() };
+        assert!(runs[0].iter().all(|p| (p.y - p.x * p.x).abs() < 1e-12));
+    }
+
+    #[test]
+    fn bad_input_is_refused_with_a_reason() {
+        let mut d = doc(&["A = (0, 0)", "c = Circle(A, 1)"]);
+        for (src, key) in [
+            ("Circle(A", "syntax"), ("Circle(A)", "arguments"), ("Q + 1", "unknown"), ("A * A", "type"), ("", "syntax"),
+            ("x^3 = 2", "equation"), ("x = x", "equation"), ("B = c", "copy"), ("sin = 3", "name"), ("Circle(A, B)", "unknown"),
+        ] {
+            assert_eq!(d.define(src).map_err(|e| e.key), Err(key), "{src}");
+        }
+        assert_eq!(d.len(), 2);
+    }
+
+    #[test]
+    fn names_never_collide() {
+        let mut d = Doc::new();
+        for _ in 0..60 {
+            d.define("(1, 2)").unwrap();
+        }
+        assert!(d.find("Z").is_some() && d.find("A_{1}").is_some() && d.find("H_{2}").is_some());
+        assert_eq!(d.rename(d.find("A").unwrap(), "B").unwrap_err().key, "taken");
+        assert_eq!(d.rename(d.find("A").unwrap(), "2x").unwrap_err().key, "name");
+        d.rename(d.find("A").unwrap(), "Đỉnh").unwrap();
+        assert_eq!(load(&save(&d)).len(), 60);
+    }
+}

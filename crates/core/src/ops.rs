@@ -283,6 +283,7 @@ pub static CMDS: &[Cmd] = cmds! {
     "Translate" Translate2(X, P, P) Same;
     "Dilate" Dilate(X, N, P) Same;
     "Locus" Locus(P, P) Curve;
+    "Locus" Locus(P, N) Curve;
 };
 
 /// Finds the command form for a name (any case) and argument kinds. `Polygon` takes any
