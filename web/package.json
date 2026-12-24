@@ -7,11 +7,19 @@
   "module": "dist/geopen.js",
   "types": "dist/geopen.d.ts",
   "exports": {
-    ".": { "types": "./dist/geopen.d.ts", "default": "./dist/geopen.js" },
-    "./inline": { "types": "./dist/geopen.d.ts", "default": "./dist/geopen.inline.js" },
+    ".": {
+      "types": "./dist/geopen.d.ts",
+      "default": "./dist/geopen.js"
+    },
+    "./inline": {
+      "types": "./dist/geopen.d.ts",
+      "default": "./dist/geopen.inline.js"
+    },
     "./geopen.wasm": "./dist/geopen.wasm"
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "sideEffects": true,
   "private": true,
   "scripts": {
@@ -21,7 +29,7 @@
     "test": "node test/run.mjs"
   },
   "devDependencies": {
-    "@playwright/test": "*",
+    "@playwright/test": "1.63.0",
     "binaryen": "^123.0.0",
     "esbuild": "^0.25.0",
     "typescript": "^5.9.0"

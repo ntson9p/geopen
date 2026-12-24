@@ -258,10 +258,9 @@ export class GeoPen extends Base {
     if (on("grid") && this.hasAttribute("grid")) this.settings = { grid: !this.#off("grid"), grid3: !this.#off("grid") };
     this.#ui.top.hidden = !this.#shown("toolbar");
     this.#ui.panel.hidden = !this.#shown("panel") || !this.#panelOpen;
-    this.#ui.top.style.display = this.#ui.top.hidden ? "none" : "";
-    this.#ui.panel.style.display = this.#ui.panel.hidden ? "none" : "";
+    this.#ui.cmd.parentElement!.hidden = this.readOnly;
     this.#views.forEach((v) => {
-      v.box.querySelectorAll<HTMLElement>(".corner").forEach((c) => (c.style.display = this.hasAttribute("controls") && this.#off("controls") ? "none" : ""));
+      v.box.querySelectorAll<HTMLElement>(".corner").forEach((c) => (c.hidden = this.#off("controls")));
       // Pages must stay scrollable with a finger on a figure that is only looked at.
       v.canvas.style.touchAction = this.readOnly ? "pan-y pinch-zoom" : "none";
     });
@@ -301,7 +300,7 @@ export class GeoPen extends Base {
   run(text: string): string[] {
     const ids: number[] = [];
     try {
-      for (const line of splitCommands(text)) ids.push(...this.#try(() => this.#fig.command(line)));
+      for (const line of splitCommands(text)) ids.push(...this.#free(() => this.#try(() => this.#fig.command(line))));
     } finally {
       this.#sync();
     }
@@ -333,7 +332,7 @@ export class GeoPen extends Base {
     this.#sync();
   }
   delete(names: string | readonly string[]): void {
-    this.#fig.delete(new Uint32Array([names].flat().flatMap((n) => this.#fig.find(n as string) ?? [])));
+    this.#free(() => this.#fig.delete(new Uint32Array([names].flat().flatMap((n) => this.#fig.find(n as string) ?? []))));
     this.#sync();
   }
   undo(): boolean {
@@ -347,7 +346,7 @@ export class GeoPen extends Base {
     return r;
   }
   clear(): void {
-    this.#fig.clear();
+    this.#free(() => this.#fig.clear());
     this.#sync();
   }
   /** Shows all objects. */
@@ -387,6 +386,16 @@ export class GeoPen extends Base {
     return new Promise((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error("PNG"))), "image/png"));
   }
 
+  /** `readonly` is about people using the figure, not about the page that contains it. */
+  #free<R>(f: () => R): R {
+    if (!this.readOnly) return f();
+    this.#fig.readOnly(false);
+    try {
+      return f();
+    } finally {
+      this.#fig.readOnly(true);
+    }
+  }
   #try<R>(f: () => R): R {
     let done = false;
     try {
@@ -1142,8 +1151,8 @@ export class GeoPen extends Base {
   #suggest(show = true): void {
     const { cmd, sugg } = this.#ui;
     const word = /[A-Za-z]{2,}$/.exec(cmd.value.slice(0, cmd.selectionStart ?? cmd.value.length))?.[0].toLowerCase();
-    this.#forms ??= commandForms().map((s) => ({ name: s.slice(0, s.indexOf("(")), args: s.slice(s.indexOf("(") + 1, -1) }));
-    const hits = show && word ? this.#forms.filter((f) => f.name.toLowerCase().startsWith(word)).slice(0, 12) : [];
+    this.#forms ??= commandForms().map((s) => ({ name: s.slice(0, s.indexOf("(")), args: s.slice(s.indexOf("(") + 1, -1) })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const hits = show && word ? this.#forms.filter((f) => f.name.toLowerCase().startsWith(word)).slice(0, 14) : [];
     sugg.hidden = !hits.length;
     cmd.setAttribute("aria-expanded", String(!!hits.length));
     sugg.replaceChildren(...hits.map((f) =>
@@ -1333,15 +1342,23 @@ export class GeoPen extends Base {
       const px = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
       this.#act(() => this.#fig.zoom(i, e.offsetX, e.offsetY, Math.exp(-Math.max(-240, Math.min(240, px)) * (e.ctrlKey ? 0.01 : 0.0018))));
     }, { passive: false });
-    let down = { x: 0, y: 0 };
+    // Some systems send the menu event on press, others on release. The right button may also
+    // shift the view, so its menu opens on release if there was no movement.
+    let right: { x: number; y: number } | undefined;
     c.addEventListener("mousedown", (e) => {
-      down = { x: e.clientX, y: e.clientY };
+      right = e.button === 2 ? { x: e.clientX, y: e.clientY } : undefined;
       if (e.button === 1) e.preventDefault(); // no automatic scrolling
+    });
+    c.addEventListener("mouseup", (e) => {
+      if (e.button === 2 && right && Math.hypot(e.clientX - right.x, e.clientY - right.y) < 5) this.#contextMenu(i, e.offsetX, e.offsetY, false);
     });
     c.addEventListener("contextmenu", (e) => {
       e.preventDefault();
-      // On some systems the menu event comes on press, on others on release after a drag.
-      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5 && (e as PointerEvent).pointerType !== "touch") this.#contextMenu(i, e.offsetX, e.offsetY, false);
+      // Control and click on a Mac, or the menu key
+      if (e.button !== 2 && (e as PointerEvent).pointerType !== "touch") {
+        const key = e.button < 0 || (!e.offsetX && !e.offsetY);
+        this.#contextMenu(i, key ? c.clientWidth / 2 : e.offsetX, key ? c.clientHeight / 2 : e.offsetY, false);
+      }
     });
   }
   #spread(): { x: number; y: number; d: number } {

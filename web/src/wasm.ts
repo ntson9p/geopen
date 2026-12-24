@@ -21,6 +21,7 @@ export function setWasmUrl(u: string | URL): void {
 /** Loads the kernel once per page, however many figures there are. */
 export function load(): Promise<void> {
   ready ??= (async () => {
+    await 0; // elements start while this script is still running; the lines after it may set the source
     const input = source ? await source() : await fetch(wasmUrl ?? new URL("geopen.wasm", base));
     if (input instanceof Response && !input.ok) throw new Error(`geopen.wasm: HTTP ${input.status}`);
     const bytes = input instanceof Response ? await input.arrayBuffer() : input;

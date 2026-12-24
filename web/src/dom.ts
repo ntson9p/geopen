@@ -8,6 +8,7 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = 
     if (v == null || v === false) continue;
     if (typeof v === "function") e.addEventListener(k, v as EventListener);
     else if (k === "value") (e as HTMLInputElement).value = String(v);
+    else if (k === "style") e.style.cssText = String(v); // the attribute is not allowed by strict content policies
     else if (k.startsWith("--")) e.style.setProperty(k, String(v));
     else e.setAttribute(k, v === true ? "" : String(v));
   }

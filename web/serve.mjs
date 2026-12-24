@@ -5,11 +5,11 @@ import { extname, join, normalize } from "node:path";
 
 const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json" };
 
-export function serve(port = 0, headers = () => ({}), root = join(import.meta.dirname, "dist")) {
+export function serve(port = 0, headers = () => ({}), root = join(import.meta.dirname, "dist"), page = () => undefined) {
   const s = createServer(async (q, r) => {
     const path = normalize(decodeURIComponent(new URL(q.url, "http://x").pathname)).replace(/^(\.\.[/\\])+/, "");
     try {
-      const body = await readFile(join(root, path.endsWith("/") ? path + "index.html" : path));
+      const body = page(path) ?? await readFile(join(root, path.endsWith("/") ? path + "index.html" : path));
       r.writeHead(200, { "content-type": types[extname(path) || ".html"] ?? "application/octet-stream", "access-control-allow-origin": "*", ...headers(path) }).end(body);
     } catch {
       r.writeHead(404).end();
