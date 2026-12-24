@@ -630,6 +630,24 @@ impl Doc {
             .collect())
     }
 
+    /// Like [`Doc::define`], but skips objects that exist already with the same definition.
+    pub fn define_new(&mut self, src: &str) -> Result<Vec<Id>, Error> {
+        let (name, defs) = self.read(src)?;
+        let mut out = vec![];
+        for mut d in defs {
+            if let (Op::Intersect, [Expr::Ref(a), Expr::Ref(b), ..]) = (d.op, &d.args[..])
+                && a > b
+            {
+                d.args.swap(0, 1);
+            }
+            let twin = self.iter().find(|(n, _)| n.op == Op::Intersect && n.op == d.op && n.args == d.args).map(|(n, _)| n.id);
+            if twin.is_none() {
+                out.push(self.add(name.clone(), d));
+            }
+        }
+        Ok(out)
+    }
+
     /// Changes the definition of an object and keeps its name, look and dependents.
     pub fn redefine(&mut self, id: Id, src: &str) -> Result<(), Error> {
         let (_, defs) = self.read(src)?;

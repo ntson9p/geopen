@@ -1,0 +1,375 @@
+//! What the flat and the spatial view have in common: settings, labels, marks, hits.
+
+use crate::doc::*;
+use crate::draw::*;
+use crate::expr::Id;
+use crate::json::{Json, ObjW};
+use crate::math::*;
+use crate::ops::{Kind, Op};
+use crate::show;
+use crate::value::*;
+
+/// Settings that are saved with a construction.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    pub axes: [bool; 2],
+    pub grid: [bool; 2],
+    /// New and moved points stick to grid crossings that are close
+    pub snap: bool,
+    /// Decimal places of shown values
+    pub digits: u8,
+    pub font: f32,
+    pub perspective: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings { axes: [true, true], grid: [true, true], snap: true, digits: 2, font: 15.0, perspective: false }
+    }
+}
+
+impl Settings {
+    pub fn write(&self, out: &mut String) {
+        let mut o = ObjW::new(out);
+        o.bool("axes", self.axes[0])
+            .bool("axes3", self.axes[1])
+            .bool("grid", self.grid[0])
+            .bool("grid3", self.grid[1])
+            .bool("snap", self.snap)
+            .num("digits", self.digits as f64)
+            .num("font", self.font as f64)
+            .bool("perspective", self.perspective);
+        o.end();
+    }
+    /// Applies the fields that are present.
+    pub fn read(&mut self, j: &Json) {
+        let ([a, a3], [g, g3]) = (&mut self.axes, &mut self.grid);
+        for (k, f) in [
+            ("axes", a),
+            ("axes3", a3),
+            ("grid", g),
+            ("grid3", g3),
+            ("snap", &mut self.snap),
+            ("perspective", &mut self.perspective),
+        ] {
+            if let Some(v) = j.bool(k) {
+                *f = v;
+            }
+        }
+        if let Some(v) = j.num("digits") {
+            self.digits = v.clamp(0.0, 12.0) as u8;
+        }
+        if let Some(v) = j.num("font") {
+            self.font = v.clamp(8.0, 48.0) as f32;
+        }
+    }
+}
+
+/// Everything besides the construction that changes how it is painted.
+pub struct Scene<'a> {
+    pub doc: &'a Doc,
+    pub set: &'a Settings,
+    pub theme: Theme,
+    pub selected: &'a [Id],
+    pub hover: Option<Id>,
+}
+
+impl Scene<'_> {
+    /// Colour and extra width of the glow behind an object.
+    pub fn glow(&self, id: Id) -> Option<(u32, f32)> {
+        if self.selected.contains(&id) {
+            Some((self.theme.accent, 0.45))
+        } else {
+            (self.hover == Some(id)).then_some((self.theme.accent, 0.22))
+        }
+    }
+}
+
+/// Maps the construction to the screen.
+pub trait Proj {
+    fn at(&self, p: V3) -> [f64; 2];
+    /// Pixels per unit near a point
+    fn px(&self, p: V3) -> f64;
+    /// Part of a line that is visible, as parameters
+    fn clip(&self, l: &Line, margin: f64) -> Option<(f64, f64)>;
+}
+
+/// An object under the pointer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    pub id: Id,
+    /// 0 points, 1 texts and marks, 2 lines and curves, 3 areas
+    pub rank: u8,
+    /// Distance in pixels
+    pub d: f64,
+    /// Closest point of the object
+    pub at: V3,
+    /// Larger is closer to the viewer
+    pub depth: f64,
+    /// Side or face of a polygon or solid, counted from 1
+    pub part: Option<(Op, u32)>,
+}
+
+pub fn sort_hits(v: &mut [Hit]) {
+    v.sort_by(|a, b| {
+        let key = |h: &Hit| (h.rank, if h.rank < 3 { h.d } else { -h.depth });
+        let (x, y) = (key(a), key(b));
+        x.0.cmp(&y.0).then(x.1.total_cmp(&y.1)).then(b.id.cmp(&a.id))
+    });
+}
+
+pub fn label_text(s: &Settings, n: &Node, v: &Value) -> Option<String> {
+    let d = s.digits as usize;
+    match (n.style.label, v) {
+        (_, Value::Undef) | (Label::None, _) => None,
+        (_, Value::Text { s, .. }) => Some(s.clone()),
+        (Label::Name, _) => Some(n.name.clone()),
+        (Label::Value, _) => Some(show::value(v, d)).filter(|s| !s.is_empty()),
+        (Label::NameValue, Value::Point(_)) => Some(format!("{} {}", n.name, show::value(v, d))),
+        (Label::NameValue, _) => Some(format!("{} = {}", n.name, show::value(v, d))),
+        (Label::Caption, _) if n.style.caption.is_empty() => Some(n.name.clone()),
+        (Label::Caption, _) => Some(n.style.caption.replace("%n", &n.name).replace("%v", &show::value(v, d))),
+    }
+}
+
+pub const ANGLE_R: f64 = 26.0;
+
+pub fn is_right(a: &Angle) -> bool {
+    (a.v - PI / 2.0).abs() < 1e-9
+}
+
+/// Outline of an angle mark as points, starting and ending on the sides.
+pub fn angle_outline(a: &Angle, r: f64) -> Vec<V3> {
+    if is_right(a) {
+        let (u, w) = (a.u * (r * 0.55), a.u.rotated(a.n, a.v) * (r * 0.55));
+        return vec![a.at + u, a.at + u + w, a.at + w];
+    }
+    let n = (a.v / 0.12).ceil().max(1.0) as usize;
+    (0..=n).map(|i| a.at + a.u.rotated(a.n, a.v * i as f64 / n as f64) * r).collect()
+}
+
+/// Screen position and alignment of a label before the user's own offset.
+pub fn label_place(pr: &impl Proj, n: &Node, v: &Value) -> Option<([f64; 2], Anchor)> {
+    let beside = |p: V3, q: V3| {
+        // Next to the middle of a segment, on its upper or left side.
+        let (a, b) = (pr.at(p), pr.at(q));
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let l = dx.hypot(dy).max(1e-9);
+        let (mut nx, mut ny) = (dy / l, -dx / l);
+        if ny > 0.05 || (ny.abs() <= 0.05 && nx < 0.0) {
+            (nx, ny) = (-nx, -ny);
+        }
+        ([(a[0] + b[0]) / 2.0 + nx * 14.0, (a[1] + b[1]) / 2.0 + ny * 13.0], Anchor::Middle)
+    };
+    let near = |p: V3, dx: f64, dy: f64| {
+        let q = pr.at(p);
+        ([q[0] + dx, q[1] + dy], Anchor::Left)
+    };
+    let mid = |p: V3| (pr.at(p), Anchor::Middle);
+    Some(match v {
+        Value::Undef | Value::Bool(_) => return None,
+        Value::Point(p) => near(*p, 4.0 + n.style.size as f64 * 0.8, -6.0 - n.style.size as f64 * 0.8),
+        Value::Text { at, .. } => (pr.at(*at), Anchor::Left),
+        Value::Num(k) => match n.op {
+            Op::Distance => near(k.at?, 6.0, -12.0),
+            _ => mid(k.at?),
+        },
+        Value::Line(l) if l.ext == Extent::Segment => beside(l.p, l.p + l.d),
+        Value::Line(l) => {
+            let (a, b) = pr.clip(l, -24.0)?;
+            // Near the upper end.
+            let (p, q) = (pr.at(l.at(a)), pr.at(l.at(b)));
+            let t = if p[1] < q[1] { a + (b - a) * 0.04 } else { b - (b - a) * 0.04 };
+            near(l.at(t), 8.0, 0.0)
+        }
+        Value::Vector { at, v } => beside(*at, *at + *v),
+        Value::Conic(c) => {
+            let t = match (c.kind, c.arc) {
+                (_, Some((s, w))) => s + w / 2.0,
+                (ConicKind::Hyperbola, _) => 1.6,
+                (ConicKind::Parabola, _) => 1.0,
+                _ => PI * 0.3,
+            };
+            near(c.at(t), 5.0, -10.0)
+        }
+        Value::Polygon(p) => mid(middle_of(p)),
+        Value::Curve { runs, .. } => {
+            let r = runs.iter().max_by_key(|r| r.len())?;
+            near(*r.get(r.len() / 3)?, 6.0, -10.0)
+        }
+        Value::Angle(a) => {
+            let r = (11.0 / (a.v / 2.0).sin().abs().max(0.05)).clamp(ANGLE_R + 15.0, ANGLE_R + 50.0);
+            mid(a.at + a.u.rotated(a.n, a.v / 2.0) * (r / pr.px(a.at)))
+        }
+        Value::Plane(_) => return None,
+        Value::Sphere { c, r } => near(*c, r * pr.px(*c) * 0.72, -r * pr.px(*c) * 0.72),
+        Value::Solid(s) => mid(s.center()),
+    })
+}
+
+pub fn middle_of(p: &[V3]) -> V3 {
+    p.iter().fold(ORIGIN, |s, &q| s + q) * (1.0 / p.len().max(1) as f64)
+}
+
+/// Label with its position after the user moved it.
+pub fn label(pr: &impl Proj, s: &Settings, n: &Node, v: &Value) -> Option<([f64; 2], Anchor, String)> {
+    let t = label_text(s, n, v)?;
+    let (p, a) = label_place(pr, n, v)?;
+    Some(([p[0] + n.style.off[0] as f64, p[1] + n.style.off[1] as f64], a, t))
+}
+
+/// Label under the pointer, for dragging it.
+pub fn label_box(p: [f64; 2], a: Anchor, t: &str, font: f64) -> [f64; 4] {
+    let w = text_width(t, font);
+    let x = match a {
+        Anchor::Left => p[0],
+        Anchor::Middle => p[0] - w / 2.0,
+        Anchor::Right => p[0] - w,
+    };
+    let lines = t.split('\n').count() as f64;
+    [x, p[1] - font * 0.65, x + w, p[1] - font * 0.65 + font * 1.3 * lines]
+}
+
+/// Size of a text: texts are as large as labels unless their point size was changed.
+pub fn font_of(s: &Settings, n: &Node) -> f64 {
+    if n.kind == Kind::Text { s.font as f64 * (n.style.size as f64 / 4.0).clamp(0.4, 6.0) } else { s.font as f64 }
+}
+
+pub fn draw_label(out: &mut DrawList, pr: &impl Proj, sc: &Scene, n: &Node, v: &Value) {
+    let Some((p, a, t)) = label(pr, sc.set, n, v) else { return };
+    let size = font_of(sc.set, n);
+    if let Some((c, k)) = sc.glow(n.id).filter(|_| matches!(v, Value::Text { .. } | Value::Num(_))) {
+        let b = label_box(p, a, &t, size);
+        out.begin();
+        out.poly(&[[b[0] - 4.0, b[1] - 2.0], [b[2] + 4.0, b[1] - 2.0], [b[2] + 4.0, b[3] + 2.0], [b[0] - 4.0, b[3] + 2.0]], true);
+        out.fill(c, k * 0.5);
+    }
+    let color = match n.kind {
+        Kind::Text | Kind::Num | Kind::Point if n.style.color == default_style(n.op, n.kind).color => sc.theme.ink,
+        _ => sc.theme.color(n.style.color),
+    };
+    out.text(p, size as f32, color, 1.0, a, true, &t);
+}
+
+/// Short strokes across the middle of a segment that mark equal lengths.
+pub fn ticks(a: [f64; 2], b: [f64; 2], n: u8) -> Vec<[[f64; 2]; 2]> {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let l = dx.hypot(dy);
+    if l < 14.0 {
+        return vec![];
+    }
+    let (ux, uy) = (dx / l, dy / l);
+    let m = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+    (0..n)
+        .map(|i| {
+            let o = (i as f64 - (n as f64 - 1.0) / 2.0) * 5.0;
+            let c = [m[0] + ux * o, m[1] + uy * o];
+            [[c[0] - uy * 6.0, c[1] + ux * 6.0], [c[0] + uy * 6.0, c[1] - ux * 6.0]]
+        })
+        .collect()
+}
+
+/// Filled arrow head at `b`. Returns where the shaft should end.
+pub fn arrow(a: [f64; 2], b: [f64; 2], width: f64) -> ([[f64; 2]; 3], [f64; 2]) {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let l = dx.hypot(dy).max(1e-9);
+    let (ux, uy) = (dx / l, dy / l);
+    let s = (8.0 + 2.0 * width).min(l * 0.7);
+    let back = [b[0] - ux * s, b[1] - uy * s];
+    let w = s * 0.38;
+    ([b, [back[0] - uy * w, back[1] + ux * w], [back[0] + uy * w, back[1] - ux * w]], [b[0] - ux * s * 0.8, b[1] - uy * s * 0.8])
+}
+
+pub fn draw_point(out: &mut DrawList, sc: &Scene, n: &Node, p: [f64; 2], alpha: f32) {
+    let r = n.style.size as f64;
+    if let Some((c, k)) = sc.glow(n.id) {
+        out.dot(p, r + 5.0);
+        out.fill(c, k);
+    }
+    out.dot(p, r + 0.5);
+    out.fill(sc.theme.color(n.style.color), alpha);
+    out.stroke(sc.theme.paper, 0.9 * alpha, 1.2, 0);
+}
+
+/// 1, 2 or 5 times a power of ten, at least `min`.
+pub fn nice_step(min: f64) -> f64 {
+    let p = 10f64.powf(min.log10().floor());
+    [1.0, 2.0, 5.0, 10.0].into_iter().map(|k| k * p).find(|&s| s >= min * (1.0 - 1e-9)).unwrap_or(10.0 * p)
+}
+
+pub fn segment_dist(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> (f64, f64) {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let l = dx * dx + dy * dy;
+    let t = if l > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l).clamp(0.0, 1.0) } else { 0.0 };
+    ((a[0] + dx * t - p[0]).hypot(a[1] + dy * t - p[1]), t)
+}
+
+/// Even-odd test on the screen.
+pub fn inside(p: &[[f64; 2]], q: [f64; 2]) -> bool {
+    let mut r = false;
+    for i in 0..p.len() {
+        let (a, b) = (p[i], p[(i + 1) % p.len()]);
+        if (a[1] > q[1]) != (b[1] > q[1]) && q[0] < (b[0] - a[0]) * (q[1] - a[1]) / (b[1] - a[1]) + a[0] {
+            r = !r;
+        }
+    }
+    r
+}
+
+/// Part `[t0, t1]` of a line inside a half space list `k + t·m ≥ 0`.
+pub fn clip_half(planes: &[(f64, f64)], range: (f64, f64)) -> Option<(f64, f64)> {
+    let (mut a, mut b) = range;
+    for &(k, m) in planes {
+        if m == 0.0 {
+            if k < 0.0 {
+                return None;
+            }
+        } else if m > 0.0 {
+            a = a.max(-k / m);
+        } else {
+            b = b.min(-k / m);
+        }
+    }
+    (a < b && a.is_finite() && b.is_finite()).then_some((a, b))
+}
+
+/// Bounding ball of all visible bounded objects, `None` for an empty construction.
+pub fn bounds(doc: &Doc, keep: impl Fn(&Node, &Value) -> bool) -> Option<(V3, f64)> {
+    let mut lo = v3(f64::MAX, f64::MAX, f64::MAX);
+    let mut hi = -lo;
+    let mut add = |p: V3| {
+        lo = v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+        hi = v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+    };
+    let mut around = |c: V3, r: f64| {
+        add(c - v3(r, r, r));
+        add(c + v3(r, r, r));
+    };
+    let ring = |c: &Conic| (0..16).map(|i| c.at(TAU * i as f64 / 16.0)).collect::<Vec<_>>();
+    for (n, v) in doc.iter().filter(|(n, v)| n.style.visible && keep(n, v)) {
+        let mut each = |p: &[V3]| p.iter().for_each(|&p| around(p, 0.0));
+        match v {
+            Value::Point(p) => each(&[*p]),
+            Value::Text { at, .. } => each(&[*at]),
+            Value::Vector { at, v } => each(&[*at, *at + *v]),
+            Value::Line(l) if l.ext == Extent::Segment => each(&[l.p, l.p + l.d]),
+            Value::Line(l) if n.op == Op::Expr => each(&[l.p]),
+            Value::Conic(c) if c.kind == ConicKind::Ellipse => each(&ring(c)),
+            Value::Conic(c) => each(&[c.c, c.at(1.5)]),
+            Value::Polygon(p) => each(p),
+            Value::Sphere { c, r } => around(*c, *r),
+            Value::Solid(Solid::Poly { verts, .. }) => each(verts),
+            Value::Solid(Solid::Cone { base, apex }) => {
+                each(&ring(base));
+                each(&[*apex]);
+            }
+            Value::Solid(Solid::Cylinder { base, h }) => {
+                let r = ring(base);
+                each(&r);
+                each(&r.iter().map(|&p| p + *h).collect::<Vec<_>>());
+            }
+            _ => {}
+        }
+    }
+    (lo.x <= hi.x).then(|| (lo.lerp(hi, 0.5), lo.dist(hi) / 2.0))
+}

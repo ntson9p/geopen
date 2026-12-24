@@ -1,0 +1,1697 @@
+//! The whole program behind the user interface: pointer events and commands go in,
+//! drawings and state come out.
+
+use crate::doc::*;
+use crate::draw::*;
+use crate::expr::*;
+use crate::json::*;
+use crate::math::*;
+use crate::ops::{self, Kind, Op, Ty};
+use crate::show;
+use crate::tools::*;
+use crate::value::*;
+use crate::view::*;
+use crate::view2::*;
+use crate::view3::*;
+
+/// 0 is the flat view, 1 the spatial one.
+pub type ViewNo = usize;
+
+pub mod button {
+    pub const PRIMARY: u8 = 0;
+    pub const PAN: u8 = 1;
+}
+
+/// Held keys and the kind of pointer.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Mods {
+    pub shift: bool,
+    /// Ctrl or Command
+    pub add: bool,
+    pub alt: bool,
+    pub touch: bool,
+}
+
+/// What changed since the last call of [`Engine::take_changes`].
+pub mod change {
+    pub const VIEW2: u32 = 1;
+    pub const VIEW3: u32 = 2;
+    pub const DRAW: u32 = 3;
+    /// Objects or their values
+    pub const OBJECTS: u32 = 4;
+    /// Tool, selection, prompt, undo
+    pub const STATE: u32 = 8;
+    /// Only values, while something is dragged
+    pub const VALUES: u32 = 16;
+}
+
+struct Pick {
+    /// Expression text for the object, for example `A` or `Edge(p, 3)`
+    text: String,
+    kind: Kind,
+    /// Position for previews and for points above others
+    at: V3,
+    before: Snapshot,
+}
+
+enum Drag {
+    None,
+    Points { ids: Vec<(Id, V3)>, from: V3, vertical: bool },
+    Label(Id, [f32; 2]),
+    Text(Id, V3, V3),
+    Pan,
+    Orbit,
+    /// Draws with the tool from the start to the end of the drag
+    Tool,
+    Box,
+}
+
+pub struct Engine {
+    pub doc: Doc,
+    pub set: Settings,
+    pub theme: Theme,
+    pub v2: View2,
+    pub v3: View3,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    tool: &'static Tool,
+    picks: Vec<Pick>,
+    /// Form that waits for a number, as an index into the tool's forms
+    ask: Option<Ask>,
+    pub selected: Vec<Id>,
+    hover: Option<Id>,
+    preview: Option<Doc>,
+    drag: Drag,
+    start: [f64; 2],
+    last: [f64; 2],
+    moved: bool,
+    /// Free point that moves up and down in the spatial view
+    vertical: Option<Id>,
+    style_from: Option<Id>,
+    changes: u32,
+    list: DrawList,
+    read_only: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Ask {
+    Number(usize),
+    Text(V3),
+}
+
+const UNDO_LIMIT: usize = 200;
+
+impl Default for Engine {
+    fn default() -> Engine {
+        Engine::new()
+    }
+}
+
+impl Engine {
+    pub fn new() -> Engine {
+        Engine {
+            doc: Doc::new(), set: Settings::default(), theme: LIGHT, v2: View2::default(), v3: View3::default(),
+            undo: vec![], redo: vec![], tool: &TOOLS[0], picks: vec![], ask: None, selected: vec![], hover: None,
+            preview: None, drag: Drag::None, start: [0.0; 2], last: [0.0; 2], moved: false, vertical: None,
+            style_from: None, changes: u32::MAX, list: DrawList::default(), read_only: false,
+        }
+    }
+
+    /// Bits of [`change`]; each change is reported once.
+    pub fn take_changes(&mut self) -> u32 {
+        std::mem::take(&mut self.changes)
+    }
+    fn touch(&mut self, c: u32) {
+        self.changes |= c;
+    }
+    pub fn set_theme(&mut self, dark: bool) {
+        self.theme = if dark { DARK } else { LIGHT };
+        self.touch(change::DRAW);
+    }
+    /// Points can still be moved, but nothing can be created, deleted or restyled.
+    pub fn set_read_only(&mut self, on: bool) {
+        self.read_only = on;
+        if on {
+            self.set_tool("move");
+        }
+    }
+    pub fn resize(&mut self, view: ViewNo, w: f64, h: f64) {
+        let (w, h) = (w.clamp(1.0, 1e5), h.clamp(1.0, 1e5));
+        if view == 0 { (self.v2.w, self.v2.h) = (w, h) } else { (self.v3.w, self.v3.h) = (w, h) }
+        self.touch(change::DRAW);
+    }
+
+    // -------------------------------------------------------------------- drawing
+
+    fn draw_into(&self, view: ViewNo, theme: Theme, plain: bool, out: &mut DrawList) {
+        let picked: Vec<Id>;
+        let selected: &[Id] = if plain {
+            &[]
+        } else if self.picks.is_empty() {
+            &self.selected
+        } else {
+            picked = self.picks.iter().filter_map(|p| self.doc.find(&p.text)).collect();
+            &picked
+        };
+        let doc = if plain { &self.doc } else { self.preview.as_ref().unwrap_or(&self.doc) };
+        let sc = Scene { doc, set: &self.set, theme, selected, hover: self.hover.filter(|_| !plain) };
+        if view == 0 { self.v2.render(&sc, out) } else { self.v3.render(&sc, out) }
+        if let (Drag::Box, true, false) = (&self.drag, self.moved, plain) {
+            let (a, b) = (self.start, self.last);
+            out.begin();
+            out.poly(&[a, [b[0], a[1]], b, [a[0], b[1]]], true);
+            out.fill(theme.accent, 0.12);
+            out.stroke(theme.accent, 0.8, 1.0, 0);
+        }
+    }
+    pub fn render(&mut self, view: ViewNo) -> &DrawList {
+        let mut out = std::mem::take(&mut self.list);
+        out.clear();
+        self.draw_into(view, self.theme, false, &mut out);
+        self.list = out;
+        &self.list
+    }
+    pub fn svg(&self, view: ViewNo) -> String {
+        let mut out = DrawList::default();
+        self.draw_into(view, self.theme, true, &mut out);
+        let (w, h) = if view == 0 { (self.v2.w, self.v2.h) } else { (self.v3.w, self.v3.h) };
+        out.to_svg(w, h, &self.theme)
+    }
+    /// The drawing without selection marks, for image export.
+    pub fn render_plain(&mut self, view: ViewNo) -> &DrawList {
+        let mut out = std::mem::take(&mut self.list);
+        out.clear();
+        self.draw_into(view, self.theme, true, &mut out);
+        self.list = out;
+        &self.list
+    }
+
+    fn hits_in(&self, view: ViewNo, s: [f64; 2], tol: f64) -> Vec<Hit> {
+        if view == 0 { self.v2.hits(&self.doc, &self.set, s, tol) } else { self.v3.hits(&self.doc, &self.set, s, tol) }
+    }
+    /// Topmost object at a position.
+    pub fn object_at(&self, view: ViewNo, x: f64, y: f64, touch: bool) -> Option<Id> {
+        self.hits_in(view, [x, y], tolerance(touch)).first().map(|h| h.id)
+    }
+
+    // -------------------------------------------------------------------- undo
+
+    fn record(&mut self, before: Snapshot) {
+        self.undo.push(before);
+        if self.undo.len() > UNDO_LIMIT {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        self.touch(change::DRAW | change::OBJECTS | change::STATE);
+    }
+    fn after_restore(&mut self) {
+        let doc = &self.doc;
+        self.selected.retain(|&i| doc.get(i).is_some());
+        self.hover = None;
+        self.vertical = None;
+        self.style_from = None;
+        self.preview = None;
+        self.touch(change::DRAW | change::OBJECTS | change::STATE);
+    }
+    /// Takes back the last click of an unfinished tool, or else the last action.
+    pub fn undo(&mut self) -> bool {
+        self.ask = None;
+        if let Some(p) = self.picks.pop() {
+            self.doc.restore(&p.before);
+            self.after_restore();
+            return true;
+        }
+        let Some(s) = self.undo.pop() else { return false };
+        self.redo.push(self.doc.snapshot());
+        self.doc.restore(&s);
+        self.after_restore();
+        true
+    }
+    pub fn redo(&mut self) -> bool {
+        self.cancel();
+        let Some(s) = self.redo.pop() else { return false };
+        self.undo.push(self.doc.snapshot());
+        self.doc.restore(&s);
+        self.after_restore();
+        true
+    }
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty() || !self.picks.is_empty()
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// Runs a change of the construction as one undoable step.
+    fn edit<T>(&mut self, f: impl FnOnce(&mut Doc) -> Result<T, Error>) -> Result<T, Error> {
+        self.cancel();
+        let before = self.doc.snapshot();
+        match f(&mut self.doc) {
+            Ok(v) => {
+                self.record(before);
+                self.after_restore();
+                Ok(v)
+            }
+            Err(e) => {
+                self.doc.restore(&before);
+                Err(e)
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------- commands
+
+    /// Runs one line of input and returns the ids of the new objects.
+    pub fn command(&mut self, src: &str) -> Result<Vec<Id>, Error> {
+        if self.read_only {
+            return err("readOnly", src);
+        }
+        self.edit(|d| {
+            let ids = d.define(src)?;
+            corners(d, &ids);
+            Ok(ids)
+        })
+    }
+    pub fn redefine(&mut self, id: Id, src: &str) -> Result<(), Error> {
+        self.edit(|d| d.redefine(id, src))
+    }
+    pub fn rename(&mut self, id: Id, name: &str) -> Result<(), Error> {
+        self.edit(|d| d.rename(id, name))
+    }
+    pub fn delete(&mut self, ids: &[Id]) {
+        if !self.read_only && ids.iter().any(|&i| i >= FIRST_ID && self.doc.get(i).is_some()) {
+            let ids = ids.to_vec();
+            let _ = self.edit(|d| {
+                d.delete(&ids);
+                Ok(())
+            });
+        }
+    }
+    pub fn delete_selected(&mut self) {
+        let ids = std::mem::take(&mut self.selected);
+        self.delete(&ids);
+        self.touch(change::STATE);
+    }
+    pub fn clear(&mut self) {
+        let _ = self.edit(|d| {
+            *d = Doc::new();
+            Ok(())
+        });
+        self.selected.clear();
+    }
+    /// Sets a free number (slider, in radians for angles) or, with several values, a point.
+    pub fn set_value(&mut self, id: Id, v: [f64; 3], step: bool) -> bool {
+        let Some(n) = self.doc.get(id).filter(|n| matches!(n.op, Op::Free | Op::PointOn | Op::PointIn)) else { return false };
+        if n.st == v || v.iter().any(|x| !x.is_finite()) {
+            return false;
+        }
+        let point = n.kind == Kind::Point;
+        if step {
+            let before = self.doc.snapshot();
+            self.record(before);
+        }
+        if point {
+            self.doc.move_point(id, v3(v[0], v[1], v[2]));
+        } else {
+            self.doc.set_state(id, v);
+        }
+        self.doc.update(&[id]);
+        self.touch(change::DRAW | change::VALUES);
+        true
+    }
+    /// Remembers the present state, so that a following series of small changes is one step.
+    pub fn mark(&mut self) {
+        let before = self.doc.snapshot();
+        self.record(before);
+    }
+    /// Changes the look of objects. `step` starts a new undo step.
+    pub fn style(&mut self, ids: &[Id], patch: &str, step: bool) -> bool {
+        let Some(j) = Json::parse(patch) else { return false };
+        if step {
+            self.mark();
+        }
+        for &id in ids {
+            self.doc.set_style(id, |s| read_style(&j, s));
+        }
+        self.touch(change::DRAW | change::OBJECTS);
+        true
+    }
+    pub fn settings(&mut self, patch: &str) -> bool {
+        let Some(j) = Json::parse(patch) else { return false };
+        self.set.read(&j);
+        self.v3.perspective = self.set.perspective;
+        self.touch(change::DRAW | change::OBJECTS | change::STATE);
+        true
+    }
+    pub fn select(&mut self, ids: &[Id]) {
+        self.selected = ids.iter().copied().filter(|&i| i >= FIRST_ID && self.doc.get(i).is_some()).collect();
+        self.vertical = None;
+        self.touch(change::DRAW | change::STATE);
+    }
+
+    // -------------------------------------------------------------------- views
+
+    pub fn zoom(&mut self, view: ViewNo, x: f64, y: f64, k: f64) {
+        if !k.is_finite() || k <= 0.0 {
+            return;
+        }
+        if view == 0 {
+            self.v2.zoom([x, y], k);
+            self.touch(change::VIEW2);
+        } else {
+            self.v3.zoom([x, y], k);
+            self.touch(change::VIEW3);
+        }
+    }
+    pub fn pan(&mut self, view: ViewNo, dx: f64, dy: f64) {
+        if view == 0 {
+            self.v2.pan(dx, dy);
+            self.touch(change::VIEW2);
+        } else {
+            self.v3.pan(dx, dy);
+            self.touch(change::VIEW3);
+        }
+    }
+    pub fn orbit(&mut self, dx: f64, dy: f64) {
+        self.v3.orbit(dx, dy);
+        self.touch(change::VIEW3);
+    }
+    pub fn look(&mut self, yaw: f64, pitch: f64) {
+        self.v3.set(yaw, pitch);
+        self.touch(change::VIEW3);
+    }
+    pub fn fit(&mut self, view: ViewNo) {
+        if view == 0 { self.v2.fit(&self.doc) } else { self.v3.fit(&self.doc) }
+        self.touch(change::DRAW);
+    }
+    pub fn home(&mut self, view: ViewNo) {
+        if view == 0 { self.v2.reset() } else { self.v3.reset() }
+        self.touch(change::DRAW);
+    }
+
+    // -------------------------------------------------------------------- tools
+
+    pub fn tool(&self) -> &'static str {
+        self.tool.id
+    }
+    pub fn set_tool(&mut self, id: &str) -> bool {
+        let Some(t) = find_tool(id) else { return false };
+        if self.read_only && t.mode != Mode::Move {
+            return false;
+        }
+        self.cancel();
+        self.tool = t;
+        self.style_from = None;
+        self.hover = None;
+        if t.mode != Mode::Move {
+            self.selected.clear();
+        }
+        self.touch(change::DRAW | change::STATE);
+        true
+    }
+    /// Drops the clicks of an unfinished tool, including the points they created.
+    pub fn cancel(&mut self) {
+        self.ask = None;
+        self.preview = None;
+        self.drag = Drag::None;
+        if let Some(p) = std::mem::take(&mut self.picks).into_iter().next() {
+            self.doc.restore(&p.before);
+            self.after_restore();
+        }
+        self.touch(change::DRAW | change::STATE);
+    }
+    /// Escape: first the unfinished clicks, then the tool, then the selection.
+    pub fn escape(&mut self) {
+        if !self.picks.is_empty() || self.ask.is_some() || self.style_from.is_some() {
+            self.cancel();
+            self.style_from = None;
+        } else if self.tool.mode != Mode::Move {
+            self.set_tool("move");
+        } else {
+            self.select(&[]);
+        }
+    }
+    /// Enter or double click finishes a polygon.
+    pub fn finish(&mut self) -> bool {
+        if matches!(self.tool.mode, Mode::Polygon | Mode::OnPolygon)
+            && self.picks.len() >= 3
+            && self.picks.iter().all(|p| p.kind == Kind::Point)
+        {
+            self.close_polygon();
+            self.preview = None;
+            return true;
+        }
+        false
+    }
+
+    fn forms(&self, view: ViewNo) -> impl Iterator<Item = (usize, &'static Form)> + use<> {
+        self.tool.forms.iter().enumerate().filter(move |(_, f)| view == 1 || !f.space)
+    }
+    /// Which argument each pick fills, if this form still fits.
+    fn assign(&self, f: &Form) -> Option<Vec<usize>> {
+        let mut used = vec![false; f.args.len()];
+        self.picks
+            .iter()
+            .map(|p| {
+                let i = (0..f.args.len()).find(|&i| !used[i] && f.args[i].accepts(p.kind))?;
+                used[i] = true;
+                Some(i)
+            })
+            .collect()
+    }
+    /// Argument types that the next click may fill, and whether a new point is fine.
+    fn wanted(&self, view: ViewNo) -> (Vec<Ty>, bool) {
+        if self.tool.mode == Mode::OnPolygon {
+            return match self.picks.first().map(|p| p.kind) {
+                None => (vec![Ty::P, Ty::G], true),
+                Some(Kind::Point) => (vec![Ty::P], true),
+                Some(_) => (vec![Ty::P], true),
+            };
+        }
+        if matches!(self.tool.mode, Mode::Polygon | Mode::Point) {
+            return (vec![Ty::P], true);
+        }
+        let (mut out, mut new_point) = (vec![], false);
+        for (_, f) in self.forms(view) {
+            let Some(a) = self.assign(f) else { continue };
+            let open: Vec<Ty> = (0..f.args.len()).filter(|i| !a.contains(i)).map(|i| f.args[i]).collect();
+            new_point |= open.first() == Some(&Ty::P);
+            out.extend(open);
+        }
+        (out, new_point && !self.tool.pick_only)
+    }
+
+    /// The object under the pointer that fits the tool, as an expression.
+    fn pick_hit(&self, hits: &[Hit], want: &[Ty], view: ViewNo) -> Option<(String, Kind, V3, Id)> {
+        for h in hits {
+            let n = self.doc.get(h.id)?;
+            let fresh = |t: &str| !self.picks.iter().any(|p| p.text == t);
+            let fits = |k: Kind| want.iter().any(|t| *t != Ty::N && t.accepts(k));
+            // A side or face is more specific than the whole body.
+            if let Some((op, i)) = h.part {
+                let kind = if op == Op::Edge { Kind::Segment } else { Kind::Polygon };
+                let cmd = match (op, n.kind) {
+                    (Op::Edge, Kind::Polygon) => "Side",
+                    (Op::Edge, _) => "Edge",
+                    _ => "Face",
+                };
+                let text = format!("{cmd}({}, {i})", n.name);
+                let whole = want.iter().any(|t| matches!(t, Ty::X | Ty::Solid) && t.accepts(n.kind)) || want.contains(&Ty::Path) && op == Op::Edge && n.kind == Kind::Polygon;
+                if !whole && fits(kind) && fresh(&text) {
+                    return Some((text, kind, h.at, h.id));
+                }
+            }
+            // In the flat view an area only counts when nothing but areas is wanted.
+            let area_ok = h.rank < 3 || view == 1 || !want.contains(&Ty::P) || want.contains(&Ty::G) || want.contains(&Ty::X);
+            if area_ok && fits(n.kind) && fresh(&n.name) {
+                return Some((n.name.clone(), n.kind, h.at, h.id));
+            }
+        }
+        None
+    }
+
+    /// Finds or creates the point that a click means and returns its name.
+    fn point_at(&mut self, view: ViewNo, s: [f64; 2], hits: &[Hit], alt: bool) -> Option<Id> {
+        if let Some(h) = hits.first().filter(|h| h.rank == 0) {
+            return Some(h.id);
+        }
+        let tol = 12.0;
+        let dist = |e: &Engine, p: V3| {
+            let q = if view == 0 { e.v2.at(p) } else { e.v3.project(p) };
+            (q[0] - s[0]).hypot(q[1] - s[1])
+        };
+        let name = |e: &Engine, i: Id| e.doc.get(i).map(|n| n.name.clone()).unwrap_or_default();
+        let curves: Vec<&Hit> = hits.iter().filter(|h| h.rank == 2).take(4).collect();
+        // Corners of polygons and solids that have no point yet
+        for h in curves.iter().filter(|h| h.part.is_some()) {
+            let pts: &[V3] = match self.doc.value(h.id) {
+                Value::Polygon(p) => p,
+                Value::Solid(Solid::Poly { verts, .. }) => verts,
+                _ => continue,
+            };
+            let best = (0..pts.len()).min_by(|&a, &b| dist(self, pts[a]).total_cmp(&dist(self, pts[b])));
+            if let Some(k) = best.filter(|&k| dist(self, pts[k]) <= tol) {
+                return self.reuse(&format!("Vertex({}, {})", name(self, h.id), k + 1));
+            }
+        }
+        // Crossings
+        for (i, a) in curves.iter().enumerate() {
+            for b in &curves[i + 1..] {
+                // Always in the same order, so that a point is found again.
+                let (a, b) = if a.id <= b.id { (a, b) } else { (b, a) };
+                let (Some(ta), Some(tb)) = (self.part_name(a), self.part_name(b)) else { continue };
+                let (x, y) = (self.part_value(a), self.part_value(b));
+                let best = crate::geo::intersect(&x, &y)
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(k, p)| Some((k, dist(self, p?))))
+                    .filter(|q| q.1 <= tol)
+                    .min_by(|a, b| a.1.total_cmp(&b.1));
+                if let Some((k, _)) = best
+                    && let Some(id) = self.reuse(&format!("Intersect({ta}, {tb}, {})", k + 1))
+                {
+                    return Some(id);
+                }
+            }
+        }
+        // On one object: always for lines, for surfaces only in space.
+        let on = curves.first().copied().or(hits.iter().find(|h| view == 1 && h.rank == 3));
+        if let Some(h) = on {
+            let k = self.doc.get(h.id)?.kind;
+            let solid = matches!(k, Kind::Solid);
+            let t = if solid { self.part_name(h)? } else { name(self, h.id) };
+            let flat = h.rank == 3 && (matches!(k, Kind::Polygon | Kind::Circle | Kind::Conic | Kind::Arc | Kind::Curve) || h.part.is_some());
+            let cmd = if flat { "PointIn" } else { "Point" };
+            if ops::Ty::Path.accepts(k)
+                && let Ok(ids) = self.doc.define(&format!("{cmd}({t})"))
+            {
+                self.doc.move_point(ids[0], h.at);
+                self.doc.update(&ids);
+                return Some(ids[0]);
+            }
+        }
+        let p = self.free_at(view, s, 0.0, alt)?;
+        Some(self.doc.add(None, Def::point(p)))
+    }
+    fn part_name(&self, h: &Hit) -> Option<String> {
+        let n = self.doc.get(h.id)?;
+        Some(match (h.part, n.kind) {
+            (Some((Op::Edge, i)), Kind::Solid) => format!("Edge({}, {i})", n.name),
+            (Some((Op::Edge, i)), Kind::Polygon) => format!("Side({}, {i})", n.name),
+            (Some((Op::Face, i)), _) => format!("Face({}, {i})", n.name),
+            _ => n.name.clone(),
+        })
+    }
+    fn part_value(&self, h: &Hit) -> Value {
+        let v = self.doc.value(h.id);
+        match h.part {
+            Some((op, i)) => ops::eval(op, &[v.clone(), Value::num(i as f64)], [0.0; 3]),
+            None => v.clone(),
+        }
+    }
+    /// Existing object with this definition, or a new one.
+    fn reuse(&mut self, src: &str) -> Option<Id> {
+        let (_, mut defs) = self.doc.read(src).ok()?;
+        let d = defs.pop()?;
+        if let Some((n, _)) = self.doc.iter().find(|(n, _)| n.op == d.op && n.args == d.args && !n.args.is_empty()) {
+            return Some(n.id);
+        }
+        Some(self.doc.add(None, d))
+    }
+
+    /// Position for a free point: on the drawing plane, or on the horizontal plane at
+    /// height `z`.
+    fn free_at(&self, view: ViewNo, s: [f64; 2], z: f64, alt: bool) -> Option<V3> {
+        let snap = self.set.snap && !alt;
+        if view == 0 {
+            let p = self.v2.world(s);
+            let q = if snap && self.set.grid[0] { self.v2.snap(p) } else { p };
+            return Some(if q == p { tidy(p, self.v2.scale) } else { q });
+        }
+        let ray = self.v3.ray(s);
+        let p = if ray.d.z.abs() > 0.03 {
+            let t = (z - ray.p.z) / ray.d.z;
+            v3(ray.p.x + ray.d.x * t, ray.p.y + ray.d.y * t, z)
+        } else {
+            // Seen from the side the horizontal plane is a line: use the plane of the screen.
+            let pl = Plane { p: self.v3.target, n: self.v3.e() };
+            let mut q = ray.at(crate::geo::line_plane(&ray, &pl)?);
+            q.z = z;
+            q
+        };
+        let mut p = tidy(p, self.v3.scale);
+        if snap && self.set.grid[1] {
+            let step = nice_step(34.0 / self.v3.scale) / 2.0;
+            let q = v3((p.x / step).round() * step, (p.y / step).round() * step, p.z);
+            let (a, b) = (self.v3.project(p), self.v3.project(q));
+            if (a[0] - b[0]).hypot(a[1] - b[1]) < 6.0 {
+                p = q;
+            }
+        }
+        (p.mag() < 1e6 / self.v3.scale.min(1.0) * 10.0).then_some(p)
+    }
+    /// Position straight above (or below) `base`.
+    fn above(&self, base: V3, s: [f64; 2], alt: bool) -> V3 {
+        let l = Line { p: base, d: Z, ext: Extent::Line };
+        let z = base.z + self.v3.near_ray(&l, s).clamp(-1e6, 1e6);
+        let mut p = tidy(v3(base.x, base.y, z), self.v3.scale);
+        (p.x, p.y) = (base.x, base.y);
+        if self.set.snap && !alt {
+            let step = nice_step(34.0 / self.v3.scale) / 2.0;
+            let q = (p.z / step).round() * step;
+            if (q - p.z).abs() * self.v3.scale < 6.0 {
+                p.z = q;
+            }
+        }
+        p
+    }
+
+    fn click(&mut self, view: ViewNo, s: [f64; 2], m: Mods) {
+        let hits = self.hits_in(view, s, tolerance(m.touch));
+        match self.tool.mode {
+            Mode::Move => {
+                let top = hits.first().map(|h| h.id);
+                match top {
+                    Some(id) if m.add || m.shift => {
+                        if self.selected.contains(&id) {
+                            self.selected.retain(|&i| i != id);
+                        } else {
+                            self.selected.push(id);
+                        }
+                    }
+                    Some(id) => {
+                        // A second click on a free point switches to moving up and down.
+                        let again = view == 1 && self.selected == [id] && self.doc.get(id).is_some_and(|n| n.is_free() && n.kind == Kind::Point);
+                        self.vertical = if again && self.vertical != Some(id) { Some(id) } else { None };
+                        self.selected = vec![id];
+                    }
+                    None if !(m.add || m.shift) => {
+                        self.selected.clear();
+                        self.vertical = None;
+                    }
+                    None => {}
+                }
+                self.touch(change::DRAW | change::STATE);
+            }
+            Mode::Point => {
+                let before = self.doc.snapshot();
+                let n = self.doc.len();
+                if self.point_at(view, s, &hits, m.alt).is_some() && self.doc.len() > n {
+                    self.record(before);
+                }
+            }
+            Mode::Form | Mode::Polygon | Mode::OnPolygon => self.pick(view, s, &hits, m),
+            Mode::Text => {
+                let at = if view == 0 { Some(self.v2.world(s)) } else { self.free_at(1, s, 0.0, m.alt) };
+                if let Some(p) = at {
+                    self.ask = Some(Ask::Text(p));
+                    self.touch(change::STATE);
+                }
+            }
+            Mode::Hide => self.click_style(&hits, |s| s.visible = false),
+            Mode::Label => self.click_style(&hits, |s| s.label = if s.label == Label::None { Label::Name } else { Label::None }),
+            Mode::Delete => {
+                if let Some(h) = hits.first() {
+                    self.delete(&[h.id]);
+                }
+            }
+            Mode::CopyStyle => {
+                let Some(id) = hits.first().map(|h| h.id) else { return };
+                match self.style_from.and_then(|i| self.doc.get(i)).map(|n| n.style.clone()) {
+                    None => {
+                        self.style_from = Some(id);
+                        self.selected = vec![id];
+                        self.touch(change::DRAW | change::STATE);
+                    }
+                    Some(f) => self.click_style(&hits, |s| {
+                        *s = Style { label: s.label, off: s.off, caption: s.caption.clone(), fixed: s.fixed, range: s.range, visible: true, ..f };
+                    }),
+                }
+            }
+        }
+    }
+    fn click_style(&mut self, hits: &[Hit], f: impl FnOnce(&mut Style)) {
+        if let Some(h) = hits.first() {
+            let before = self.doc.snapshot();
+            self.doc.set_style(h.id, f);
+            self.record(before);
+            self.hover = None;
+        }
+    }
+
+    /// One click of a construction tool.
+    fn pick(&mut self, view: ViewNo, s: [f64; 2], hits: &[Hit], m: Mods) {
+        if self.ask.is_some() {
+            return;
+        }
+        let before = self.doc.snapshot();
+        let (want, new_point) = self.wanted(view);
+        // Clicking the first corner again closes a polygon.
+        if let (Some(h), true) = (hits.first(), self.collecting())
+            && self.picks.first().is_some_and(|p| self.doc.find(&p.text) == Some(h.id))
+        {
+            self.finish();
+            return;
+        }
+        let found = self.pick_hit(hits, &want, view).filter(|f| f.1 != Kind::Point || want.contains(&Ty::P) || want.contains(&Ty::X));
+        let pick = if let Some((text, kind, at, _)) = found {
+            Pick { text, kind, at, before }
+        } else if new_point {
+            let lifted = self.tool.lift == Some(self.picks.len()) && !self.collecting();
+            let id = match self.picks.last() {
+                Some(p) if lifted && view == 1 && !hits.iter().any(|h| h.rank == 0) => {
+                    let base = p.at;
+                    let at = self.over(base, s, m.alt, matches!(p.kind, Kind::Point));
+                    Some(self.doc.add(None, Def::point(at)))
+                }
+                _ => self.point_at(view, s, hits, m.alt),
+            };
+            let Some(id) = id else { return };
+            let Some(n) = self.doc.get(id) else { return };
+            let at = if let Value::Point(p) = self.doc.value(id) { *p } else { ORIGIN };
+            if self.picks.iter().any(|p| p.text == n.name) {
+                self.doc.restore(&before);
+                return;
+            }
+            Pick { text: n.name.clone(), kind: Kind::Point, at, before }
+        } else {
+            return;
+        };
+        self.picks.push(pick);
+        self.touch(change::DRAW | change::OBJECTS | change::STATE);
+        self.advance(view);
+    }
+    /// Point above a base: exactly above single points, freely above an area.
+    fn over(&self, base: V3, s: [f64; 2], alt: bool, exact: bool) -> V3 {
+        let p = self.above(base, s, alt);
+        let q = self.v3.project(p);
+        if exact || (q[0] - s[0]).abs() < 14.0 {
+            return p;
+        }
+        // On the upright plane through the base that faces the viewer.
+        let e = self.v3.e();
+        let n = v3(e.x, e.y, 0.0).unit().unwrap_or(X);
+        let ray = self.v3.ray(s);
+        match crate::geo::line_plane(&ray, &Plane { p: base, n }) {
+            Some(t) => tidy(ray.at(t), self.v3.scale),
+            None => p,
+        }
+    }
+    fn collecting(&self) -> bool {
+        match self.tool.mode {
+            Mode::Polygon => true,
+            Mode::OnPolygon => self.picks.first().is_none_or(|p| p.kind == Kind::Point),
+            _ => false,
+        }
+    }
+
+    fn close_polygon(&mut self) {
+        let src = format!("Polygon({})", self.picks.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(", "));
+        let Ok(ids) = self.doc.define(&src) else { return };
+        let before = self.picks.remove(0).before;
+        self.picks.clear();
+        if self.tool.mode == Mode::Polygon {
+            self.record(before);
+            return;
+        }
+        let Some(n) = self.doc.get(ids[0]) else { return };
+        let at = if let Value::Polygon(p) = self.doc.value(ids[0]) { middle_of(p) } else { ORIGIN };
+        self.picks.push(Pick { text: n.name.clone(), kind: Kind::Polygon, at, before });
+        self.touch(change::DRAW | change::OBJECTS | change::STATE);
+    }
+
+    /// Runs the tool if everything is there, or asks for the missing number.
+    fn advance(&mut self, view: ViewNo) {
+        if self.collecting() {
+            return;
+        }
+        let mut ask = None;
+        for (i, f) in self.forms(view) {
+            let Some(a) = self.assign(f) else { continue };
+            let open: Vec<Ty> = (0..f.args.len()).filter(|i| !a.contains(i)).map(|i| f.args[i]).collect();
+            if open.is_empty() {
+                self.build(i, None);
+                return;
+            }
+            if open == [Ty::N] {
+                ask = Some(i);
+            }
+        }
+        if let Some(i) = ask {
+            self.ask = Some(Ask::Number(i));
+            self.touch(change::STATE);
+        }
+    }
+
+    /// Runs the commands of a form.
+    fn build(&mut self, form: usize, number: Option<&str>) {
+        if let Some(e) = self.try_build(form, number).err() {
+            debug_assert!(false, "{} {e:?}", self.tool.id);
+            self.cancel();
+        }
+    }
+    fn try_build(&mut self, form: usize, number: Option<&str>) -> Result<(), Error> {
+        let f = &self.tool.forms[form];
+        let a = self.assign(f).unwrap_or_default();
+        let mut args: Vec<String> = vec![String::new(); f.args.len()];
+        for (p, &i) in self.picks.iter().zip(&a) {
+            args[i] = p.text.clone();
+        }
+        if let (Some(t), Some(i)) = (number, f.args.iter().position(|t| *t == Ty::N)) {
+            args[i] = t.into();
+        }
+        let start = self.doc.snapshot();
+        let mut made: Vec<Id> = vec![];
+        for src in f.make {
+            let mut cmd = src.to_string();
+            for (i, t) in args.iter().enumerate() {
+                cmd = cmd.replace(&format!("${}", i + 1), t);
+            }
+            for (i, id) in made.iter().enumerate() {
+                cmd = cmd.replace(&format!("%{}", i + 1), self.doc.name(*id));
+            }
+            match self.doc.define_new(&cmd) {
+                Ok(ids) => {
+                    corners(&mut self.doc, &ids);
+                    made.extend(ids);
+                }
+                Err(e) if e.key == "empty" => break, // nothing in common right now
+                Err(e) => {
+                    self.doc.restore(&start);
+                    return Err(e);
+                }
+            }
+        }
+        if let Some(p) = std::mem::take(&mut self.picks).into_iter().next() {
+            self.record(p.before);
+        }
+        self.ask = None;
+        self.preview = None;
+        Ok(())
+    }
+
+    /// Answers a question for a number or a text.
+    pub fn answer(&mut self, text: &str) -> Result<(), Error> {
+        match self.ask.clone() {
+            Some(Ask::Number(form)) => {
+                let (_, stmt) = parse(text, &self.doc)?;
+                let Stmt::Expr(e) = stmt else { return err("syntax", text) };
+                match e.kind(&self.doc)? {
+                    Kind::Num | Kind::Angle => {}
+                    k => return err("type", k.name()),
+                }
+                self.try_build(form, Some(&format!("({text})")))
+            }
+            Some(Ask::Text(at)) => {
+                if text.trim().is_empty() {
+                    return err("syntax", "");
+                }
+                let before = self.doc.snapshot();
+                let (lits, args) = parse_text(text, &self.doc);
+                self.doc.add(None, Def { op: Op::Free, kind: Kind::Text, args, st: [at.x, at.y, at.z], lits });
+                self.ask = None;
+                self.record(before);
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    // -------------------------------------------------------------------- pointer
+
+    pub fn pointer_down(&mut self, view: ViewNo, x: f64, y: f64, b: u8, m: Mods) {
+        let s = [x, y];
+        (self.start, self.last, self.moved) = (s, s, false);
+        self.preview = None;
+        if b != button::PRIMARY {
+            self.drag = Drag::Pan;
+            return;
+        }
+        let hits = self.hits_in(view, s, tolerance(m.touch));
+        let empty = if view == 0 { Drag::Pan } else { Drag::Orbit };
+        self.drag = match self.tool.mode {
+            Mode::Move => self.grab(view, s, &hits, m).unwrap_or(if m.shift && view == 0 { Drag::Box } else { empty }),
+            Mode::Point | Mode::Form | Mode::Polygon | Mode::OnPolygon => {
+                let (_, new_point) = self.wanted(view);
+                let on_point = hits.first().is_some_and(|h| h.rank == 0);
+                // Dragging draws from point to point. In space it turns the view unless it starts at a point.
+                if new_point && self.ask.is_none() && (view == 0 || on_point) { Drag::Tool } else { empty }
+            }
+            _ => empty,
+        };
+        if self.tool.mode == Mode::Move {
+            self.hover = hits.first().map(|h| h.id);
+            self.touch(change::DRAW);
+        }
+    }
+
+    /// What a drag that starts here moves.
+    fn grab(&self, view: ViewNo, s: [f64; 2], hits: &[Hit], m: Mods) -> Option<Drag> {
+        let top = hits.first();
+        let label = if view == 0 { self.v2.label_at(&self.doc, &self.set, s) } else { self.v3.label_at(&self.doc, &self.set, s) };
+        if let (Some(id), false) = (label, self.read_only)
+            && top.is_none_or(|h| h.rank != 0)
+        {
+            return self.doc.get(id).map(|n| Drag::Label(id, n.style.off));
+        }
+        let h = top?;
+        let n = self.doc.get(h.id)?;
+        if n.kind == Kind::Text {
+            let Value::Text { at, .. } = self.doc.value(h.id) else { return None };
+            return (!n.style.fixed && !self.read_only).then(|| Drag::Text(h.id, *at, self.plane_point(view, s, at.z)));
+        }
+        let ids: Vec<Id> = if h.rank == 0 && self.selected.contains(&h.id) && self.selected.len() > 1 {
+            self.selected.iter().copied().filter(|&i| self.doc.get(i).is_some_and(|n| n.is_free() && n.is_movable() && n.kind == Kind::Point)).collect()
+        } else if n.kind == Kind::Point {
+            if !n.is_movable() {
+                return None;
+            }
+            vec![h.id]
+        } else {
+            self.carriers(h.id)?
+        };
+        let pts: Vec<(Id, V3)> = ids
+            .into_iter()
+            .filter_map(|i| if let Value::Point(p) = self.doc.value(i) { Some((i, *p)) } else { None })
+            .collect();
+        let vertical = view == 1 && (m.shift || self.vertical == Some(h.id));
+        (!pts.is_empty()).then(|| Drag::Points { ids: pts, from: h.at, vertical })
+    }
+    /// Free points that carry an object, if they alone decide where it is.
+    fn carriers(&self, id: Id) -> Option<Vec<Id>> {
+        let n = self.doc.get(id)?;
+        if n.is_free() || n.style.fixed {
+            return None;
+        }
+        let mut out = vec![];
+        let mut todo = n.deps().to_vec();
+        while let Some(i) = todo.pop() {
+            let n = self.doc.get(i)?;
+            match n.kind {
+                Kind::Num | Kind::Angle => continue,
+                Kind::Point if n.is_free() => {
+                    if n.style.fixed {
+                        return None;
+                    }
+                    if !out.contains(&i) {
+                        out.push(i);
+                    }
+                }
+                // Bodies stand on polygons and circles that stand on points.
+                Kind::Polygon | Kind::Circle if !n.deps().is_empty() => todo.extend(n.deps()),
+                _ => return None,
+            }
+        }
+        (!out.is_empty()).then_some(out)
+    }
+    fn plane_point(&self, view: ViewNo, s: [f64; 2], z: f64) -> V3 {
+        if view == 0 {
+            return self.v2.world(s);
+        }
+        let r = self.v3.ray(s);
+        if r.d.z.abs() > 0.08 { r.at((z - r.p.z) / r.d.z) } else { r.at(r.param(self.v3.target)) }
+    }
+
+    /// Pointer movement, with or without a pressed button. `pressed` ends stale drags.
+    pub fn pointer_move(&mut self, view: ViewNo, x: f64, y: f64, pressed: bool, m: Mods) {
+        let s = [x, y];
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        if !pressed {
+            self.drag = Drag::None;
+            self.last = s;
+            self.look_around(view, s, m);
+            return;
+        }
+        let d = [s[0] - self.last[0], s[1] - self.last[1]];
+        if !self.moved {
+            if (s[0] - self.start[0]).hypot(s[1] - self.start[1]) < if m.touch { 9.0 } else { 3.5 } {
+                return;
+            }
+            self.moved = true;
+            match &self.drag {
+                Drag::Points { .. } | Drag::Label(..) | Drag::Text(..) => {
+                    let before = self.doc.snapshot();
+                    self.record(before);
+                }
+                Drag::Tool => {
+                    self.click(view, self.start, m);
+                    if self.tool.mode == Mode::Point {
+                        // The new point follows the pointer.
+                        let hits = self.hits_in(view, self.start, tolerance(m.touch));
+                        self.drag = match hits.first().filter(|h| h.rank == 0) {
+                            Some(h) if self.doc.get(h.id).is_some_and(Node::is_movable) => {
+                                Drag::Points { ids: vec![(h.id, h.at)], from: h.at, vertical: false }
+                            }
+                            _ => Drag::None,
+                        };
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.last = s;
+        match &self.drag {
+            Drag::None => {}
+            Drag::Pan => self.pan(view, d[0], d[1]),
+            Drag::Orbit => self.orbit(d[0], d[1]),
+            Drag::Box => self.touch(change::DRAW),
+            Drag::Tool => self.look_around(view, s, m),
+            &Drag::Label(id, off) => {
+                let o = [off[0] + (s[0] - self.start[0]) as f32, off[1] + (s[1] - self.start[1]) as f32];
+                self.doc.set_style(id, |st| st.off = o);
+                self.touch(change::DRAW);
+            }
+            &Drag::Text(id, at, from) => {
+                let p = at + (self.plane_point(view, s, at.z) - from);
+                self.doc.set_state(id, [p.x, p.y, at.z]);
+                self.doc.update(&[id]);
+                self.touch(change::DRAW);
+            }
+            Drag::Points { ids, from, vertical } => {
+                let (ids, from, vertical) = (ids.clone(), *from, *vertical || view == 1 && m.shift);
+                self.drag_points(view, s, &ids, from, vertical, m.alt);
+            }
+        }
+    }
+
+    fn drag_points(&mut self, view: ViewNo, s: [f64; 2], ids: &[(Id, V3)], from: V3, vertical: bool, alt: bool) {
+        // Keeps the distance between pointer and point from the start of the drag.
+        let off = if view == 0 { self.v2.at(from) } else { self.v3.project(from) };
+        let s = [s[0] + off[0] - self.start[0], s[1] + off[1] - self.start[1]];
+        if let [(id, p0)] = ids {
+            let Some(n) = self.doc.get(*id) else { return };
+            let to = if n.is_free() {
+                match view {
+                    0 => self.free_at(0, s, 0.0, alt).map(|p| v3(p.x, p.y, 0.0)),
+                    _ if vertical => Some(self.above(*p0, s, alt)),
+                    _ if self.v3.e().z.abs() < 0.08 => Some(tidy(self.v3.ray(s).at(self.v3.ray(s).param(*p0)), self.v3.scale)),
+                    _ => self.free_at(1, s, p0.z, alt),
+                }
+            } else {
+                let path = n.args[0].eval(&self.doc);
+                match (view, n.op == Op::PointIn) {
+                    (0, _) => Some(self.v2.world(s)),
+                    (_, true) => {
+                        let ray = self.v3.ray(s);
+                        path.plane().and_then(|p| crate::geo::line_plane(&ray, &p)).map(|t| ray.at(t))
+                    }
+                    _ => self.v3.pick_on(&path, s),
+                }
+            };
+            if let Some(p) = to {
+                self.doc.move_point(*id, p);
+                self.doc.update(&[*id]);
+            }
+        } else {
+            let d = match (view, vertical) {
+                (0, _) => self.v2.world(s) - v3(from.x, from.y, 0.0),
+                (_, true) => self.above(from, s, true) - from,
+                _ if self.v3.e().z.abs() < 0.08 => self.v3.ray(s).at(self.v3.ray(s).param(from)) - from,
+                _ => self.plane_point(1, s, from.z) - from,
+            };
+            if d.mag() > 1e9 {
+                return;
+            }
+            // The grid catches the first point; the others keep their distance.
+            let first = ids[0].1;
+            let q = first + d;
+            let grid = self.set.snap && !alt && view == 0 && self.set.grid[0];
+            let q = if grid { self.v2.snap(q) } else { q };
+            let d = tidy(q - first, if view == 0 { self.v2.scale } else { self.v3.scale });
+            for &(id, p) in ids {
+                self.doc.move_point(id, p + d);
+            }
+            self.doc.update(&ids.iter().map(|x| x.0).collect::<Vec<_>>());
+        }
+        self.touch(change::DRAW | change::VALUES);
+    }
+
+    /// Hover highlight and preview of the next click.
+    fn look_around(&mut self, view: ViewNo, s: [f64; 2], m: Mods) {
+        let hits = self.hits_in(view, s, tolerance(m.touch));
+        let hover = match self.tool.mode {
+            Mode::Move | Mode::Hide | Mode::Label | Mode::Delete | Mode::CopyStyle => hits.first().map(|h| h.id),
+            Mode::Text => None,
+            Mode::Point => hits.first().filter(|h| h.rank < 3 || view == 1).map(|h| h.id),
+            _ => {
+                let (want, new_point) = self.wanted(view);
+                let hit = self.pick_hit(&hits, &want, view).map(|h| h.3);
+                hit.or(hits.first().filter(|h| new_point && (h.rank == 0 || h.rank == 2)).map(|h| h.id))
+            }
+        };
+        if hover != self.hover {
+            self.hover = hover;
+            self.touch(change::DRAW);
+        }
+        let building = !self.picks.is_empty() && self.ask.is_none();
+        if building || self.preview.is_some() {
+            self.preview = if building { self.foresee(view, s, m) } else { None };
+            self.touch(change::DRAW);
+        }
+    }
+
+    /// The construction as it would be after a click here.
+    fn foresee(&self, view: ViewNo, s: [f64; 2], m: Mods) -> Option<Doc> {
+        let mut sim = Engine {
+            doc: self.doc.clone(), set: self.set.clone(), v2: self.v2, v3: self.v3, tool: self.tool,
+            picks: self.picks.iter().map(|p| Pick { text: p.text.clone(), kind: p.kind, at: p.at, before: vec![] }).collect(),
+            ..Engine::new()
+        };
+        let hits = self.hits_in(view, s, tolerance(m.touch));
+        sim.pick(view, s, &hits, m);
+        if self.collecting() && sim.picks.len() > self.picks.len() {
+            // The outline so far
+            let t: Vec<&str> = sim.picks.iter().map(|p| p.text.as_str()).collect();
+            let cmd = if t.len() == 2 { "Segment" } else { "Polygon" };
+            let src = format!("{cmd}({})", t.join(", "));
+            let _ = sim.doc.define(&src);
+        }
+        Some(sim.doc)
+    }
+
+    pub fn pointer_up(&mut self, view: ViewNo, x: f64, y: f64, m: Mods) {
+        let s = [x, y];
+        let drag = std::mem::replace(&mut self.drag, Drag::None);
+        self.preview = None;
+        if !self.moved {
+            if !matches!(drag, Drag::None) {
+                self.click(view, s, m);
+            }
+        } else {
+            match drag {
+                Drag::Tool => {
+                    // A drag that comes back to its start is just a click.
+                    self.click(view, s, m);
+                }
+                Drag::Box => self.select_box(self.start, s),
+                Drag::Points { .. } | Drag::Label(..) | Drag::Text(..) => self.touch(change::OBJECTS | change::STATE),
+                _ => {}
+            }
+        }
+        self.moved = false;
+        if m.touch {
+            self.hover = None;
+        }
+        self.touch(change::DRAW);
+    }
+    /// The pointer was taken over, for example by a second finger.
+    pub fn pointer_cancel(&mut self) {
+        self.drag = Drag::None;
+        self.moved = false;
+        self.preview = None;
+        self.hover = None;
+        self.touch(change::DRAW);
+    }
+    pub fn pointer_leave(&mut self) {
+        if matches!(self.drag, Drag::None) && (self.hover.is_some() || self.preview.is_some()) {
+            self.hover = None;
+            self.preview = None;
+            self.touch(change::DRAW);
+        }
+    }
+
+    fn select_box(&mut self, a: [f64; 2], b: [f64; 2]) {
+        let (lo, hi) = ([a[0].min(b[0]), a[1].min(b[1])], [a[0].max(b[0]), a[1].max(b[1])]);
+        let inside = |p: V3| {
+            let q = self.v2.at(p);
+            q[0] >= lo[0] && q[0] <= hi[0] && q[1] >= lo[1] && q[1] <= hi[1]
+        };
+        self.selected = self
+            .doc
+            .iter()
+            .filter(|(n, v)| {
+                n.style.visible && is_flat(v)
+                    && match v {
+                        Value::Point(p) => inside(*p),
+                        Value::Line(l) if l.ext == Extent::Segment => inside(l.p) && inside(l.p + l.d),
+                        Value::Polygon(p) => p.iter().all(|&p| inside(p)),
+                        Value::Conic(c) if c.kind == ConicKind::Ellipse => (0..8).all(|i| inside(c.at(i as f64 * PI / 4.0))),
+                        Value::Text { at, .. } => inside(*at),
+                        Value::Angle(a) => inside(a.at),
+                        Value::Vector { at, v } => inside(*at) && inside(*at + *v),
+                        _ => false,
+                    }
+            })
+            .map(|(n, _)| n.id)
+            .collect();
+        self.touch(change::DRAW | change::STATE);
+    }
+
+    /// Moves the selected free points and numbers with the keyboard.
+    pub fn nudge(&mut self, dx: f64, dy: f64, dz: f64) -> bool {
+        let ids: Vec<Id> = self.selected.iter().copied().filter(|&i| self.doc.get(i).is_some_and(|n| n.is_movable() && n.kind != Kind::Text)).collect();
+        if ids.is_empty() {
+            return false;
+        }
+        let before = self.doc.snapshot();
+        for &id in &ids {
+            let Some(n) = self.doc.get(id) else { continue };
+            if matches!(n.kind, Kind::Num | Kind::Angle) {
+                let [lo, hi, step] = n.style.range;
+                let v = (n.st[0] + (dx + dy) * step).clamp(lo.min(n.st[0]), hi.max(n.st[0]));
+                self.doc.set_state(id, [(v / step).round() * step, 0.0, 0.0]);
+            } else if let Value::Point(p) = *self.doc.value(id) {
+                let q = p + v3(dx, dy, dz) * 0.1;
+                let r = |v: f64| (v * 1e9).round() / 1e9;
+                self.doc.move_point(id, v3(r(q.x), r(q.y), r(q.z)));
+            }
+        }
+        self.doc.update(&ids);
+        self.record(before);
+        true
+    }
+
+    // -------------------------------------------------------------------- state for the interface
+
+    pub fn state(&self) -> String {
+        let mut s = String::new();
+        let mut o = ObjW::new(&mut s);
+        o.str("tool", self.tool.id).num("picks", self.picks.len() as f64);
+        o.raw("selected", &format!("{:?}", self.selected));
+        o.bool("canUndo", self.can_undo()).bool("canRedo", self.can_redo());
+        o.bool("canFinish", self.collecting() && self.picks.len() >= 3);
+        match &self.ask {
+            Some(Ask::Number(_)) => o.str("ask", if self.tool.default.contains('°') { "angle" } else { "number" }).str("default", self.tool.default),
+            Some(Ask::Text(_)) => o.str("ask", "text").str("default", ""),
+            None => &mut o,
+        };
+        o.bool("vertical", self.vertical.is_some());
+        o.num("yaw", self.v3.yaw).num("pitch", self.v3.pitch);
+        let mut t = String::new();
+        self.set.write(&mut t);
+        o.raw("settings", &t);
+        o.end();
+        s
+    }
+
+    /// Everything the object list and the style editor show.
+    pub fn objects(&self) -> String {
+        let mut s = String::from("[");
+        for (i, (n, v)) in self.doc.iter().enumerate() {
+            if i > 0 {
+                s.push(',');
+            }
+            let mut o = ObjW::new(&mut s);
+            o.num("id", n.id as f64).str("name", &n.name).str("kind", n.kind.name()).str("def", &self.doc.show_def(n));
+            o.str("value", &show::value(v, self.set.digits as usize)).bool("defined", v.is_defined());
+            o.bool("free", n.is_free()).bool("movable", n.is_movable());
+            if let (true, Kind::Num | Kind::Angle) = (n.is_free(), n.kind) {
+                o.num("num", n.st[0]);
+                o.raw("range", &format!("[{},{},{}]", n.style.range[0], n.style.range[1], n.style.range[2]));
+            }
+            if let Some(p) = n.owner {
+                o.num("owner", p as f64);
+            }
+            let st = &n.style;
+            o.str("color", &format!("#{:06x}", st.color)).num("fill", st.fill as f64).num("width", st.width as f64);
+            o.num("size", st.size as f64).num("dash", st.dash as f64).bool("visible", st.visible);
+            o.str("label", st.label.key()).str("caption", &st.caption).bool("fixed", st.fixed).num("ticks", st.ticks as f64);
+            o.end();
+        }
+        s.push(']');
+        s
+    }
+    /// Only the value texts, in the order of [`Engine::objects`].
+    pub fn values(&self) -> String {
+        let mut s = String::from("[");
+        for (i, (_, v)) in self.doc.iter().enumerate() {
+            if i > 0 {
+                s.push(',');
+            }
+            quote(&mut s, &show::value(v, self.set.digits as usize));
+        }
+        s.push(']');
+        s
+    }
+
+    // -------------------------------------------------------------------- files
+
+    pub fn save(&self) -> String {
+        // Points of an unfinished tool are not part of the construction.
+        let mut clean;
+        let doc = match self.picks.first() {
+            Some(p) => {
+                clean = self.doc.clone();
+                clean.restore(&p.before);
+                &clean
+            }
+            None => &self.doc,
+        };
+        let mut s = String::new();
+        let mut o = ObjW::new(&mut s);
+        o.str("app", "geopen").num("version", 1.0);
+        let mut t = String::new();
+        self.set.write(&mut t);
+        o.raw("settings", &t);
+        o.raw("view2", &format!("[{},{},{}]", self.v2.x, self.v2.y, self.v2.scale));
+        let v = &self.v3;
+        o.raw("view3", &format!("[{},{},{},{},{},{}]", v.yaw, v.pitch, v.target.x, v.target.y, v.target.z, v.scale));
+        t.clear();
+        doc.write_objects(&mut t);
+        o.raw("objects", &t);
+        o.end();
+        s
+    }
+
+    /// Replaces the construction. Nothing changes if the file is damaged.
+    pub fn load(&mut self, src: &str) -> Result<(), Error> {
+        let Some(j) = Json::parse(src) else { return err("file", "JSON") };
+        if j.str("app") != Some("geopen") {
+            return err("file", "app");
+        }
+        if j.num("version").is_none_or(|v| v > 1.0) {
+            return err("version", "");
+        }
+        let doc = Doc::read_objects(j.arr("objects").unwrap_or(&[]))?;
+        self.cancel();
+        let before = self.doc.snapshot();
+        self.doc = doc;
+        self.record(before);
+        self.selected.clear();
+        self.after_restore();
+        self.set = Settings::default();
+        if let Some(s) = j.get("settings") {
+            self.set.read(s);
+        }
+        self.v3.perspective = self.set.perspective;
+        let nums = |k: &str, n: usize| -> Option<Vec<f64>> {
+            let v: Vec<f64> = j.arr(k)?.iter().filter_map(Json::as_f64).collect();
+            (v.len() == n).then_some(v)
+        };
+        if let Some(v) = nums("view2", 3).filter(|v| v[2] > 0.0) {
+            (self.v2.x, self.v2.y) = (v[0].clamp(-1e12, 1e12), v[1].clamp(-1e12, 1e12));
+            self.v2.scale = v[2].clamp(1e-6, 1e10);
+        }
+        if let Some(v) = nums("view3", 6).filter(|v| v[5] > 0.0) {
+            self.v3.set(v[0], v[1]);
+            self.v3.target = v3(v[2], v[3], v[4]);
+            self.v3.scale = v[5].clamp(1e-5, 1e7);
+        }
+        Ok(())
+    }
+}
+
+/// Corners that a new body or regular polygon adds get points with names.
+fn corners(d: &mut Doc, ids: &[Id]) {
+    for &id in ids {
+        let Some(n) = d.get(id) else { continue };
+        let first = match n.op {
+            Op::Cube | Op::Tetra | Op::Octa | Op::RegPoly | Op::RegPolyIn => 2,
+            Op::Prism | Op::PrismH | Op::Pyramid | Op::PyramidH => {
+                match n.args[0].eval(d) {
+                    Value::Polygon(p) => p.len() + usize::from(n.op == Op::Pyramid),
+                    _ => continue,
+                }
+            }
+            _ => continue,
+        };
+        let top = if n.op == Op::Prism {
+            // The top corner that was clicked exists already.
+            Some(first)
+        } else {
+            None
+        };
+        let count = match d.value(id) {
+            Value::Polygon(p) => p.len(),
+            Value::Solid(Solid::Poly { verts, .. }) => verts.len(),
+            _ => continue,
+        };
+        // Corners above A, B, C are called A', B', C'.
+        let base: Vec<String> = match (n.op, n.args.first()) {
+            (Op::Prism | Op::PrismH, Some(Expr::Ref(p))) => d
+                .get(*p)
+                .filter(|p| p.op == Op::Polygon)
+                .map(|p| p.args.iter().map(|a| a.show(d)).collect())
+                .unwrap_or_default(),
+            _ => vec![],
+        };
+        let name = n.name.clone();
+        for k in first..count.min(first + 40) {
+            if top == Some(k) {
+                continue;
+            }
+            let want = base.get(k - first).map(|b| format!("{b}'"));
+            let src = format!("Vertex({name}, {})", k + 1);
+            if let Ok((_, mut defs)) = d.read(&src)
+                && let Some(def) = defs.pop()
+            {
+                let v = d.add(want, def);
+                d.set_owner(v, id);
+            }
+        }
+    }
+}
+
+fn tolerance(touch: bool) -> f64 {
+    if touch { 20.0 } else { 9.0 }
+}
+
+/// Rounds coordinates to about a third of a pixel, which gives short numbers.
+fn tidy(p: V3, scale: f64) -> V3 {
+    let k = 10f64.powf((scale * 3.0).log10().ceil().clamp(-12.0, 12.0));
+    let r = |v: f64| {
+        let x = (v * k).round() / k;
+        if x == 0.0 { 0.0 } else { x }
+    };
+    v3(r(p.x), r(p.y), r(p.z))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const M: Mods = Mods { shift: false, add: false, alt: false, touch: false };
+
+    struct Rig(Engine);
+    impl Rig {
+        fn new(lines: &[&str]) -> Rig {
+            let mut e = Engine::new();
+            for l in lines {
+                e.command(l).unwrap_or_else(|x| panic!("{l}: {x:?}"));
+            }
+            Rig(e)
+        }
+        fn screen(&self, view: ViewNo, p: V3) -> [f64; 2] {
+            if view == 0 { self.0.v2.at(p) } else { self.0.v3.project(p) }
+        }
+        fn click(&mut self, view: ViewNo, p: V3) {
+            let s = self.screen(view, p);
+            self.0.pointer_move(view, s[0], s[1], false, M);
+            self.0.pointer_down(view, s[0], s[1], 0, M);
+            self.0.pointer_up(view, s[0], s[1], M);
+        }
+        fn drag(&mut self, view: ViewNo, a: V3, b: V3) {
+            let (a, b) = (self.screen(view, a), self.screen(view, b));
+            self.0.pointer_down(view, a[0], a[1], 0, M);
+            for i in 1..=5 {
+                let t = i as f64 / 5.0;
+                self.0.pointer_move(view, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, true, M);
+            }
+            self.0.pointer_up(view, b[0], b[1], M);
+        }
+        fn point(&self, n: &str) -> V3 {
+            match self.0.doc.find(n).map(|i| self.0.doc.value(i)) {
+                Some(Value::Point(p)) => *p,
+                v => panic!("{n}: {v:?} in {}", self.defs()),
+            }
+        }
+        fn defs(&self) -> String {
+            self.0.doc.iter().map(|(n, _)| format!("{} = {}", n.name, self.0.doc.show_def(n))).collect::<Vec<_>>().join("; ")
+        }
+        fn last(&self) -> (&Node, &Value) {
+            self.0.doc.iter().last().unwrap()
+        }
+    }
+    fn p(x: f64, y: f64) -> V3 {
+        v3(x, y, 0.0)
+    }
+
+    #[test]
+    fn a_triangle_with_its_circumcircle() {
+        let mut r = Rig::new(&[]);
+        r.0.set_tool("polygon");
+        for q in [p(0.0, 0.0), p(4.0, 0.0), p(1.0, 3.0), p(0.0, 0.0)] {
+            r.click(0, q);
+        }
+        assert_eq!(r.defs(), "A = (0, 0); B = (4, 0); C = (1, 3); poly1 = Polygon(A, B, C)");
+        r.0.set_tool("circle3");
+        for q in [p(0.0, 0.0), p(4.0, 0.0), p(1.0, 3.0)] {
+            r.click(0, q);
+        }
+        assert_eq!(r.0.doc.show_def(r.last().0), "Circle(A, B, C)");
+        // Drag C, then undo step by step.
+        r.0.set_tool("move");
+        r.drag(0, p(1.0, 3.0), p(2.0, 4.0));
+        assert_eq!(r.point("C"), p(2.0, 4.0));
+        assert!(r.0.undo());
+        assert_eq!(r.point("C"), p(1.0, 3.0));
+        assert!(r.0.undo() && r.0.doc.len() == 4 && r.0.undo() && r.0.doc.is_empty() && !r.0.undo());
+        assert!(r.0.redo() && r.0.redo() && r.0.redo() && !r.0.redo());
+        assert_eq!(r.point("C"), p(2.0, 4.0));
+    }
+
+    #[test]
+    fn points_stick_to_what_is_under_the_pointer() {
+        let mut r = Rig::new(&["A = (0, 0)", "B = (4, 0)", "s = Segment(A, B)", "c = Circle(B, 2)"]);
+        r.0.set_tool("point");
+        r.click(0, p(1.02, 0.03)); // on the segment
+        r.click(0, p(2.0, 0.0)); // crossing with the circle
+        r.click(0, p(4.0, 2.0)); // on the circle
+        r.click(0, p(4.0, 0.0)); // existing point: nothing new
+        r.click(0, p(-3.0, 1.0)); // free
+        assert_eq!(
+            r.defs(),
+            "A = (0, 0); B = (4, 0); s = Segment(A, B); c = Circle(B, 2); C = Point(s); D = Intersect(s, c, 1); E = Point(c); F = (-3, 1)"
+        );
+        r.0.set_tool("move");
+        r.drag(0, r.point("E"), p(8.0, 0.0));
+        assert!(r.point("E").dist(p(6.0, 0.0)) < 1e-9);
+    }
+
+    #[test]
+    fn tools_ask_for_numbers_and_can_be_cancelled() {
+        let mut r = Rig::new(&[]);
+        r.0.set_tool("circleRadius");
+        r.click(0, p(1.0, 1.0));
+        assert!(r.0.state().contains("\"ask\":\"number\""));
+        assert_eq!(r.0.answer("x+").unwrap_err().key, "syntax");
+        assert_eq!(r.0.answer("Q").unwrap_err().key, "unknown");
+        r.0.answer("2.5").unwrap();
+        assert_eq!(r.defs(), "A = (1, 1); c = Circle(A, 2.5)");
+        r.click(0, p(-3.0, 1.0));
+        r.0.escape();
+        assert_eq!(r.0.doc.len(), 2, "the centre of the cancelled circle is gone");
+        r.0.undo();
+        assert!(r.0.doc.is_empty());
+    }
+
+    #[test]
+    fn drawing_by_dragging() {
+        let mut r = Rig::new(&[]);
+        r.0.set_tool("segment");
+        r.drag(0, p(0.0, 0.0), p(3.0, 2.0));
+        assert_eq!(r.defs(), "A = (0, 0); B = (3, 2); f = Segment(A, B)");
+        r.0.set_tool("move");
+        r.drag(0, p(1.5, 1.0), p(2.5, 1.0)); // the whole segment
+        assert_eq!((r.point("A"), r.point("B")), (p(1.0, 0.0), p(4.0, 2.0)));
+        r.0.undo();
+        r.0.undo();
+        assert!(r.0.doc.is_empty());
+    }
+
+    #[test]
+    fn a_pyramid_in_space() {
+        let mut r = Rig::new(&[]);
+        r.0.set_tool("pyramid");
+        for q in [p(-2.0, -2.0), p(2.0, -2.0), p(2.0, 2.0), p(-2.0, 2.0), p(-2.0, -2.0), v3(0.0, 0.0, 4.0)] {
+            r.click(1, q);
+        }
+        assert!(r.defs().ends_with("poly1 = Polygon(A, B, C, D); E = (0, 0, 4); pyramid1 = Pyramid(poly1, E)"), "{}", r.defs());
+        // The apex moves up and down after a second click.
+        r.0.set_tool("move");
+        r.click(1, v3(0.0, 0.0, 4.0));
+        r.drag(1, v3(0.0, 0.0, 4.0), v3(1.0, 1.0, 4.0));
+        assert_eq!(r.point("E"), v3(1.0, 1.0, 4.0));
+        r.click(1, v3(1.0, 1.0, 4.0));
+        r.drag(1, v3(1.0, 1.0, 4.0), v3(1.0, 1.0, 5.0));
+        assert_eq!(r.point("E"), v3(1.0, 1.0, 5.0));
+        // Midpoint of an edge that is not an object of its own
+        r.0.set_tool("midpoint");
+        let e = v3(1.0, 1.0, 5.0).lerp(p(2.0, -2.0), 0.3);
+        r.click(1, e);
+        assert!(r.0.doc.show_def(r.last().0).starts_with("Midpoint(Edge(pyramid1"), "{}", r.defs());
+        // Removing the pyramid's base removes the pyramid.
+        r.0.delete(&[r.0.doc.find("poly1").unwrap()]);
+        assert!(r.0.doc.find("pyramid1").is_none());
+    }
+
+    #[test]
+    fn bodies_get_named_corners() {
+        let mut r = Rig::new(&["A = (0, 0)", "B = (2, 0)", "C = (0, 2)", "t = Polygon(A, B, C)"]);
+        r.0.command("Prism(t, 3)").unwrap();
+        assert_eq!(r.point("A'"), v3(0.0, 0.0, 3.0));
+        r.0.command("Cube(A, B)").unwrap();
+        assert_eq!(r.0.doc.iter().filter(|(n, _)| n.op == Op::Vertex).count(), 3 + 6);
+        let mut again = Engine::new();
+        again.load(&r.0.save()).unwrap();
+        assert_eq!(again.save(), r.0.save());
+    }
+
+    /// Clicks through every form of every tool in a scene that has all kinds of objects.
+    #[test]
+    fn every_tool_builds_something() {
+        let scene = [
+            "P1 = (-6, 4)", "P2 = (-4, 5)", "P3 = (-5, 2)", "P4 = (-2, 4.5)", "P5 = (-1, 1)", "f = Line((-7, -4), (7, -3))",
+            "g = Segment((5, 4), (7, 0))", "g2 = Segment((1, 5), (4, 5.5))", "u = Vector((-7, 0), (-6, 1))", "c = Circle((3, 2), 1)", "c2 = Circle((-3, -1.5), 0.8)",
+            "G1 = Polygon((1, -1), (3, -1), (2, -2.5))", "M = Point(c)", "N = Midpoint(M, P5)", "pl = Plane((0, 0, 5), (1, 0, 5), (0, 1, 5.5))",
+            "pl2 = Plane((0, 0, 5), (1, 0, 5), (0, 1, 7))", "sp = Sphere((0, 0, 5), 1)", "sp2 = Sphere((1, 0, 5), 1)", "so = Pyramid(G1, (2, -1.5, 6))",
+        ];
+        for t in TOOLS {
+            for (i, f) in t.forms.iter().enumerate() {
+                let mut r = Rig::new(&scene);
+                let n = r.0.doc.len();
+                r.0.set_tool(t.id);
+                let mut used: Vec<String> = vec![];
+                for ty in f.args.iter().filter(|t| **t != Ty::N) {
+                    let pick = r.0.doc.iter().find(|(n, _)| ty.accepts(n.kind) && !used.contains(&n.name) && (*ty != Ty::F || n.kind != Kind::Curve)).map(|(n, _)| (n.name.clone(), n.kind));
+                    let (text, kind) = pick.unwrap_or_else(|| panic!("{ty:?}"));
+                    used.push(text.clone());
+                    let before = r.0.doc.snapshot();
+                    r.0.picks.push(Pick { text, kind, at: ORIGIN, before });
+                }
+                let number = f.args.contains(&Ty::N).then_some(if t.default.contains('°') { "30°" } else { "3" });
+                r.0.try_build(i, number).unwrap_or_else(|e| panic!("{} form {i}: {e:?}", t.id));
+                assert!(r.0.doc.len() > n, "{} form {i} made nothing", t.id);
+                let s = r.0.save();
+                let mut e = Engine::new();
+                e.load(&s).unwrap_or_else(|x| panic!("{} form {i}: {x:?}", t.id));
+                assert_eq!(e.save(), s);
+                r.0.undo();
+                assert_eq!(r.0.doc.len(), n);
+            }
+        }
+    }
+
+    /// Random use of the whole program: nothing may panic, files must round-trip and
+    /// undo must lead back.
+    #[test]
+    fn random_use() {
+        for seed in 0..60u64 {
+            let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let mut rnd = |n: u64| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 11) % n
+            };
+            let mut e = Engine::new();
+            let mut spots: Vec<[f64; 2]> = vec![[400.0, 300.0]];
+            for _ in 0..220 {
+                let view = (seed % 2) as usize;
+                let s = if rnd(3) == 0 { spots[rnd(spots.len() as u64) as usize] } else { [150.0 + rnd(500) as f64, 100.0 + rnd(400) as f64] };
+                spots.push(s);
+                let m = Mods { shift: rnd(9) == 0, add: rnd(9) == 0, alt: rnd(5) == 0, touch: rnd(4) == 0 };
+                match rnd(24) {
+                    0..=5 => {
+                        e.set_tool(TOOLS[rnd(TOOLS.len() as u64) as usize].id);
+                    }
+                    6..=15 => {
+                        e.pointer_move(view, s[0], s[1], false, m);
+                        e.pointer_down(view, s[0], s[1], 0, m);
+                        if rnd(3) == 0 {
+                            e.pointer_move(view, s[0] + 30.0, s[1] + rnd(60) as f64, true, m);
+                            e.pointer_up(view, s[0] + 30.0, s[1] + 20.0, m);
+                        } else {
+                            e.pointer_up(view, s[0], s[1], m);
+                        }
+                    }
+                    16 | 17 => {
+                        let _ = e.answer(["2", "3", "40°", "0", "-1", "\"", "A", "t = {1 + 1}"][rnd(8) as usize]);
+                    }
+                    18 => drop(e.undo()),
+                    19 => drop(e.redo()),
+                    20 => e.escape(),
+                    21 => drop(e.finish()),
+                    22 => e.zoom(view, s[0], s[1], 0.5 + rnd(20) as f64 / 10.0),
+                    _ => e.orbit(rnd(100) as f64 - 50.0, rnd(100) as f64 - 50.0),
+                }
+                e.render(0);
+                let ok = e.render(1).ops.iter().all(|v| v.is_finite());
+                assert!(ok, "seed {seed}");
+            }
+            e.cancel();
+            for (n, v) in e.doc.iter() {
+                assert!(v.is_finite(), "{}", n.name);
+            }
+            let s = e.save();
+            let mut f = Engine::new();
+            f.load(&s).unwrap_or_else(|x| panic!("seed {seed}: {x:?}\n{s}"));
+            assert_eq!(f.save(), s, "seed {seed}");
+            assert_eq!(e.values(), f.values(), "seed {seed}");
+            while e.undo() {}
+            assert!(e.doc.is_empty() || e.undo.is_empty());
+        }
+    }
+}
