@@ -753,7 +753,14 @@ impl View3 {
             }
             patches.retain(|p| !own(p));
             let (color, alpha) = (sc.theme.color(n.style.color), n.style.fill);
-            let mut quad = |q: Vec<V3>| patches.extend(Patch::flat(self, q, color, alpha));
+            // What is turned away is always behind the rest of an opaque body, unless the viewer looks into it.
+            let closed = alpha >= 1.0 && self.depth(c) + r < self.depth_limit();
+            let away = |q: &[V3]| polygon_plane(q).is_none_or(|pl| pl.dist(c) * pl.n.dot(self.toward(q[0])) >= 0.0);
+            let mut quad = |q: Vec<V3>| {
+                if !(closed && away(&q)) {
+                    patches.extend(Patch::flat(self, q, color, alpha));
+                }
+            };
             match v {
                 Value::Sphere { c, r } => {
                     const M: usize = 12;
