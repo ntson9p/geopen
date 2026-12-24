@@ -13,6 +13,7 @@ use crate::value::*;
 use crate::view::*;
 use crate::view2::*;
 use crate::view3::*;
+use std::sync::Arc;
 
 /// 0 is the flat view, 1 the spatial one.
 pub type ViewNo = usize;
@@ -470,15 +471,23 @@ impl Engine {
             return false;
         }
         let point = n.kind == Kind::Point;
-        self.settle();
         if step {
-            let before = self.doc.snapshot();
+            // Points of an unfinished tool are no part of the step.
+            let before = self.picks.first().map_or_else(|| self.doc.snapshot(), |p| p.before.clone());
             self.record(before);
         }
         if point {
             self.doc.move_point(id, v3(v[0], v[1], v[2]));
         } else {
             self.doc.set_state(id, v);
+        }
+        // An unfinished tool goes on, for example while a slider plays. Escape must not take this change back.
+        if let Some(n) = self.doc.get(id).map(|n| n.st) {
+            for p in &mut self.picks {
+                if let Some(old) = p.before.iter_mut().find(|n| n.id == id) {
+                    Arc::make_mut(old).st = n;
+                }
+            }
         }
         self.doc.update(&[id]);
         self.leave_traces();
@@ -634,6 +643,10 @@ impl Engine {
     }
     /// Escape: first the unfinished clicks, then the tool, then the selection.
     pub fn escape(&mut self) {
+        if self.moved && matches!(self.drag, Drag::Points { .. } | Drag::Label(..) | Drag::Text(..)) {
+            self.undo(); // back to where the movement began
+            return;
+        }
         if !self.picks.is_empty() || self.ask.is_some() || self.style_from.is_some() {
             self.cancel();
             self.style_from = None;

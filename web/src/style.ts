@@ -1,11 +1,13 @@
 export const CSS = `
 :host {
-  display: block; position: relative; height: 480px; min-width: 0; contain: layout paint; container-type: inline-size;
+  display: block; position: relative; height: 480px; min-width: 0; min-height: 0; contain: layout paint; container-type: inline-size;
   --bg: #fff; --bar: #f7f8fa; --ink: #1f2733; --soft: #5b6675; --line: #d9dee5; --hover: #e9edf3; --on: #dbe8fd; --accent: #1a66d6; --bad: #b3261e;
   color: var(--ink); background: var(--bg); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  -webkit-text-size-adjust: 100%; text-align: left; letter-spacing: normal; direction: ltr; text-transform: none; text-indent: 0; white-space: normal; word-spacing: normal; text-shadow: none; contain-intrinsic-inline-size: min(640px, 92vw); max-width: 100%; color-scheme: light;
+  -webkit-text-size-adjust: 100%; text-align: left; letter-spacing: normal; direction: ltr; text-transform: none; text-indent: 0; white-space: normal; word-spacing: normal; text-shadow: none; word-break: normal; hyphens: manual; writing-mode: horizontal-tb; contain-intrinsic-inline-size: min(640px, 92vw); max-width: 100%; color-scheme: light;
 }
 :host([hidden]) { display: none; }
+/* Holds the figure open where a page gives it no height, such as 100% of a parent without one. */
+:host::before { content: ""; display: block; height: 480px; max-height: 100%; }
 :host(.dark) {
   --bg: #14171b; --bar: #1c2026; --ink: #e8ebef; --soft: #a3adba; --line: #323943; --hover: #2a3038; --on: #243a5e; --accent: #8ab8ff; --bad: #ffb4ab;
   color-scheme: dark;
@@ -35,6 +37,7 @@ svg text { fill: currentColor; font-weight: 600; font-family: inherit; }
 .b:hover:not(:disabled) { background: var(--hover); }
 .b[aria-pressed=true], .b[aria-checked=true], .b[aria-expanded=true] { background: var(--on); }
 .b.drop::after { content: ""; position: absolute; right: 4px; bottom: 4px; border: 3px solid transparent; border-right-color: var(--soft); border-bottom-color: var(--soft); }
+.b[hidden] + .sep { display: none; }
 .sep { width: 1px; height: 24px; background: var(--line); margin: 0 4px; flex: none; }
 
 .main { flex: 1; display: flex; min-height: 0; position: relative; }
@@ -72,7 +75,7 @@ svg text { fill: currentColor; font-weight: 600; font-family: inherit; }
 .sugg button.hot, .sugg button:hover { background: var(--hover); }
 .sugg small { color: var(--soft); }
 
-.views { flex: 1; display: flex; min-width: 0; min-height: 0; }
+.views { position: relative; flex: 1; display: flex; min-width: 0; min-height: 0; }
 .view { flex: 1; position: relative; min-width: 0; min-height: 0; }
 .view:not([hidden]) + .view { border-left: 1px solid var(--line); }
 .view[hidden] { display: none; }
@@ -113,10 +116,10 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
 .btn { padding: 8px 16px; border: 1px solid var(--line); min-height: 36px; } .btn:hover { background: var(--hover); }
 .btn.go { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
 .toast { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); background: var(--ink); color: var(--bg); border-radius: 8px; padding: 8px 14px; z-index: 9; pointer-events: none; max-width: 90%; }
-.fail { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px; color: var(--soft); }
-.fail.part { inset: auto 0 0 0; padding: 8px 12px; background: var(--bg); color: var(--bad); border-top: 1px solid var(--line); white-space: pre-line; text-align: left; place-content: start; z-index: 2; overflow-wrap: anywhere; }
+.fail { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px; color: var(--soft); pointer-events: none; }
+.fail.part { position: static; flex: none; max-height: 30%; overflow: auto; pointer-events: auto; padding: 8px 12px; background: var(--bg); color: var(--bad); border-top: 1px solid var(--line); white-space: pre-line; text-align: left; place-content: start; overflow-wrap: anywhere; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.low { position: absolute; left: 10px; bottom: 10px; display: grid; gap: 6px; justify-items: start; max-width: calc(100% - 70px); pointer-events: none; }
+.low { position: absolute; left: 10px; bottom: 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; justify-items: start; max-width: calc(100% - 70px); pointer-events: none; }
 .low > * { pointer-events: auto; }
 .steps { display: flex; align-items: center; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 2px; max-width: 100%; opacity: .95; }
 .steps .b { width: 34px; height: 34px; } .steps .b svg { width: 20px; height: 20px; }
@@ -145,7 +148,15 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
   .view:not([hidden]) + .view { border-left: 0; border-top: 1px solid var(--line); }
   .hint { max-width: calc(100% - 20px); }
   .corner.up { top: auto; bottom: 8px; right: 52px; }
+  .view:not(.short) > .corner.up:not(:empty) ~ .low { bottom: 52px; }
   .cmd input, .ask input, .ask textarea, .edit { font-size: 16px; }
+}
+/* The system's own colours: what is chosen has to stay visible, and colours that are offered have to be themselves. */
+@media (forced-colors: active) {
+  .eye i, .colors button, .colors label { forced-color-adjust: none; }
+  .colors [aria-checked=true] { border-color: CanvasText; }
+  .b[aria-pressed=true], .b[aria-checked=true], .b[aria-expanded=true], .seg button[aria-checked=true], .item.pick[aria-checked=true], .sugg button.hot, .row.sel {
+    forced-color-adjust: none; background: Highlight; color: HighlightText; --accent: HighlightText; --soft: HighlightText; --ink: HighlightText; }
 }
 /* Two fingers do it better. */
 @media (hover: none) { .corner [data-key^=zoom] { display: none; } }

@@ -12,6 +12,8 @@ const decode = (s) => s.replace(/(%[0-9a-f]{2})+/gi, (m) => {
   }
 });
 if (location.hash.length > 1) figure.textContent = decode(location.hash.slice(1));
+// The page around changes only this part of the address: that alone loads nothing.
+addEventListener("hashchange", () => location.reload());
 
 const calls = ["run", "load", "save", "set", "value", "svg", "undo", "redo", "clear", "fit", "look", "select", "delete", "setStyle", "face", "relations", "tikz", "png", "embedCode"];
 // These are not called but set if there is a value, and answer with what they are then.

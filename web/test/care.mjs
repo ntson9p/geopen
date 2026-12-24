@@ -58,9 +58,9 @@ test("the style card keeps what is being dragged and follows undo", async (t) =>
   await slide(t, ".card input[type=range]", 0.1, 0.9);
   const width = () => t.g((g) => g.objects.find((o) => o.name === "n").width);
   ok((await width()) > 6, "width " + (await width()));
-  await t.el('.card button[aria-label="#c62828"]').click();
+  await t.el('.card button[aria-label="Red"]').click();
   await t.p.keyboard.press("Control+z");
-  eq(await t.g((g) => [...g.shadowRoot.querySelectorAll(".colors [aria-checked=true]")].map((b) => b.getAttribute("aria-label"))), [await t.g((g) => g.objects.find((o) => o.name === "n").color)].filter((c) => c !== "#c62828"));
+  eq(await t.g((g) => [...g.shadowRoot.querySelectorAll(".colors [aria-checked=true]")].map((b) => b.style.getPropertyValue("--c"))), [await t.g((g) => g.objects.find((o) => o.name === "n").color)].filter((c) => c !== "#c62828"));
   await t.p.keyboard.press("Control+z");
   eq(await width(), 2);
   // It comes back when the figure may be changed again.
@@ -537,3 +537,231 @@ test("a finger scrolls the page over a figure that cannot move", async (t) => {
   await t.p.waitForFunction(() => scrollY > 80, undefined, { timeout: 2000 }).catch(() => {});
   ok((await t.p.evaluate(() => scrollY)) > 80, "scrolled " + (await t.p.evaluate(() => scrollY)));
 }, { engine: "chromium", html: LOCKED, context: { hasTouch: true, isMobile: true, viewport: { width: 390, height: 700 } } });
+
+test("tools work while a slider plays", async (t) => {
+  await t.run("a = 1");
+  await t.el(".slide .b").click();
+  await t.tool("segment");
+  await t.click(-3, 1);
+  await t.p.waitForTimeout(80);
+  await t.click(-3, -2);
+  await t.tool("circleRadius");
+  await t.click(3, 2);
+  await t.p.waitForTimeout(80);
+  await t.p.keyboard.type("1");
+  await t.p.keyboard.press("Enter");
+  eq(await t.names(), ["a", "A", "B", "f", "C", "c"]);
+  await t.el("[data-key=undo]").click();
+  eq(await t.names(), ["a", "A", "B", "f"]);
+});
+
+test("a wrong line of the content leaves the editor usable", async (t) => {
+  await t.el(".cmd input").click();
+  await t.p.keyboard.type("D = (3,3)");
+  await t.p.keyboard.press("Enter");
+  // The open quote spoils its own line only.
+  eq([await t.names(), await t.el(".fail").count()], [["A", "B", "C", "D"], 1]);
+  await t.g((g) => g.clear());
+  eq(await t.el(".fail").count(), 0);
+  await t.p.evaluate(() => document.querySelector("geo-pen").setAttribute("src", "missing.json"));
+  await t.p.waitForFunction(() => document.querySelector("geo-pen").shadowRoot.querySelector(".fail"));
+  await t.tool("point");
+  await t.click(1, 1);
+  eq([await t.names(), await t.el(".fail").count()], [["A"], 0]);
+}, { errors: true, html: doc(`<geo-pen lang="en" style="height:500px">A = (0,0)\nx = foo(1)\nB = (1,1)\nt = "open\nC = (2,2)</geo-pen>`) });
+
+test("menus inside a closed shadow tree", async (t) => {
+  const middle = (sel) => t.p.evaluate((sel) => {
+    const r = window.G.shadowRoot.querySelector(sel).getBoundingClientRect();
+    return [r.x + r.width / 2, r.y + r.height / 2];
+  }, sel);
+  await t.p.evaluate(async () => {
+    const root = document.querySelector("#host").attachShadow({ mode: "closed" });
+    root.append((window.G = Object.assign(document.createElement("geo-pen"), { lang: "en" })));
+    await window.G.ready;
+  });
+  await t.p.mouse.click(...(await middle("[data-key=flat]")));
+  await t.p.mouse.click(...(await middle("[role=menu] .item:nth-child(2)")));
+  eq(await t.p.evaluate(() => window.G.layout), "3d");
+}, { html: doc('<div id="host"></div>') });
+
+test("sizes, labels and draggable parents of a page", async (t) => {
+  eq(await t.p.evaluate(async () => {
+    const all = [...document.querySelectorAll("section geo-pen")];
+    await Promise.all(all.map((g) => g.ready));
+    return all.map((g) => [g.clientWidth, g.clientHeight]);
+  }), [[300, 480], [300, 480], [300, 150], [300, 200]]);
+  await t.run("A = (1,1)");
+  await t.drag([1, 1], [3, 2]);
+  eq(await t.value("A"), [3, 2, 0]);
+  // The label does not take the focus and the click.
+  eq([await focus(t), await t.p.evaluate(() => document.querySelector("#tick").checked)], ["canvas", false]);
+  await t.p.evaluate(() => getSelection().selectAllChildren(document.body));
+  await t.drag([3, 2], [1, 1]);
+  eq(await t.value("A"), [1, 1, 0]);
+}, {
+  html: doc(`<div draggable="true"><label><geo-pen lang="en" style="height:500px"></geo-pen><input id="tick" type="checkbox"></label></div>` +
+    ["height:100%", "height:auto", "height:auto;aspect-ratio:2", "height:200px"].map((s) => `<section style="width:300px"><geo-pen style="${s}"></geo-pen></section>`).join("")),
+});
+
+test("a finger that was lifted while the figure was away", async (t) => {
+  await t.run("A = (1,1)");
+  const cdp = await t.c.newCDPSession(t.p);
+  const touch = (type, ...p) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: p.map(([x, y], id) => ({ x, y, id })) });
+  const [x, y] = await t.at(1, 1);
+  await touch("touchStart", [x, y]);
+  await t.p.evaluate(() => (window.G = document.querySelector("geo-pen")).remove());
+  await touch("touchEnd");
+  await t.p.evaluate(() => document.body.append(window.G));
+  await t.settle();
+  await touch("touchStart", [x, y]);
+  for (let i = 1; i <= 5; i++) await touch("touchMove", [x + 10 * i, y]);
+  await touch("touchEnd");
+  eq(await t.value("A"), [2, 1, 0]);
+}, { engine: "chromium", context: { hasTouch: true } });
+
+test("editing in the list keeps the keys and what was typed", async (t) => {
+  await t.run(TRI);
+  await t.el(".txt").first().dblclick();
+  await t.p.keyboard.type("(1,1)");
+  await t.p.keyboard.press("Enter");
+  eq(await t.value("A"), [1, 1, 0]);
+  await t.p.keyboard.press("Control+z");
+  eq(await t.value("A"), [0, 0, 0]);
+  // A correction counts, also without Enter.
+  await t.el(".txt").nth(3).dblclick();
+  await t.p.keyboard.type("Polygon(A,B,");
+  await t.p.keyboard.press("Enter");
+  await t.p.keyboard.type("(5,5))");
+  await t.click(6, -2);
+  eq((await t.defs()).n, "Polygon(A, B, (5, 5))");
+  // Closing the style card
+  await t.click(4, 0);
+  await t.el("[data-key=style]").click();
+  await t.el(".card input[type=text]").first().fill("hello");
+  await t.p.keyboard.press("Tab");
+  eq(await t.el(".card select").inputValue(), "caption");
+  await t.el(".card h3 button").click();
+  eq(await focus(t), "canvas");
+});
+
+test("typing does not reach the shortcuts of the page", async (t) => {
+  await t.p.evaluate(() => {
+    window.heard = "";
+    for (const k of ["keydown", "keypress", "keyup"]) document.addEventListener(k, (e) => (window.heard += e.key));
+  });
+  await t.run(TRI);
+  await t.el(".cmd input").click();
+  await t.p.keyboard.type("sf");
+  await t.g((g) => (g.select(["n"]), g.shadowRoot.querySelector("[data-key=style]").click()));
+  await t.el(".card input[type=text]").first().focus();
+  await t.p.keyboard.type("sf");
+  eq(await t.p.evaluate(() => window.heard), "");
+});
+
+test("Tab leads out of a menu; no button without use", async (t) => {
+  await t.el("[data-key=menu]").focus();
+  await t.p.keyboard.press("Enter");
+  await t.p.keyboard.press("Shift+Tab");
+  eq(await t.el("[role=menu]").count(), 0);
+  await t.p.evaluate(() => document.querySelector("geo-pen").setAttribute("panel", "off"));
+  eq(await t.el("[data-key=list]").isVisible(), false);
+  await t.g((g) => (g.steps = true));
+  await t.el("[data-key=menu]").click();
+  await t.el(".item", { hasText: "Step by step" }).click();
+  eq([await t.g((g) => g.hasAttribute("steps")), await t.el(".steps").isVisible()], [false, false]);
+});
+
+test("the steps leave the buttons of the view free", async (t) => {
+  await t.settle();
+  eq(await t.g((g) => [...g.shadowRoot.querySelectorAll(".view:not([hidden]) .corner button")].filter((b) => {
+    const r = b.getBoundingClientRect();
+    return r.width && !b.contains(g.shadowRoot.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  }).map((b) => b.dataset.key)), []);
+}, { html: doc('<geo-pen lang="en" readonly steps style="height:420px">a = 2\nK = Cube((0,0,0),(a,0,0))\nlong = Polygon((0,0,0),(1,2,3),(3,4,5),(5,6,7))</geo-pen>', "<style>body{margin:0}</style>"), context: { viewport: { width: 390, height: 640 } } });
+
+test("properties and files while an address loads", async (t) => {
+  eq(await t.p.evaluate(async () => {
+    const real = window.fetch;
+    const wait = (n) => new Promise((ok) => setTimeout(ok, n));
+    window.fetch = async (u) => (await wait(String(u).startsWith("data:") ? 150 : 0), real(u));
+    const g = document.createElement("geo-pen");
+    g.setAttribute("src", "data:text/plain,Old%3D(1,1)");
+    document.body.append(g);
+    await wait(80);
+    Object.assign(g, { layout: "split", tool: "segment" });
+    await g.ready;
+    const out = [g.layout, g.tool, g.objects.length];
+    g.setAttribute("src", "data:text/plain,Older%3D(1,1)");
+    await wait(20);
+    g.load({ app: "geopen", version: 1, objects: [{ name: "New", def: "(2, 2)" }] });
+    await wait(250);
+    return [...out, g.objects.map((o) => o.name).join()];
+  }), ["split", "segment", 1, "New"]);
+});
+
+test("fingers on two views, and a figure that is hidden under a finger", async (t) => {
+  await t.run("A = (1,1)");
+  const cdp = await t.c.newCDPSession(t.p);
+  const touch = (type, ...p) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: p.map(([x, y], id) => ({ x, y, id })) });
+  const views = () => t.g((g) => { const s = JSON.parse(g.save()); return JSON.stringify([s.view2, s.view3]); });
+  await t.g((g) => (g.layout = "split"));
+  await t.settle();
+  const old = await views();
+  const [x, y] = await t.at(1, 1);
+  const b = await t.el("canvas").nth(1).boundingBox();
+  const q = [b.x + 60, b.y + 60];
+  await touch("touchStart", [x, y]);
+  await touch("touchStart", [x, y], q);
+  for (let i = 1; i <= 4; i++) await touch("touchMove", [x + 5 * i, y], [q[0], q[1] + 10 * i]);
+  await touch("touchEnd");
+  eq(await views(), old);
+  ok((await t.value("A"))[0] > 1, "the first finger goes on");
+  await t.g((g) => (g.layout = "2d", g.set("A", [1, 1])));
+  await t.settle();
+  const [u, v] = await t.at(1, 1);
+  await touch("touchStart", [u, v]);
+  await touch("touchMove", [u + 12, v]);
+  await t.p.evaluate(() => (document.querySelector("geo-pen").style.display = "none"));
+  await touch("touchMove", [u + 40, v]);
+  await touch("touchEnd");
+  await t.p.evaluate(() => (document.querySelector("geo-pen").style.display = ""));
+  const [ax, ay] = await t.value("A");
+  ok(Math.abs(ax - 1) < 1.5 && ay === 1, `A stays near: ${ax}, ${ay}`);
+}, { engine: "chromium", context: { hasTouch: true } });
+
+test("a page that changes a row leaves its editing alone", async (t) => {
+  await t.run(TRI);
+  await t.el(".txt").first().dblclick();
+  await t.p.keyboard.type("(2,");
+  await t.g((g) => g.setStyle("A", { color: "#c62828" }));
+  await t.p.keyboard.type("2)");
+  await t.p.keyboard.press("Enter");
+  eq([await t.value("A"), await t.el(".eye").first().evaluate((e) => e.style.getPropertyValue("--c"))], [[2, 2, 0], "#c62828"]);
+});
+
+test("Escape takes back a movement that goes on", async (t) => {
+  await t.run("A = (1,1)");
+  await t.p.mouse.move(...(await t.at(1, 1)));
+  await t.p.mouse.down();
+  await t.p.mouse.move(...(await t.at(2, 2)));
+  await t.p.keyboard.press("Escape");
+  await t.p.mouse.move(...(await t.at(3, 2)));
+  await t.p.mouse.up();
+  eq(await t.value("A"), [1, 1, 0]);
+});
+
+test("a frame whose address changes only behind the #", async (t) => {
+  const names = () => t.p.evaluate(() => document.querySelector("iframe").contentDocument.querySelector("geo-pen")?.objects?.map((o) => o.name).join());
+  await t.p.waitForFunction(() => document.querySelector("iframe").contentDocument?.querySelector("geo-pen")?.objects?.length === 1);
+  await t.p.evaluate(() => (document.querySelector("iframe").src = "embed.html#B = (2,2); C = (3,3)"));
+  await t.p.waitForFunction(() => document.querySelector("iframe").contentDocument?.querySelector("geo-pen")?.objects?.length === 2);
+  eq(await names(), "B,C");
+}, { html: '<!doctype html><iframe src="embed.html#A = (1,1)" style="width:600px;height:400px"></iframe>' });
+
+test("the system's own colours", async (t) => {
+  await t.run(TRI);
+  await t.g((g) => (g.select(["n"]), g.shadowRoot.querySelector("[data-key=style]").click()));
+  const back = (sel) => t.el(sel).evaluateAll((l) => new Set(l.map((e) => getComputedStyle(e).backgroundColor)).size);
+  eq([await back(".colors button"), await back("[data-group=move], [data-group=line]")], [8, 2]);
+}, { context: { forcedColors: "active" } });
