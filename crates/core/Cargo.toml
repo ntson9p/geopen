@@ -1,0 +1,9 @@
+[package]
+name = "geopen-core"
+description = "Geometry kernel of GeoPen: constructions, tools, hidden-line drawing. No dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dev-dependencies]
+serde_json = "1"

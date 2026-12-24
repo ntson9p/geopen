@@ -1,0 +1,13 @@
+[package]
+name = "geopen-wasm"
+description = "Browser bindings for geopen-core."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+geopen-core = { path = "../core" }
+wasm-bindgen = "=0.2.130"

@@ -1,4 +1,5 @@
 target/
 node_modules
+*.tsbuildinfo
 dist/
-Cargo.lock
+research/spikes/**/Cargo.lock
