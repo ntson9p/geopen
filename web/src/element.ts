@@ -928,7 +928,9 @@ export class GeoPen extends Base {
   /** A menu below an element or at a position. */
   #menu(at: Element | { x: number; y: number }, items: (null | { icon?: string; label: string | Node; on?: boolean; run?: () => void; more?: Node })[]): void {
     this.#close();
-    const el = h("div", { class: "pop", role: "menu", keydown: (e: KeyboardEvent) => {
+    // A menu may only hold things to choose. With fields in it, it is a small dialog.
+    const form = items.some((i) => i?.more);
+    const el = h("div", { class: "pop menu", role: form ? "dialog" : "menu", "aria-label": at instanceof Element ? at.getAttribute("aria-label") : null, keydown: (e: KeyboardEvent) => {
       const all = [...el.querySelectorAll<HTMLElement>("button")];
       const i = all.indexOf(this.shadowRoot!.activeElement as HTMLElement);
       const d = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
@@ -950,7 +952,8 @@ export class GeoPen extends Base {
       if (it.on && !it.icon) lead.replaceChildren(icon("check"));
       if (it.run) {
         el.append(h("button", {
-          type: "button", class: it.icon ? "item pick" : "item", role: it.on === undefined ? "menuitem" : "menuitemradio", "aria-checked": it.on === undefined ? null : String(it.on),
+          type: "button", class: it.icon ? "item pick" : "item", role: form ? null : it.on === undefined ? "menuitem" : "menuitemradio",
+          [form ? "aria-pressed" : "aria-checked"]: it.on === undefined ? null : String(it.on),
           click: () => {
             this.#close();
             it.run!();
@@ -1178,6 +1181,7 @@ export class GeoPen extends Base {
     const sel = new Set(s.selected);
     this.#rows.forEach((r, id) => {
       r.el.classList.toggle("sel", sel.has(id));
+      r.el.querySelector(".txt")?.setAttribute("aria-pressed", String(sel.has(id)));
       if (sel.has(id) && s.selected.length === 1 && !r.el.matches(":hover")) this.#reveal(r.el);
     });
     const [name, what] = this.#t(s.tool).split("|") as [string, string];
@@ -1226,7 +1230,7 @@ export class GeoPen extends Base {
       return hits.length ? h("p", { class: cls }, h("i", { "aria-hidden": "true" }, sign), h("span", {}, h("b", {}, title + ": "), hits.join(", "))) : null;
     };
     const names = s.selected.flatMap((i, n) => [n ? ", " : "", ...rich(this.#nameOf(i)?.name ?? "")]);
-    box.replaceChildren(h("h3", {}, ...names));
+    box.replaceChildren(h("div", { class: "head" }, ...names));
     for (const p of [
       line("yes", "✓", this.#t("r.always"), (r) => r.always),
       line("now", "≈", this.#t("r.now"), (r) => r.now && !r.always),
@@ -1386,8 +1390,8 @@ export class GeoPen extends Base {
     const val = h("span", { class: "val" }, o.value);
     const plain = o.free && o.kind !== "text";
     const title = h("b", {}, ...rich(o.name));
-    const txt = h("div", { class: "txt", tabindex: "0", role: "button", "aria-label": `${this.#t("k." + o.kind)} ${o.name.replace(/[_{}]/g, "")}` },
-      title, " = ", ...(plain ? [val] : [...rich(o.def), h("br"), val]));
+    const txt = h("div", { class: "txt", tabindex: "0", role: "button" },
+      h("span", { class: "sr" }, this.#t("k." + o.kind) + " "), title, " = ", ...(plain ? [val] : [...rich(o.def), h("br"), val]));
     txt.addEventListener("click", (e) => {
       const keep = e.ctrlKey || e.metaKey || e.shiftKey ? this.#state!.selected.filter((i) => i !== o.id) : [];
       this.#act(() => this.#fig.select(new Uint32Array([...keep, o.id])));
@@ -1485,6 +1489,8 @@ export class GeoPen extends Base {
     const end = () => {
       open = false;
       txt.replaceChildren(...old);
+      txt.setAttribute("role", "button");
+      txt.tabIndex = 0;
       if (this.#late) (this.#late = false), this.#showRows();
     };
     const go = () => {
@@ -1509,6 +1515,8 @@ export class GeoPen extends Base {
     input.addEventListener("click", (e) => e.stopPropagation());
     input.addEventListener("blur", () => (err.textContent ? end() : go()));
     txt.replaceChildren(input, err);
+    txt.removeAttribute("role");
+    txt.removeAttribute("tabindex");
     input.focus();
     input.select();
   }
@@ -1589,7 +1597,7 @@ export class GeoPen extends Base {
       this.#focus();
     } }, icon("close"));
     const o = list[0];
-    if (!o) return void card.replaceChildren(h("h3", {}, t("style"), x), h("div", {}, t("noSelection")));
+    if (!o) return void card.replaceChildren(h("div", { class: "head" }, t("style"), x), h("div", {}, t("noSelection")));
 
     let fresh = true;
     const set = (p: object, live = false) => {
@@ -1656,7 +1664,7 @@ export class GeoPen extends Base {
       return ["min", "max", "step"].map((k, i) => field(k, el[i]!));
     };
     const kids: (Node | false)[] = [
-      h("h3", {}, h("span", {}, ...(list.length > 1 ? [t("many", { n: list.length })] : [`${t("k." + o.kind)} `, ...rich(o.name)])), x),
+      h("div", { class: "head" }, h("span", {}, ...(list.length > 1 ? [t("many", { n: list.length })] : [`${t("k." + o.kind)} `, ...rich(o.name)])), x),
       colors,
       has((k) => k.kind === "point") && field("size", range("size", 2, 12, 0.5)),
       has((k) => k.kind === "text") && !has((k) => k.kind === "point") && field("textSize", range("size", 2, 16, 0.5)),

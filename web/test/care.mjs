@@ -123,9 +123,9 @@ test("clicks that give no focus, as in Safari", async (t) => {
   });
   await t.run(TRI + "\na = 1");
   await t.el("[data-group=line]").click();
-  eq(await t.el("[role=menu]").count(), 1);
+  eq(await t.el(".menu").count(), 1);
   await t.p.keyboard.press("Escape");
-  eq(await t.el("[role=menu]").count(), 0);
+  eq(await t.el(".menu").count(), 0);
   await t.p.keyboard.press("Escape");
   eq(await t.g((g) => g.tool), "move");
   await t.el(".txt").nth(1).click();
@@ -229,9 +229,9 @@ test("the page keeps its place and its dialog", async (t) => {
   eq(await t.p.evaluate(() => document.querySelector("dialog").open), true);
   // A press elsewhere on the page closes a menu.
   await t.el("[data-key=menu]").click();
-  eq(await t.el("[role=menu]").count(), 1);
+  eq(await t.el(".menu").count(), 1);
   await t.p.locator("dialog p").click();
-  eq(await t.el("[role=menu]").count(), 0);
+  eq(await t.el(".menu").count(), 0);
 }, { html: doc('<div style="height:1200px"></div><geo-pen lang="en" style="height:400px"></geo-pen><dialog style="width:800px"><p>Text</p></dialog>') });
 
 test("split view: the keys go to the view with the focus", async (t) => {
@@ -508,7 +508,7 @@ test("the number of digits stays in its limits", async (t) => {
 test("the menu key", async (t) => {
   await t.el("canvas").first().focus();
   await t.p.keyboard.press("Shift+F10");
-  eq(await t.g((g) => g.shadowRoot.activeElement?.closest("[role=menu]") !== null), true);
+  eq(await t.g((g) => g.shadowRoot.activeElement?.closest(".menu") !== null), true);
   await t.p.keyboard.press("ArrowDown");
   await t.p.keyboard.press("Escape");
   eq(await focus(t), "canvas");
@@ -641,7 +641,7 @@ test("editing in the list keeps the keys and what was typed", async (t) => {
   await t.el(".card input[type=text]").first().fill("hello");
   await t.p.keyboard.press("Tab");
   eq(await t.el(".card select").inputValue(), "caption");
-  await t.el(".card h3 button").click();
+  await t.el(".card .head button").click();
   eq(await focus(t), "canvas");
 });
 
@@ -663,7 +663,7 @@ test("Tab leads out of a menu; no button without use", async (t) => {
   await t.el("[data-key=menu]").focus();
   await t.p.keyboard.press("Enter");
   await t.p.keyboard.press("Shift+Tab");
-  eq(await t.el("[role=menu]").count(), 0);
+  eq(await t.el(".menu").count(), 0);
   await t.p.evaluate(() => document.querySelector("geo-pen").setAttribute("panel", "off"));
   eq(await t.el("[data-key=list]").isVisible(), false);
   await t.g((g) => (g.steps = true));
@@ -780,3 +780,25 @@ test("fitting keeps the points away from the buttons", async (t) => {
   }));
   eq(free, [true, true]);
 }, { context: { viewport: { width: 900, height: 500 } } });
+
+test("a screen reader hears the name, definition, value and state of a row", async (t) => {
+  await t.run(TRI);
+  await t.g((g) => g.select(["n"]));
+  await t.settle();
+  const rows = () => t.el(".txt").evaluateAll((l) => l.map((e) => [e.textContent, e.getAttribute("aria-label"), e.getAttribute("aria-pressed")]));
+  const at = (l) => l.find((r) => r[0].startsWith("Polygon"));
+  eq((await rows())[0].slice(1), [null, "false"]);
+  ok(/^Polygon n = Polygon\(A, B, C\).*\d$/.test(at(await rows())[0]), at(await rows())[0]);
+  eq(at(await rows())[2], "true");
+  // A row that is built again keeps its state.
+  await t.g((g) => g.setStyle("n", { color: "#c62828" }));
+  await t.settle();
+  eq(at(await rows())[2], "true");
+  // A field is not inside of a button, and menus with fields are dialogs.
+  await t.el(".txt").first().dblclick();
+  eq(await t.el(".edit").evaluate((e) => !!e.closest("[role=button]")), false);
+  await t.p.keyboard.press("Escape");
+  eq(await t.el(".txt").first().getAttribute("role"), "button");
+  await t.el("[data-key=menu]").click();
+  eq(await t.el(".menu").getAttribute("role"), "dialog");
+});

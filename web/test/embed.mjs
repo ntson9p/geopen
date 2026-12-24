@@ -9,7 +9,7 @@ test("strict content policy with trusted types", async (t) => {
   await t.el("[data-key=menu]").click();
   await t.p.keyboard.press("Escape");
   await t.g((g) => (g.select(["A"]), g.shadowRoot.querySelector("[data-key=style]").click()));
-  eq(await t.el(".card h3").isVisible(), true);
+  eq(await t.el(".card .head").isVisible(), true);
   ok((await t.p.evaluate(async () => (await document.querySelector("geo-pen").png()).size)) > 1000, "png");
 }, {
   html: doc('<geo-pen lang="en"></geo-pen>'),

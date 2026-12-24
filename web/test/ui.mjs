@@ -39,7 +39,7 @@ test("toolbar: groups, menus, hint, escape", async (t) => {
   await t.el("[data-group=line]").click();
   eq(await t.g((g) => g.tool), "ray");
   await t.p.keyboard.press("Escape"); // closes the menu only
-  eq(await t.el(".pop[role=menu]").count(), 0);
+  eq(await t.el(".menu").count(), 0);
   eq(await t.g((g) => g.tool), "ray");
 });
 
@@ -219,7 +219,7 @@ test("context menu, right drag, wheel, keys", async (t) => {
   eq(await t.names(), ["A", "C"]);
   const [x] = await t.at(0, 0);
   await t.drag([2, 2], [3, 2], { button: "right" });
-  eq(await t.el(".pop[role=menu]").count(), 0);
+  eq(await t.el(".menu").count(), 0);
   const [x2] = await t.at(0, 0);
   near(x2 - x, 50, 1);
   // The point under the pointer stays where it is.
