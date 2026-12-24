@@ -1,0 +1,15 @@
+[package]
+name = "ios-check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+[lib]
+crate-type = ["staticlib", "rlib"]
+[dependencies]
+uniffi = "0.33.0"
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl"] }
+[target.'cfg(target_os = "ios")'.dependencies]
+wgpu = { version = "31.0.1", default-features = false, features = ["metal"] }
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "31.0.1", default-features = false, features = ["webgpu"] }
+[workspace]
