@@ -24,9 +24,9 @@ jobs:
       - run: cargo clippy -p geopen-core --all-targets -- -D warnings
       - run: cargo test -p geopen-core
 
-  # The kernel has to stay usable for the native iOS app.
+  # The kernel has to stay usable for the native iOS app. A Rust library needs no Mac to be compiled for it.
   ios:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add aarch64-apple-ios

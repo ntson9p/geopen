@@ -132,7 +132,6 @@ impl DrawList {
         self.texts.push(s.into());
     }
 
-    /// The same picture as a stand-alone SVG file.
     /// The drawing as a TikZ picture for LaTeX. 40 pixels are one centimetre.
     pub fn to_tikz(&self, w: f64, h: f64) -> String {
         let n = |v: f64| {
@@ -144,9 +143,35 @@ impl DrawList {
         let mut colors: Vec<u32> = vec![];
         let mut path = String::new();
         let mut open = false;
+        // The same path as polylines: TeX knows no length beyond 5.75 m, so parts far
+        // outside the picture have to be cut off, and what is all outside is left out.
+        let mut flat: Vec<Vec<[f64; 2]>> = vec![];
         let mut i = 0;
         let o = &self.ops;
         let f = |v: f32| v as f64;
+        let cut = |path: &str, flat: &[Vec<[f64; 2]>], closed: bool| -> Option<String> {
+            const M: f64 = 60.0;
+            let all = || flat.iter().flatten();
+            let out = |k: usize, max: f64| all().all(|p| p[k] < -M) || all().all(|p| p[k] > max + M);
+            if out(0, w) || out(1, h) {
+                return None; // also if there is nothing at all
+            }
+            if all().all(|p| p[0].abs() < 8000.0 && p[1].abs() < 8000.0) {
+                return Some(path.into());
+            }
+            let mut s = String::new();
+            for l in flat {
+                for part in clip(l, [-M, -M, w + M, h + M], closed) {
+                    for (k, p) in part.iter().enumerate() {
+                        let _ = write!(s, "{} {}", if k > 0 { " --" } else { "" }, pt(p[0], p[1]));
+                    }
+                    if closed {
+                        s.push_str(" -- cycle");
+                    }
+                }
+            }
+            (!s.is_empty()).then_some(s)
+        };
         let mut color = |c: f32| {
             let c = c as u32;
             let k = colors.iter().position(|&x| x == c).unwrap_or_else(|| {
@@ -160,16 +185,22 @@ impl DrawList {
             match o[i] {
                 code::BEGIN => {
                     path.clear();
+                    flat.clear();
                     open = false;
                     i += 1;
                 }
                 code::MOVE => {
                     let _ = write!(path, " {}", pt(f(a[0]), f(a[1])));
+                    flat.push(vec![[f(a[0]), f(a[1])]]);
                     open = true;
                     i += 3;
                 }
                 code::LINE => {
                     let _ = write!(path, "{} {}", if open { " --" } else { "" }, pt(f(a[0]), f(a[1])));
+                    if !open {
+                        flat.push(vec![]);
+                    }
+                    flat.last_mut().unwrap().push([f(a[0]), f(a[1])]);
                     open = true;
                     i += 3;
                 }
@@ -178,6 +209,13 @@ impl DrawList {
                     let (sr, cr) = rot.sin_cos();
                     let at = |x: f64, y: f64| pt(cx + x * cr - y * sr, cy + x * sr + y * cr);
                     let _ = write!(path, "{} {}", if open { " --" } else { "" }, at(rx * s0.cos(), ry * s0.sin()));
+                    if !open {
+                        flat.push(vec![]);
+                    }
+                    flat.last_mut().unwrap().extend((0..=256).map(|j| {
+                        let (y, x) = (s0 + (s1 - s0) * j as f64 / 256.0).sin_cos();
+                        [cx + rx * x * cr - ry * y * sr, cy + rx * x * sr + ry * y * cr]
+                    }));
                     // A quarter of an ellipse is one Bézier curve.
                     let k = ((s1 - s0).abs() / 1.6).ceil().max(1.0);
                     let d = (s1 - s0) / k;
@@ -196,19 +234,32 @@ impl DrawList {
                 }
                 code::CLOSE => {
                     path.push_str(" -- cycle");
+                    if let Some(l) = flat.last_mut()
+                        && let Some(&p) = l.first()
+                    {
+                        l.push(p);
+                    }
                     i += 1;
                 }
                 code::FILL => {
-                    let c = color(a[0]);
-                    let _ = writeln!(body, "\\fill[{c}, opacity={}]{path};", n(f(a[1])));
+                    if let Some(path) = cut(&path, &flat, true) {
+                        let c = color(a[0]);
+                        let _ = writeln!(body, "\\fill[{c}, opacity={}]{path};", n(f(a[1])));
+                    }
                     i += 3;
                 }
                 code::BALL => {
-                    let c = color(a[0]);
-                    let _ = writeln!(body, "\\fill[{c}, opacity={}]{path};", n(f(a[1])));
+                    if let Some(path) = cut(&path, &flat, true) {
+                        let c = color(a[0]);
+                        let _ = writeln!(body, "\\fill[{c}, opacity={}]{path};", n(f(a[1])));
+                    }
                     i += 6;
                 }
                 code::STROKE => {
+                    let Some(path) = cut(&path, &flat, false) else {
+                        i += 5;
+                        continue;
+                    };
                     let c = color(a[0]);
                     let _ = write!(body, "\\draw[{c}, line width={}pt", n(f(a[2]) * 0.6));
                     if a[1] < 1.0 {
@@ -222,6 +273,12 @@ impl DrawList {
                     i += 5;
                 }
                 code::TEXT => {
+                    let text = self.texts.get(a[7] as usize).map_or("", |t| t);
+                    let far = 60.0 + text_width(text, f(a[2]));
+                    if text.trim().is_empty() || f(a[0]) < -far || f(a[0]) > w + far || f(a[1]) < -far || f(a[1]) > h + far {
+                        i += 9;
+                        continue;
+                    }
                     let c = color(a[3]);
                     let side = ["right", "", "left"][(a[5] as usize).min(2)];
                     let at = match side {
@@ -229,7 +286,7 @@ impl DrawList {
                         "left" => "anchor=east, ",
                         _ => "",
                     };
-                    let text = self.texts.get(a[7] as usize).map(|t| latex(t)).unwrap_or_default();
+                    let text = latex(text);
                     let size = n(f(a[2]) * 0.68);
                     let _ = writeln!(
                         body, "\\node[{at}{c}, inner sep=1pt, align=left, font=\\fontsize{{{size}}}{{{}}}\\selectfont] at {} {{{text}}};",
@@ -240,7 +297,11 @@ impl DrawList {
                 _ => break,
             }
         }
-        let mut s = String::from("% \\usepackage{tikz}\n\\begin{tikzpicture}[line cap=round, line join=round]\n");
+        let mut s = String::from("% \\usepackage{tikz}\n");
+        if self.texts.iter().flat_map(|t| t.chars()).any(|c| matches!(c, 'ă' | 'Ă' | 'đ' | 'Đ' | 'ơ' | 'Ơ' | 'ư' | 'Ư' | '\u{1ea0}'..='\u{1ef9}')) {
+            s.push_str("% \\usepackage[T5]{fontenc} % Vietnamese letters\n");
+        }
+        s.push_str("\\begin{tikzpicture}[line cap=round, line join=round]\n");
         for (k, c) in colors.iter().enumerate() {
             let name = format!("geo{}", (b'A' + (k % 26) as u8) as char).repeat(k / 26 + 1);
             let _ = writeln!(s, "\\definecolor{{{name}}}{{HTML}}{{{c:06X}}}");
@@ -400,7 +461,8 @@ fn escape(out: &mut String, s: &str) {
             '>' => out.push_str("&gt;"),
             '&' => out.push_str("&amp;"),
             '"' => out.push_str("&quot;"),
-            c if (c as u32) < 0x20 => {}
+            // XML knows no such characters.
+            c if (c as u32) < 0x20 || matches!(c, '\u{fffe}' | '\u{ffff}') => {}
             c => out.push(c),
         }
     }
@@ -431,56 +493,158 @@ pub fn subscripts(s: &str) -> Vec<(bool, &str)> {
     out
 }
 
-/// Rough width of a text, enough to find a label under the pointer.
-/// A label for LaTeX: names and numbers as formulas, everything else as text.
-fn latex(t: &str) -> String {
-    let word = t.split(|c: char| !c.is_alphabetic()).any(|w| w.chars().count() > 2 && w.is_ascii() || w.chars().any(|c| c.is_alphabetic() && !c.is_ascii() && !('α'..='ω').contains(&c)));
-    const GREEK: [&str; 25] = [
-        "alpha", "beta", "gamma", "delta", "varepsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu", "nu", "xi", "o", "pi",
-        "rho", "varsigma", "sigma", "tau", "upsilon", "varphi", "chi", "psi", "omega",
-    ];
-    let one = |c: char, out: &mut String| match c {
-        '−' => out.push(if word { '–' } else { '-' }),
-        '°' if word => out.push_str("$^\\circ$"),
-        '°' => out.push_str("^\\circ "),
-        '²' if word => out.push_str("$^2$"),
-        '²' => out.push_str("^2"),
-        '³' if word => out.push_str("$^3$"),
-        '³' => out.push_str("^3"),
-        'α'..='ω' => {
-            let g = GREEK[(c as usize - 'α' as usize).min(24)];
-            out.push_str(&if word { format!("$\\{g}$") } else { format!("\\{g} ") });
-        }
-        '\\' => out.push_str(if word { "\\textbackslash{}" } else { "\\backslash " }),
-        '#' | '$' | '%' | '&' => {
-            out.push('\\');
-            out.push(c);
-        }
-        '_' if word => out.push_str("\\_"),
-        '~' | '^' => out.push_str(if word { "\\textasciitilde{}" } else { "\\sim " }),
-        '{' | '}' if word => {
-            out.push('\\');
-            out.push(c);
-        }
-        '\n' => out.push_str(if word { "\\\\ " } else { "$\\\\ $" }),
-        _ => out.push(c),
-    };
-    let mut s = String::new();
-    if word {
-        // Subscripts stay formulas.
-        for (sub, p) in subscripts(t) {
-            if sub {
-                s.push_str(&format!("$_{{{p}}}$"));
-            } else {
-                p.chars().for_each(|c| one(c, &mut s));
+/// The parts of a polyline inside a box; a closed one stays one closed polygon.
+fn clip(l: &[[f64; 2]], b: [f64; 4], closed: bool) -> Vec<Vec<[f64; 2]>> {
+    // How far a point is inside each of the four sides
+    let d = |p: [f64; 2], k: usize| if k < 2 { p[k] - b[k] } else { b[k] - p[k - 2] };
+    let mix = |p: [f64; 2], q: [f64; 2], t: f64| [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+    if closed {
+        let mut l = l.to_vec();
+        for k in 0..4 {
+            let old = std::mem::take(&mut l);
+            for i in 0..old.len() {
+                let (p, q) = (old[i], old[(i + 1) % old.len()]);
+                let (x, y) = (d(p, k), d(q, k));
+                if x >= 0.0 {
+                    l.push(p);
+                }
+                if (x >= 0.0) != (y >= 0.0) {
+                    l.push(mix(p, q, x / (x - y)));
+                }
             }
         }
-        return s;
+        return if l.len() > 2 { vec![l] } else { vec![] };
     }
-    t.chars().for_each(|c| one(c, &mut s));
-    format!("${s}$")
+    let mut out: Vec<Vec<[f64; 2]>> = vec![];
+    for w in l.windows(2) {
+        let (mut t0, mut t1) = (0.0f64, 1.0f64);
+        for k in 0..4 {
+            let (x, y) = (d(w[0], k), d(w[1], k));
+            match (x >= 0.0, y >= 0.0) {
+                (true, true) => {}
+                (false, false) => t1 = -1.0,
+                (false, true) => t0 = t0.max(x / (x - y)),
+                (true, false) => t1 = t1.min(x / (x - y)),
+            }
+        }
+        if t0 > t1 {
+            continue;
+        }
+        let q = mix(w[0], w[1], t1);
+        match out.last_mut() {
+            Some(l) if t0 == 0.0 && l.last() == Some(&w[0]) => l.push(q),
+            _ => out.push(vec![mix(w[0], w[1], t0), q]),
+        }
+    }
+    out
 }
 
+/// Signs that TeX's old fonts lack, as formulas.
+fn sign(c: char) -> Option<&'static str> {
+    const GREEK: [&str; 25] = [
+        "\\alpha", "\\beta", "\\gamma", "\\delta", "\\varepsilon", "\\zeta", "\\eta", "\\theta", "\\iota", "\\kappa", "\\lambda", "\\mu",
+        "\\nu", "\\xi", "o", "\\pi", "\\rho", "\\varsigma", "\\sigma", "\\tau", "\\upsilon", "\\varphi", "\\chi", "\\psi", "\\omega",
+    ];
+    const CAPITAL: [&str; 25] = [
+        "A", "B", "\\Gamma", "\\Delta", "E", "Z", "H", "\\Theta", "I", "K", "\\Lambda", "M", "N", "\\Xi", "O", "\\Pi", "P", "", "\\Sigma", "T",
+        "\\Upsilon", "\\Phi", "X", "\\Psi", "\\Omega",
+    ];
+    Some(match c {
+        'α'..='ω' => GREEK[c as usize - 'α' as usize],
+        'Α'..='Ω' => CAPITAL[c as usize - 'Α' as usize],
+        '−' => "-", '<' => "<", '>' => ">", '|' => "|", '·' | '⋅' => "\\cdot", '×' => "\\times", '÷' => "\\div", '±' => "\\pm",
+        '≤' => "\\leq", '≥' => "\\geq", '≠' => "\\neq", '≈' => "\\approx", '≡' => "\\equiv", '≅' => "\\cong", '∼' => "\\sim",
+        '√' => "\\surd", '∞' => "\\infty", '∠' => "\\angle", '⊥' => "\\perp", '∥' => "\\parallel", '△' | '∆' => "\\triangle",
+        '∈' => "\\in", '∩' => "\\cap", '∪' => "\\cup", '⊂' => "\\subset", '→' => "\\rightarrow", '←' => "\\leftarrow", '↔' => "\\leftrightarrow",
+        '⇒' => "\\Rightarrow", '⇔' => "\\Leftrightarrow", 'ϕ' => "\\phi", 'ϑ' => "\\vartheta", 'ϵ' => "\\epsilon",
+        _ => return None,
+    })
+}
+
+/// A label for LaTeX: names and numbers as formulas, everything else as text.
+fn latex(t: &str) -> String {
+    let word = t.split(|c: char| !c.is_alphabetic()).any(|w| w.chars().count() > 2 && w.is_ascii() || w.chars().any(|c| !c.is_ascii() && sign(c).is_none()));
+    let lines: Vec<String> = t.split('\n').map(|l| if word { latex_text(l) } else { latex_math(l) }).collect();
+    // The braces keep a following `[` or `*` from being read as part of the command.
+    lines.join("\\\\{}")
+}
+
+fn latex_text(t: &str) -> String {
+    let mut s = String::new();
+    for (sub, p) in subscripts(t) {
+        if sub {
+            s.push_str(&format!("$_{{{}}}$", latex_signs(p)));
+            continue;
+        }
+        for c in p.chars() {
+            match c {
+                '−' => s.push('–'),
+                '°' => s.push_str("$^\\circ$"),
+                '²' => s.push_str("$^2$"),
+                '³' => s.push_str("$^3$"),
+                '\\' => s.push_str("\\textbackslash{}"),
+                '~' => s.push_str("\\textasciitilde{}"),
+                '^' => s.push_str("\\textasciicircum{}"),
+                '#' | '$' | '%' | '&' | '_' | '{' | '}' => s.extend(['\\', c]),
+                c if c.is_control() || matches!(c, '\u{200b}' | '\u{fffe}' | '\u{ffff}') => {}
+                c => match sign(c) {
+                    Some(m) => s.push_str(&format!("${m}$")),
+                    None => s.push(c),
+                },
+            }
+        }
+    }
+    s
+}
+
+fn latex_math(t: &str) -> String {
+    let mut s = String::new();
+    for (sub, p) in subscripts(t) {
+        if sub {
+            s.push_str(&format!("{}_{{{}}}", if s.is_empty() || s.ends_with('}') { "{}" } else { "" }, latex_signs(p)));
+        } else {
+            s.push_str(&latex_signs(p));
+        }
+    }
+    if s.is_empty() { s } else { format!("${s}$") }
+}
+
+/// The inside of a formula
+fn latex_signs(p: &str) -> String {
+    let mut s = String::new();
+    let mut raised = false; // TeX refuses a second exponent
+    let chars: Vec<char> = p.chars().collect();
+    for (i, &c) in chars.iter().enumerate() {
+        let up = matches!(c, '°' | '²' | '³');
+        if raised && (up || c == '\'') {
+            s.push_str("{}");
+        }
+        raised = up;
+        match c {
+            '°' => s.push_str("^\\circ "),
+            '²' => s.push_str("^2"),
+            '³' => s.push_str("^3"),
+            '\\' => s.push_str("\\backslash "),
+            '~' => s.push_str("\\mbox{\\textasciitilde}"),
+            '^' => s.push_str("\\mbox{\\textasciicircum}"),
+            '#' | '$' | '%' | '&' | '_' | '{' | '}' => s.extend(['\\', c]),
+            // TeX leaves blanks in formulas out; around signs it sets its own.
+            ' ' if i > 0 && chars[i - 1].is_alphanumeric() && chars.get(i + 1).is_some_and(|c| c.is_alphanumeric()) => s.push_str("\\ "),
+            '–' | '—' | '“' | '”' | '’' | '‘' | '…' | '"' => s.push_str(&format!("\\mbox{{{c}}}")),
+            c if c.is_control() || matches!(c, '\u{200b}' | '\u{fffe}' | '\u{ffff}') => {}
+            c => match sign(c) {
+                Some(m) => {
+                    s.push_str(m);
+                    s.push(' ');
+                }
+                None => s.push(c),
+            },
+        }
+    }
+    s
+}
+
+/// Rough width of a text, enough to find a label under the pointer.
 pub fn text_width(s: &str, size: f64) -> f64 {
     s.split('\n')
         .map(|l| subscripts(l).iter().map(|(sub, t)| t.chars().count() as f64 * if *sub { 0.42 } else { 0.58 }).sum::<f64>())

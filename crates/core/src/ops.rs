@@ -436,8 +436,12 @@ pub fn place(x: &Value, inside: bool, s: [f64; 3]) -> Option<V3> {
             let run = runs.get(s[1] as usize).or(runs.last())?;
             along(run, *closed, s[0] * run.len() as f64)
         }
-        Value::Solid(Solid::Cone { base, apex }) => Some(base.at(s[0]).lerp(*apex, s[1].clamp(0.0, 1.0))),
-        Value::Solid(Solid::Cylinder { base, h }) => Some(base.at(s[0]) + *h * s[1].clamp(0.0, 1.0)),
+        // The third number leads from the rim to the middle of a flat end.
+        Value::Solid(Solid::Cone { base, apex }) => {
+            let q = base.at(s[0]);
+            Some(if s[2] > 0.0 { q.lerp(base.c, s[2].min(1.0)) } else { q.lerp(*apex, s[1].clamp(0.0, 1.0)) })
+        }
+        Value::Solid(Solid::Cylinder { base, h }) => Some(base.at(s[0]).lerp(base.c, s[2].clamp(0.0, 1.0)) + *h * s[1].clamp(0.0, 1.0)),
         // The number of the face and the place in it
         Value::Solid(Solid::Poly { verts, faces }) => place(&face_of(verts, faces.get(s[0] as usize).or(faces.last())?), true, [s[1], s[2], 0.0]),
         _ => None,
@@ -502,12 +506,13 @@ fn position(x: &Value, inside: bool, p: V3) -> Option<[f64; 3]> {
             let q = *apex + (p - *apex) * (1.0 / (1.0 - k));
             let t = base.nearest(q);
             let l = Line { p: base.at(t), d: *apex - base.at(t), ext: Extent::Segment };
-            [t, l.clamp(l.param(p)), 0.0]
+            nearer(x, p, [t, l.clamp(l.param(p)), 0.0], on_end(base, 0.0, p))
         }
         Value::Solid(Solid::Cylinder { base, h }) => {
             let n = base.n();
             let k = ((p - base.c).dot(n) / h.dot(n)).clamp(0.0, 1.0);
-            [base.nearest(p - *h * k), k, 0.0]
+            let end = if k < 0.5 { on_end(base, 0.0, p) } else { on_end(&Conic { c: base.c + *h, ..*base }, 1.0, p) };
+            nearer(x, p, [base.nearest(p - *h * k), k, 0.0], end)
         }
         Value::Solid(Solid::Poly { verts, faces }) => {
             let near = |(i, f): (usize, &Vec<u32>)| {
@@ -519,6 +524,21 @@ fn position(x: &Value, inside: bool, p: V3) -> Option<[f64; 3]> {
         }
         _ => return None,
     })
+}
+
+/// Position on the flat end `k` of a cone or cylinder, if the foot of `p` lies on it.
+fn on_end(c: &Conic, k: f64, p: V3) -> Option<[f64; 3]> {
+    let (x, y) = c.local(p);
+    let (x, y) = (x / c.a, y / c.b);
+    let r = hypot(x, y);
+    (r < 1.0).then(|| [y.atan2(x), k, 1.0 - r])
+}
+fn nearer(x: &Value, p: V3, side: [f64; 3], end: Option<[f64; 3]>) -> [f64; 3] {
+    let far = |s: [f64; 3]| place(x, false, s).map_or(f64::MAX, |q| q.dist(p));
+    match end {
+        Some(e) if far(e) < far(side) => e,
+        _ => side,
+    }
 }
 
 fn on_sides(p: &[V3], closed: bool, q: V3) -> Option<(f64, f64)> {

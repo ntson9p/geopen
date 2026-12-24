@@ -169,8 +169,32 @@ impl View3 {
     pub fn depth(&self, p: V3) -> f64 {
         (p - self.target).dot(self.e)
     }
+    /// What is closer to the viewer than this is not drawn.
+    pub fn depth_limit(&self) -> f64 {
+        if self.perspective { 0.95 * self.dist() } else { f64::INFINITY }
+    }
     pub fn in_front(&self, p: V3) -> bool {
-        !self.perspective || self.depth(p) < 0.95 * self.dist()
+        self.depth(p) < self.depth_limit()
+    }
+    /// The part of a polygon that is in front of the viewer.
+    pub fn front_part(&self, pts: Vec<V3>) -> Vec<V3> {
+        if pts.iter().all(|&p| self.in_front(p)) {
+            return pts;
+        }
+        // A little before the limit, so that the new corners pass the test as well
+        let d = |p: V3| 0.949 * self.dist() - self.depth(p);
+        let mut out = Vec::with_capacity(pts.len() + 2);
+        for i in 0..pts.len() {
+            let (p, q) = (pts[i], pts[(i + 1) % pts.len()]);
+            let (a, b) = (d(p), d(q));
+            if a >= 0.0 {
+                out.push(p);
+            }
+            if (a >= 0.0) != (b >= 0.0) {
+                out.push(p.lerp(q, a / (a - b)));
+            }
+        }
+        out
     }
     pub fn project(&self, p: V3) -> P2 {
         let q = p - self.target;
@@ -334,6 +358,37 @@ impl View3 {
             draw_point(out, sc, n, *s, 0.75);
         }
 
+        // Arrow heads: corners, colour, and is the tip behind something?
+        let behind = |p: V3| {
+            let s = self.project(p);
+            occ.iter().any(|o| o.hides(self, p, s, eps))
+        };
+        let mut heads: Vec<([P2; 3], u32, bool)> = vec![];
+        for (n, v) in &shown {
+            if let Value::Vector { at, v } = v
+                && self.in_front(*at)
+                && self.in_front(*at + *v)
+            {
+                let tri = arrow(self.project(*at), self.project(*at + *v), n.style.width as f64).0;
+                heads.push((tri, sc.theme.color(n.style.color), behind(*at + *v * 0.99)));
+            }
+        }
+        if sc.set.axes[1] {
+            let len = self.axis_length();
+            for d in [X, Y, Z] {
+                let (a, b) = (self.project(d * (len * 0.9)), self.project(d * len));
+                if self.in_front(d * len) && hypot(a[0] - b[0], a[1] - b[1]) > 3.0 {
+                    heads.push((arrow(a, b, 0.6).0, sc.theme.axis, behind(d * len)));
+                }
+            }
+        }
+        let head = |out: &mut DrawList, h: &([P2; 3], u32, bool), alpha: f32| {
+            out.begin();
+            out.poly(&h.0, true);
+            out.fill(h.1, alpha);
+        };
+        heads.iter().filter(|h| h.2).for_each(|h| head(out, h, 0.75));
+
         let patches = cut(self, patches, eps * 10.0);
         for i in order(self, &patches, eps * 100.0) {
             self.fill(out, &patches[i]);
@@ -341,34 +396,18 @@ impl View3 {
         out.ops.append(&mut glow.ops);
         out.ops.append(&mut front.ops);
 
-        // Arrow heads
-        for (n, v) in &shown {
-            if let Value::Vector { at, v } = v
-                && self.in_front(*at)
-                && self.in_front(*at + *v)
-            {
-                let (tri, _) = arrow(self.project(*at), self.project(*at + *v), n.style.width as f64);
-                out.begin();
-                out.poly(&tri, true);
-                out.fill(sc.theme.color(n.style.color), 1.0);
-            }
-        }
+        heads.iter().filter(|h| !h.2).for_each(|h| head(out, h, 1.0));
         if sc.set.axes[1] {
             let len = self.axis_length();
             for (d, name) in [(X, "x"), (Y, "y"), (Z, "z")] {
                 let (tip, back) = (d * len, d * (len * 0.9));
-                if !self.in_front(tip) {
+                let s = self.project(tip);
+                if !self.in_front(tip) || occ.iter().any(|o| o.opaque && o.hides(self, tip, s, eps)) {
                     continue;
                 }
-                let (a, b) = (self.project(back), self.project(tip));
-                let l = hypot(a[0] - b[0], a[1] - b[1]);
-                if l > 3.0 {
-                    out.begin();
-                    out.poly(&arrow(a, b, 0.6).0, true);
-                    out.fill(sc.theme.axis, 1.0);
-                }
-                let k = 13.0 / l.max(3.0);
-                out.text([b[0] + (b[0] - a[0]) * k, b[1] + (b[1] - a[1]) * k], 14.0, sc.theme.axis, 1.0, Anchor::Middle, true, name);
+                let a = self.project(back);
+                let k = 13.0 / hypot(a[0] - s[0], a[1] - s[1]).max(3.0);
+                out.text([s[0] + (s[0] - a[0]) * k, s[1] + (s[1] - a[1]) * k], 14.0, sc.theme.axis, 1.0, Anchor::Middle, true, name);
             }
         }
         for (n, s, _) in points.iter().filter(|p| !p.2) {
@@ -447,13 +486,21 @@ impl View3 {
     }
 
     fn fill(&self, out: &mut DrawList, p: &Patch) {
-        if self.perspective && p.pts.iter().any(|&q| !self.in_front(q)) {
+        if p.pts.len() < 3 {
             return;
         }
         out.begin();
         out.poly(&p.scr, true);
         match &p.surface {
-            Surface::Ball(c, r, true) => out.ball(p.color, p.alpha, self.project(*c), r * self.px(*c)),
+            Surface::Ball(c, r, true) => {
+                // The light place in the middle must not let anything through when the sphere is opaque.
+                let solid = 5.0 * p.alpha - 4.0;
+                if solid > 0.0 {
+                    let light = [16, 8, 0].iter().fold(0, |c, s| (c << 8) | ((((p.color >> s) & 255) * 35 + 255 * 65) / 100));
+                    out.fill(light, solid.min(1.0));
+                }
+                out.ball(p.color, p.alpha, self.project(*c), r * self.px(*c));
+            }
             Surface::Ball(..) => out.fill(p.color, p.alpha * 0.4),
             s => {
                 // Faces that are turned away from the light are a little darker.
@@ -466,7 +513,7 @@ impl View3 {
                 let color = [16, 8, 0].iter().fold(0, |c, s| {
                     c << 8 | (((p.color >> s) & 255) as f32 * (1.0 - 0.35 * k * p.alpha)).round() as u32
                 });
-                out.fill(color, (p.alpha * (0.8 + 0.5 * k)).min(1.0));
+                out.fill(color, (p.alpha * (0.8 + 0.5 * k)).max(5.0 * p.alpha - 4.0).min(1.0));
                 if p.alpha > 0.98 {
                     // Closes hairline gaps between neighbours.
                     out.stroke(color, 1.0, 0.7, 0);
@@ -489,14 +536,16 @@ impl View3 {
             }
             Path::Conic(c, a, b) => {
                 let px = c.a.max(c.b) * self.px(c.c);
+                // Steps that stay within a quarter of a pixel of the curve
+                let steps = |bend: f64| (((b - a) * (bend * self.scale).sqrt()) as usize).clamp(200, 4096);
                 let n = ((6.0 * px.sqrt()) as usize).clamp(32, 1024);
                 let sign = |t: f64| t;
                 match c.kind {
                     ConicKind::Ellipse => split_curve(self, occ, &|t| c.at(sign(t)), (*a, *b), n, eps),
-                    ConicKind::Parabola => split_curve(self, occ, &|t| c.at(t), (*a, *b), 200, eps),
+                    ConicKind::Parabola => split_curve(self, occ, &|t| c.at(t), (*a, *b), steps(c.a), eps),
                     ConicKind::Hyperbola => [1.0, -1.0]
                         .iter()
-                        .flat_map(|k| split_curve(self, occ, &|t: f64| c.at(k * t.exp()), (*a, *b), 200, eps))
+                        .flat_map(|k| split_curve(self, occ, &|t: f64| c.at(k * t.exp()), (*a, *b), steps(c.a.max(c.b)), eps))
                         .collect(),
                 }
             }
@@ -775,7 +824,7 @@ impl View3 {
     /// The point of an object that the pointer means.
     pub fn pick_on(&self, v: &Value, s: P2) -> Option<V3> {
         let ray = self.ray(s);
-        let on = |p: &Plane| line_plane(&ray, p).filter(|_| ray.d.dot(p.n).abs() > 0.02).map(|t| ray.at(t));
+        let on = |p: &Plane| line_plane(&ray, p).filter(|_| ray.d.dot(p.n).abs() > 0.02).map(|t| ray.at(t)).filter(|&q| self.in_front(q));
         match v {
             Value::Line(l) => Some(l.at(l.clamp(self.near_ray(l, s)))),
             Value::Plane(p) => on(p),
@@ -803,16 +852,22 @@ impl View3 {
                 }
                 best.1
             }
-            Value::Sphere { c, r } => Some(match line_sphere(&ray, *c, *r) {
-                Some((t, _)) => ray.at(t),
+            Value::Sphere { c, r } => Some(match self.on_ball(&ray, *c, *r) {
+                Some(q) => q,
                 None => *c + (ray.at(ray.param(*c)) - *c).unit()? * *r,
             }),
-            Value::Solid(k) => Some(match line_solid(&ray, k).first() {
-                Some(&t) => ray.at(t),
+            Value::Solid(k) => Some(match line_solid(&ray, k).into_iter().map(|t| ray.at(t)).find(|&q| self.in_front(q)) {
+                Some(q) => q,
                 None => ray.at(ray.param(k.center())),
             }),
             _ => None,
         }
+    }
+
+    /// Where a sight line enters a sphere, or leaves it if the viewer is inside.
+    fn on_ball(&self, ray: &Line, c: V3, r: f64) -> Option<V3> {
+        let (a, b) = line_sphere(ray, c, r)?;
+        [a, b].map(|t| ray.at(t)).into_iter().find(|&q| self.in_front(q))
     }
 
     fn screen_dist(&self, p: V3, s: P2) -> f64 {
@@ -834,7 +889,7 @@ impl View3 {
             let face = |p: &Plane, pts: &[V3], part: Option<(Op, u32)>| {
                 let t = line_plane(&ray, p)?;
                 let q = ray.at(t);
-                in_polygon(pts, p.n, q).then(|| hit(3, 0.0, q, part))
+                (self.in_front(q) && in_polygon(pts, p.n, q)).then(|| hit(3, 0.0, q, part))
             };
             // Closest side of a closed outline
             let side = |sides: &[(V3, V3)]| {
@@ -883,8 +938,8 @@ impl View3 {
                     let sides: Vec<_> = (0..4).map(|i| (q[i], q[(i + 1) % 4])).collect();
                     side(&sides).map(|h| Hit { part: None, ..h }).or_else(|| face(p, &q, None))
                 }
-                Value::Sphere { c, r: k } => match line_sphere(&ray, *c, *k) {
-                    Some((t, _)) => Some(hit(3, 0.0, ray.at(t), None)),
+                Value::Sphere { c, r: k } => match self.on_ball(&ray, *c, *k) {
+                    Some(q) => Some(hit(3, 0.0, q, None)),
                     None => self.pick_on(v, s).filter(|&p| self.screen_dist(p, s) <= r).map(|p| hit(3, 1.0, p, None)),
                 },
                 Value::Solid(k @ Solid::Poly { verts, faces }) => {
@@ -897,11 +952,13 @@ impl View3 {
                         })
                         .max_by(|a, b| a.depth.total_cmp(&b.depth))
                 }
-                Value::Solid(k) => line_solid(&ray, k).first().map(|&t| hit(3, 0.0, ray.at(t), None)),
+                Value::Solid(k) => line_solid(&ray, k).into_iter().map(|t| ray.at(t)).find(|&q| self.in_front(q)).map(|q| hit(3, 0.0, q, None)),
                 _ => None,
             };
             out.extend(found);
         }
+        // What is behind the viewer is not drawn either.
+        out.retain(|h| self.in_front(h.at));
         sort_hits(&mut out);
         out
     }

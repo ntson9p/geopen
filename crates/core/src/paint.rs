@@ -26,12 +26,13 @@ pub struct Patch {
 
 impl Patch {
     pub fn new(v: &View3, pts: Vec<V3>, surface: Surface, color: u32, alpha: f32) -> Patch {
+        let pts = v.front_part(pts);
         let scr: Vec<P2> = pts.iter().map(|&p| v.project(p)).collect();
         Patch { bb: box_of(&scr), pts, scr, surface, color, alpha }
     }
     pub fn flat(v: &View3, pts: Vec<V3>, color: u32, alpha: f32) -> Option<Patch> {
         let pl = polygon_plane(&pts)?;
-        (alpha > 0.0).then(|| Patch::new(v, pts, Surface::Flat(pl), color, alpha))
+        (alpha > 0.0).then(|| Patch::new(v, pts, Surface::Flat(pl), color, alpha)).filter(|p| p.pts.len() > 2)
     }
     fn depth(&self, v: &View3, s: P2) -> Option<f64> {
         let l = v.ray(s);

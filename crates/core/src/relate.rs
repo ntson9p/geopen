@@ -253,11 +253,73 @@ fn alike(a: &[V3], b: &[V3]) -> (bool, bool) {
     (sim && (k - 1.0).abs() <= EPS, sim)
 }
 
+/// Is this curve made of points that are joined by short lines, and not exact between them?
+fn is_sampled(d: &Doc, id: Id) -> bool {
+    d.get(id).is_some_and(|n| match n.op {
+        Op::Locus => true,
+        Op::Section => n.args.iter().any(|a| matches!(a.eval(d), Value::Solid(Solid::Cone { .. } | Solid::Cylinder { .. }))),
+        _ => false,
+    })
+}
+/// Is a point as close to such a curve as the real curve can be there?
+fn beside(runs: &[Vec<V3>], p: V3) -> bool {
+    let gap = |a: V3, b: V3| {
+        let l = Line { p: a, d: b - a, ext: Extent::Segment };
+        l.at(l.clamp(l.param(p))).dist(p)
+    };
+    let near = runs.iter().flat_map(|r| (1..r.len()).map(move |i| (gap(r[i - 1], r[i]), r, i))).min_by(|a, b| a.0.total_cmp(&b.0));
+    near.is_some_and(|(far, r, i)| {
+        // How much the curve bends at the ends of the piece. At a corner only the other end counts.
+        let bend = |k: usize| {
+            let (a, b) = (r.get(k.checked_sub(1)?)?, r.get(k + 1)?);
+            let l = Line { p: *a, d: *b - *a, ext: Extent::Line };
+            Some(l.at(l.param(r[k])).dist(r[k]))
+        };
+        [bend(i - 1), bend(i)].into_iter().flatten().min_by(f64::total_cmp).is_some_and(|b| far <= 0.6 * b)
+    })
+}
+
+/// Points that show where an object is and how large it is.
+fn corners(v: &Value, out: &mut Vec<V3>) {
+    match v {
+        Value::Point(p) => out.push(*p),
+        Value::Line(l) => {
+            out.push(l.p);
+            if l.ext == Extent::Segment {
+                out.push(l.p + l.d);
+            }
+        }
+        Value::Conic(c) => out.extend([c.c - c.u * c.a, c.c + c.u * c.a, c.c + c.v * c.b]),
+        Value::Polygon(p) => out.extend(p),
+        Value::Curve { runs, .. } => out.extend(runs.iter().flatten()),
+        Value::Sphere { c, r } => out.extend([*c - X * *r, *c + X * *r, *c + Z * *r]),
+        Value::Solid(Solid::Poly { verts, .. }) => out.extend(verts),
+        Value::Solid(Solid::Cone { base, apex }) => {
+            corners(&Value::Conic(*base), out);
+            out.push(*apex);
+        }
+        Value::Solid(Solid::Cylinder { base, h }) => {
+            corners(&Value::Conic(*base), out);
+            out.push(base.c + *h);
+        }
+        _ => {}
+    }
+}
+
 /// Relations of the objects, each checked now and in random other positions.
 pub fn relations(doc: &Doc, ids: &[Id]) -> Vec<Relation> {
     let of = |d: &Doc| {
         let v: Vec<&Value> = ids.iter().map(|&i| d.value(i)).collect();
-        if v.iter().all(|v| v.is_defined()) { look(&v) } else { vec![] }
+        if !v.iter().all(|v| v.is_defined()) {
+            return vec![];
+        }
+        let mut out = look(&v);
+        if let [Value::Point(p), Value::Curve { runs, .. }] | [Value::Curve { runs, .. }, Value::Point(p)] = v[..]
+            && ids.iter().any(|&i| is_sampled(d, i))
+        {
+            out.iter_mut().filter(|r| r.0 == "on").for_each(|r| r.2 |= beside(runs, *p));
+        }
+        out
     };
     let mut out: Vec<Relation> =
         of(doc).into_iter().map(|(key, detail, now)| Relation { key, detail, now, always: now }).collect();
@@ -286,9 +348,18 @@ pub fn relations(doc: &Doc, ids: &[Id]) -> Vec<Relation> {
         r ^= r << 17;
         (r >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
     };
-    // The spread of the points sets how far they are moved.
-    let pts: Vec<V3> = free.iter().filter_map(|&i| if let Value::Point(p) = doc.value(i) { Some(*p) } else { None }).collect();
-    let reach = pts.iter().fold(0.0f64, |m, p| m.max(p.dist(pts[0]))).max(1e-3) * 0.4;
+    // The spread of everything involved sets how far the points are moved, also when most of it
+    // is given by numbers and only one point is free.
+    let mut pts: Vec<V3> = vec![];
+    for &i in &seen {
+        if i >= FIRST_ID {
+            corners(doc.value(i), &mut pts);
+            doc.get(i).iter().flat_map(|n| &n.args).for_each(|e| corners(&e.eval(doc), &mut pts));
+        }
+    }
+    let far = pts.iter().fold(0.0f64, |m, p| m.max(p.dist(pts[0])));
+    let mag = pts.iter().fold(0.0f64, |m, p| m.max(p.mag()));
+    let reach = far.max(0.1 * mag).max(1e-3) * 0.4;
     let mut d = doc.clone();
     let mut good = 0;
     for _ in 0..40 {
@@ -297,7 +368,9 @@ pub fn relations(doc: &Doc, ids: &[Id]) -> Vec<Relation> {
             match *doc.value(i) {
                 Value::Point(p) => {
                     let z = if p.z == 0.0 && n.op == Op::Free { 0.0 } else { rnd() };
-                    let q = p + v3(rnd(), rnd(), z) * reach;
+                    // A point on a path has to reach all of it, for example every side of a polygon.
+                    let k = if n.op == Op::Free { reach } else { 2.5 * reach };
+                    let q = p + v3(rnd(), rnd(), z) * k;
                     if n.op == Op::Free {
                         d.set_state(i, [q.x, q.y, q.z]); // locked points move here, too
                     } else {

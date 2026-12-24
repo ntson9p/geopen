@@ -25,6 +25,9 @@ pub enum Shape {
     Round { solid: Solid, rims: Vec<Conic>, rulings: Vec<(V3, V3)> },
 }
 
+/// Box of a body that reaches behind the viewer
+const EVERYWHERE: Box2 = [-1e300, -1e300, 1e300, 1e300];
+
 pub fn box_of(p: &[P2]) -> Box2 {
     p.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, q| {
         [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])]
@@ -42,6 +45,10 @@ fn cross2(a: P2, b: P2, c: P2) -> f64 {
 impl Occluder {
     pub fn face(v: &View3, pts: Vec<V3>) -> Option<Occluder> {
         let plane = polygon_plane(&pts)?;
+        let pts = v.front_part(pts);
+        if pts.len() < 3 {
+            return None;
+        }
         let scr: Vec<P2> = pts.iter().map(|&p| v.project(p)).collect();
         // A face seen exactly from the side covers nothing.
         let e = v.toward(pts[0]);
@@ -52,16 +59,17 @@ impl Occluder {
     }
     pub fn ball(v: &View3, c: V3, r: f64) -> Occluder {
         let ring: Vec<P2> = v.ball_outline(c, r).map_or(vec![], |k| (0..32).map(|i| v.project(k.at(TAU * i as f64 / 32.0))).collect());
-        let b = box_of(&ring);
+        let b = if v.depth(c) + r > v.depth_limit() { EVERYWHERE } else { box_of(&ring) };
         Occluder { shape: Shape::Ball { c, r }, opaque: false, bb: [b[0] - 2.0, b[1] - 2.0, b[2] + 2.0, b[3] + 2.0] }
     }
     pub fn round(v: &View3, s: &Solid) -> Occluder {
         let (rims, rulings) = (rims(s), rulings(v, s));
-        let mut pts: Vec<P2> = rims.iter().flat_map(|k| (0..48).map(|i| v.project(k.at(TAU * i as f64 / 48.0)))).collect();
+        let mut pts: Vec<V3> = rims.iter().flat_map(|k| (0..48).map(|i| k.at(TAU * i as f64 / 48.0))).collect();
         if let Solid::Cone { apex, .. } = s {
-            pts.push(v.project(*apex));
+            pts.push(*apex);
         }
-        let b = box_of(&pts);
+        let front = pts.iter().all(|&p| v.in_front(p));
+        let b = if front { box_of(&pts.iter().map(|&p| v.project(p)).collect::<Vec<_>>()) } else { EVERYWHERE };
         Occluder {
             shape: Shape::Round { solid: s.clone(), rims, rulings },
             opaque: false,
@@ -120,7 +128,9 @@ impl Occluder {
             }
             Shape::Round { solid, rims, rulings } => {
                 for &(p, q) in rulings {
-                    edge(p, q, v.project(p), v.project(q));
+                    if let [p, q, ..] = v.front_part(vec![p, q])[..] {
+                        edge(p, q, v.project(p), v.project(q));
+                    }
                 }
                 for k in rims {
                     if let Some((s, t)) = v.rim_silhouette(l, k) {

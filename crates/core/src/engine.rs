@@ -834,9 +834,12 @@ impl Engine {
             return Some(if q == p { tidy(p, self.v2.scale) } else { q });
         }
         let ray = self.v3.ray(s);
-        let p = if ray.d.z.abs() > 0.03 {
-            let t = (z - ray.p.z) / ray.d.z;
-            v3(ray.p.x + ray.d.x * t, ray.p.y + ray.d.y * t, z)
+        let t = (z - ray.p.z) / ray.d.z;
+        let q = v3(ray.p.x + ray.d.x * t, ray.p.y + ray.d.y * t, z);
+        let p = if ray.d.z.abs() > 0.03 && self.v3.in_front(q) {
+            q
+        } else if self.v3.perspective && self.v3.e().z.abs() > 0.03 {
+            return None; // above the horizon
         } else {
             // Seen from the side the horizontal plane is a line: use the plane of the screen.
             let pl = Plane { p: self.v3.target, n: self.v3.e() };
@@ -1202,7 +1205,8 @@ impl Engine {
     /// What a drag that starts here moves.
     fn grab(&self, view: ViewNo, s: [f64; 2], hits: &[Hit], m: Mods) -> Option<Drag> {
         let top = hits.first();
-        let label = if view == 0 { self.v2.label_at(&self.doc, &self.set, s) } else { self.v3.label_at(&self.doc, &self.set, s) };
+        let shown = self.shown();
+        let label = if view == 0 { self.v2.label_at(&shown, &self.set, s) } else { self.v3.label_at(&shown, &self.set, s) };
         if let (Some((id, off)), false) = (label, self.read_only)
             && top.is_none_or(|h| h.rank != 0)
         {
@@ -1216,7 +1220,7 @@ impl Engine {
         }
         if n.kind == Kind::Text {
             let Value::Text { at, .. } = self.doc.value(h.id) else { return None };
-            return (!n.style.fixed && !self.read_only).then(|| Drag::Text(h.id, *at, self.plane_point(view, s, at.z)));
+            return (!n.style.fixed && !self.read_only).then(|| Some(Drag::Text(h.id, *at, self.plane_point(view, s, at.z)?))).flatten();
         }
         let ids: Vec<Id> = if h.rank == 0 && self.selected.contains(&h.id) && self.selected.len() > 1 {
             self.selected.iter().copied().filter(|&i| self.doc.get(i).is_some_and(|n| n.is_free() && n.is_movable() && n.kind == Kind::Point)).collect()
@@ -1262,12 +1266,14 @@ impl Engine {
         }
         (!out.is_empty()).then_some(out)
     }
-    fn plane_point(&self, view: ViewNo, s: [f64; 2], z: f64) -> V3 {
+    /// The point of a horizontal plane under the pointer; none above the horizon.
+    fn plane_point(&self, view: ViewNo, s: [f64; 2], z: f64) -> Option<V3> {
         if view == 0 {
-            return self.v2.world(s);
+            return Some(self.v2.world(s));
         }
         let r = self.v3.ray(s);
-        if r.d.z.abs() > 0.08 { r.at((z - r.p.z) / r.d.z) } else { r.at(r.param(self.v3.target)) }
+        let q = if self.v3.e().z.abs() > 0.08 { r.at((z - r.p.z) / r.d.z) } else { r.at(r.param(self.v3.target)) };
+        Some(q).filter(|&q| q.is_finite() && self.v3.in_front(q))
     }
 
     /// Pointer movement, with or without a pressed button. `pressed` ends stale drags.
@@ -1294,12 +1300,17 @@ impl Engine {
                     self.record(before);
                 }
                 Drag::Tool => {
+                    let (n, before) = (self.doc.len(), self.doc.snapshot());
                     self.click(view, self.start, m);
                     if self.tool.mode == Mode::Point {
                         // The new point follows the pointer.
                         let hits = self.hits_in(view, self.start, tolerance(m.touch));
                         self.drag = match hits.first().filter(|h| h.rank == 0) {
                             Some(h) if self.doc.get(h.id).is_some_and(Node::is_movable) => {
+                                if self.doc.len() == n {
+                                    // It existed before: moving it is a step of its own.
+                                    self.record(before);
+                                }
                                 Drag::Points { ids: vec![(h.id, h.at)], from: h.at, vertical: false }
                             }
                             _ => Drag::None,
@@ -1322,7 +1333,8 @@ impl Engine {
                 self.touch(change::DRAW);
             }
             &Drag::Text(id, at, from) => {
-                let p = at + (self.plane_point(view, s, at.z) - from);
+                let Some(q) = self.plane_point(view, s, at.z) else { return };
+                let p = at + (q - from);
                 self.doc.set_state(id, [p.x, p.y, at.z]);
                 self.doc.update(&[id]);
                 self.touch(change::DRAW);
@@ -1353,7 +1365,7 @@ impl Engine {
                     (0, _) => Some(self.v2.world(s)),
                     (_, true) => {
                         let ray = self.v3.ray(s);
-                        path.plane().and_then(|p| crate::geo::line_plane(&ray, &p)).map(|t| ray.at(t))
+                        path.plane().and_then(|p| crate::geo::line_plane(&ray, &p)).map(|t| ray.at(t)).filter(|&q| self.v3.in_front(q))
                     }
                     _ => self.v3.pick_on(&path, s),
                 }
@@ -1367,7 +1379,14 @@ impl Engine {
                 (0, _) => self.v2.world(s) - v3(from.x, from.y, 0.0),
                 (_, true) => self.above(from, s, true) - from,
                 _ if self.v3.e().z.abs() < 0.08 => self.v3.ray(s).at(self.v3.ray(s).param(from)) - from,
-                _ => self.plane_point(1, s, from.z) - from,
+                _ => {
+                    let r = self.v3.ray(s);
+                    let q = r.at((from.z - r.p.z) / r.d.z);
+                    if r.d.z.abs() < 0.03 || !self.v3.in_front(q) {
+                        return; // above the horizon
+                    }
+                    q - from
+                }
             };
             if d.mag() > 1e9 {
                 return;
