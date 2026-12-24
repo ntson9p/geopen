@@ -1,0 +1,24 @@
+[package]
+name = "wgpu-tri"
+version = "0.0.0"
+edition = "2024"
+publish = false
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3.107", features = ["HtmlCanvasElement"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl"] }
+
+[features]
+webgl = ["wgpu/webgl"]
+webgpu = ["wgpu/webgpu"]
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+[workspace]

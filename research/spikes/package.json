@@ -1,0 +1,12 @@
+{
+  "name": "geopen-spikes",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "binaryen": "*",
+    "canvaskit-wasm": "0.42.0",
+    "esbuild": "*",
+    "jsxgraph": "1.14.4",
+    "three": "0.188.0"
+  }
+}
