@@ -66,6 +66,14 @@ export class Page {
     const c = await browser.newContext({ viewport: { width: 1100, height: 700 }, ...rest, ...(engine === "chromium" && permissions && { permissions }) });
     const p = await c.newPage();
     if (engine === "firefox" || process.env.PATIENT) await patient(p);
+    if (process.env.MAIN_MEMORY) {
+      await p.addInitScript(() => {
+        const get = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (kind, opt) {
+          return get.call(this, kind, { ...opt, willReadFrequently: true });
+        };
+      });
+    }
     const t = new Page();
     Object.assign(t, { c, p, server, errors: [] });
     p.on("console", (m) => m.type() === "error" && !m.text().includes("favicon") && t.errors.push(m.text()));
