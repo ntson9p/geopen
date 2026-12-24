@@ -21,23 +21,42 @@ export const ok = (v, what) => {
   if (!v) throw new Error(what ?? "failed");
 };
 
-/** Playwright's Firefox returns before the page has seen the input. */
-function patient(p) {
-  const slow = (o, names) => {
+/** Playwright's Firefox returns before the page has seen the input, so wait until it has. */
+async function patient(p) {
+  await p.addInitScript(() => {
+    window.seen = { mouseup: 0, keyup: 0, wheel: 0 };
+    for (const k in seen) addEventListener(k, () => seen[k]++, { capture: true, passive: true });
+  });
+  const slow = (o, names, kind, times = () => 1) => {
     for (const n of names) {
-      const f = o[n];
-      if (f.slow) continue;
-      o[n] = async function (...a) {
-        const r = await f.apply(this, a);
-        await (this.page?.() ?? p).waitForTimeout(40);
+      const f = o[n].bind(o);
+      o[n] = async (...a) => {
+        const before = await p.evaluate((k) => seen[k], kind);
+        const r = await f(...a);
+        await p.waitForFunction(([k, n]) => seen[k] >= n, [kind, before + times(a)], { timeout: 1500 }).catch(() => {});
+        await p.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
         return r;
       };
-      o[n].slow = true;
     }
+    return o;
   };
-  slow(p.mouse, ["up", "click", "wheel"]);
-  slow(p.keyboard, ["press", "type"]);
-  slow(Object.getPrototypeOf(p.locator("x")), ["click", "dblclick", "press", "fill", "selectOption"]);
+  slow(p.mouse, ["up", "click"], "mouseup");
+  slow(p.mouse, ["wheel"], "wheel");
+  slow(p.keyboard, ["press"], "keyup", ([k]) => k.split("+").length);
+  slow(p.keyboard, ["type"], "keyup", ([s]) => s.length);
+  // Locators make new locators.
+  const wrap = (l) => {
+    slow(l, ["click"], "mouseup");
+    slow(l, ["dblclick"], "mouseup", () => 2);
+    slow(l, ["press"], "keyup", ([k]) => k.split("+").length);
+    for (const n of ["locator", "filter", "nth", "first", "last"]) {
+      const f = l[n].bind(l);
+      l[n] = (...a) => wrap(f(...a));
+    }
+    return l;
+  };
+  const f = p.locator.bind(p);
+  p.locator = (...a) => wrap(f(...a));
 }
 
 /** One figure on a page of its own, driven like a person would. */
@@ -46,7 +65,7 @@ export class Page {
     const { permissions, ...rest } = context;
     const c = await browser.newContext({ viewport: { width: 1100, height: 700 }, ...rest, ...(engine === "chromium" && permissions && { permissions }) });
     const p = await c.newPage();
-    if (engine === "firefox") patient(p);
+    if (engine === "firefox" || process.env.PATIENT) await patient(p);
     const t = new Page();
     Object.assign(t, { c, p, server, errors: [] });
     p.on("console", (m) => m.type() === "error" && t.errors.push(m.text()));

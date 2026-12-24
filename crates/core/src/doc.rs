@@ -587,7 +587,7 @@ impl Doc {
                     }
                     Expr::Cmd(op, _, args) => {
                         let kinds: Vec<Kind> = args.iter().map(|a| a.kind(self)).collect::<Result<_, _>>()?;
-                        if find_cmd(cmd_name(op), &kinds).is_some_and(|c| c.2) {
+                        if wants_index(op, &kinds) {
                             let a: Vec<Value> = args.iter().map(|e| e.eval(self)).collect();
                             // A point that always lies on the curve has one tangent.
                             let k = if op == Op::Tangent && self.lies_on(&args[0], &args[1]) { 1 } else { count(op, &a).min(crate::geo::MAX_SLOTS) };
@@ -853,7 +853,7 @@ impl Doc {
                 Some(e) => e.show(self),
                 None => String::new(),
             },
-            _ => show_cmd(n.op, &n.args.iter().map(|e| e.show(self)).collect::<Vec<_>>().join(", ")),
+            _ => show_cmd(n.op, &n.args, self),
         }
     }
 

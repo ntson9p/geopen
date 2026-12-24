@@ -37,6 +37,8 @@ export class GeoPenError extends Error {
   }
 }
 
+const CLIPBOARD = ["copy", "cut", "paste", "beforecopy", "beforecut", "beforepaste"];
+
 /** What was copied last, for browsers that keep the clipboard closed. */
 let clip = "";
 
@@ -115,6 +117,7 @@ export class GeoPen extends Base {
     this.#scroll?.disconnect();
     this.#darkQuery?.removeEventListener("change", this.#onTheme);
     removeEventListener("resize", this.#onResize);
+    for (const k of CLIPBOARD) document.removeEventListener(k, this.#onClipboard);
     cancelAnimationFrame(this.#frame);
     this.#frame = 0;
     this.#turning = 0;
@@ -192,6 +195,7 @@ export class GeoPen extends Base {
     this.#darkQuery ??= matchMedia("(prefers-color-scheme: dark)");
     this.#darkQuery.addEventListener("change", this.#onTheme);
     addEventListener("resize", this.#onResize); // also when the pixel density changes
+    for (const k of CLIPBOARD) document.addEventListener(k, this.#onClipboard);
   }
   #onTheme = (): void => this.#configure("theme");
   #onResize = (): void => {
@@ -579,11 +583,7 @@ export class GeoPen extends Base {
     const ask = h("div", { class: "pop ask", role: "dialog" });
     card.hidden = ask.hidden = true;
     const main = h("div", { class: "main" }, panel, views, card, ask);
-    const all = h("div", { class: "root", keydown: (e: KeyboardEvent) => this.#key(e), pointerdown: (e: Event) => this.#outside(e),
-      copy: (e: ClipboardEvent) => this.#copyKey(e, false), cut: (e: ClipboardEvent) => this.#copyKey(e, true), paste: (e: ClipboardEvent) => this.#pasteKey(e),
-    }, top, main);
-    // Safari only offers copying without selected text if somebody asks for it.
-    for (const k of ["beforecopy", "beforecut", "beforepaste"]) all.addEventListener(k, (e) => !this.#typing(e) && e.preventDefault());
+    const all = h("div", { class: "root", keydown: (e: KeyboardEvent) => this.#key(e), pointerdown: (e: Event) => this.#outside(e) }, top, main);
     root.append(all);
     this.#ui = { root: all, top, tools, undo, redo, main, panel, rows, cmd, err, sugg, views, hint, card, ask, sliders, steps, low, facts, layout, list, style };
 
@@ -1044,24 +1044,24 @@ export class GeoPen extends Base {
 
   // ------------------------------------------------------------------ clipboard
 
-  /** Is the event about text rather than about the drawing? */
-  #typing(e: Event): boolean {
-    const t = e.composedPath()[0] as HTMLElement;
-    return /^(input|select|textarea)$/.test(t.localName ?? "") || !!getSelection()?.toString();
-  }
-  #copyKey(e: ClipboardEvent, cut: boolean): void {
-    if (this.#typing(e) || !this.#alive || !this.#state.selected.length) return;
-    e.preventDefault();
-    e.clipboardData?.setData("text/plain", (clip = this.#fig.copy(new Uint32Array(this.#state.selected))));
-    if (cut && !this.readOnly) this.#act(() => this.#fig.deleteSelected());
-  }
-  #pasteKey(e: ClipboardEvent): void {
-    if (this.#typing(e) || !this.#alive || this.readOnly) return;
-    const text = e.clipboardData?.getData("text/plain").trim() ?? "";
-    if (!text.startsWith("{")) return;
-    e.preventDefault();
-    this.#paste(text);
-  }
+  /** Without selected text, browsers send these events to the page and not to the element
+   *  with the focus. Safari sends them only if somebody stops the event before it. */
+  #onClipboard = (e: Event): void => {
+    const focus = this.shadowRoot!.activeElement;
+    if (!this.#alive || !focus || /^(input|select|textarea)$/.test(focus.localName) || getSelection()?.toString()) return;
+    if (e.type.startsWith("before")) return e.preventDefault();
+    const data = (e as ClipboardEvent).clipboardData;
+    if (e.type === "paste") {
+      const text = data?.getData("text/plain").trim() ?? "";
+      if (this.readOnly || !text.startsWith("{")) return;
+      e.preventDefault();
+      this.#paste(text);
+    } else if (this.#state.selected.length) {
+      e.preventDefault();
+      data?.setData("text/plain", (clip = this.#fig.copy(new Uint32Array(this.#state.selected))));
+      if (e.type === "cut" && !this.readOnly) this.#act(() => this.#fig.deleteSelected());
+    }
+  };
   #paste(text: string): void {
     try {
       this.#try(() => this.#fig.paste(this.#active, text));

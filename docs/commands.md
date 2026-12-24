@@ -1,0 +1,119 @@
+# Command language
+
+Everything in a drawing has a definition in this language. The toolbar writes the same definitions, the input line
+accepts them, and `figure.run("…")` runs them from a page. Commands ignore upper and lower case, names of objects do not.
+
+```
+A = (1, 2)                    a point; (1, 2, 3) in space
+c = Circle(A, 3)              a new object with a name of its own
+Midpoint(A, B)                a name is chosen
+r = 2.5                       a number; it gets a slider
+α = 30°                       an angle
+C = A + 2 (B - A)             calculations with points and vectors
+d = Circle(A, 2r + 1)         expressions may stand everywhere
+g: 2x + 3y = 6                equations of lines, circles and other conics, planes and spheres
+"AB = {Distance(A, B)}"       a text; values in braces stay up to date
+```
+
+A command with several results makes all of them, `Intersect(c, d)` for example two points. A number at the end picks one:
+`Intersect(c, d, 1)`. Each result keeps its number while the drawing moves. If a result does not exist in some position (the
+circles do not meet), it is shown as `?` and comes back later.
+
+Numbers: `+ - * / ^`, `2r` for `2*r`, `pi`, `e`, `°`, `sqrt`, `abs`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `ln`, `log`,
+`exp`, `floor`, `ceil`, `round`, `min(a, b)`, `max(a, b)`, and `x(A)`, `y(A)`, `z(A)` for coordinates. Angles are in radians
+unless they carry `°`. Names of objects start with a letter; `A_1` is shown with a subscript. `xAxis`, `yAxis`, `zAxis` and
+`xOyPlane` exist in every drawing.
+
+In the tables, `A B C D E` are points, `f g` lines, `s` a segment, `u` a vector, `c d` circles or other conics, `p q` planes, `t` a
+polygon, `k` a solid, `b` a sphere, `r n` numbers, `α` an angle, `o` any object. A flat object (polygon, circle) can stand for the
+plane it lies in, and a segment, ray or vector mostly for a line.
+
+## Points
+
+| Command | Result |
+|---|---|
+| `Point(c)` | Point that moves on a line, circle, conic, polygon, curve, sphere or solid |
+| `PointIn(t)` | Point that moves inside a polygon, circle or plane |
+| `Midpoint(A, B)`, `Midpoint(s)` | Midpoint |
+| `Center(c)`, `Center(b)`, `Center(k)` | Centre of a circle, conic, sphere or solid |
+| `Intersect(f, c)` | Common points of two lines or curves, or of a line and a surface |
+| `Centroid(t)`, `Centroid(A, B, C)` | Centre of gravity |
+| `Circumcenter(A, B, C)`, `Incenter(A, B, C)`, `Orthocenter(A, B, C)` | Centres of a triangle |
+| `ClosestPoint(c, A)`, `Projection(A, f)` | Point of an object that is closest to a point, foot of the perpendicular |
+| `Vertex(t)`, `Vertex(k, 1)` | Corners of a polygon or solid |
+| `Focus(c)` | Foci of a conic |
+
+## Lines
+
+| Command | Result |
+|---|---|
+| `Segment(A, B)`, `Line(A, B)`, `Ray(A, B)`, `Vector(A, B)` | Straight line through two points |
+| `Line(A, u)`, `Vector(A)` | Line in a direction, vector from the origin |
+| `ParallelLine(A, f)` | Parallel through a point |
+| `PerpendicularLine(A, f)`, `PerpendicularLine(A, p)` | Perpendicular through a point to a line or plane |
+| `PerpendicularLine(f, h)` | Common perpendicular of two lines in space, as a segment |
+| `PerpendicularBisector(A, B)`, `PerpendicularBisector(s)` | Perpendicular bisector |
+| `AngleBisector(A, B, C)`, `AngleBisector(f, g)` | Bisector of the angle at `B`, both bisectors of two lines |
+| `Tangent(A, c)`, `Tangent(f, c)`, `Tangent(c, d)` | Tangents through a point, parallel to a line, common to two circles |
+| `Polar(A, c)` | Polar line of a point |
+| `Side(t)`, `Edge(k, 1)` | Sides of a polygon, edges of a solid |
+| `Polyline(A, B, C, D)` | Open path; ends at its start if the first point is repeated |
+
+## Circles, arcs and conics
+
+| Command | Result |
+|---|---|
+| `Circle(A, B)`, `Circle(A, 3)`, `Circle(A, s)` | Centre and point, radius, or a segment as radius |
+| `Circle(A, B, C)` | Circle through three points |
+| `Circle(f, B)` | Circle around an axis through a point |
+| `Circle(A, 3, p)`, `Circle(A, 3, f)` | Circle in space, parallel to a plane or perpendicular to a direction |
+| `Incircle(A, B, C)` | Inscribed circle |
+| `Semicircle(A, B)`, `Arc(A, B, C)`, `Sector(A, B, C)` | Half circle; arc or sector with centre `A` from `B` to the ray through `C` |
+| `CircumcircularArc(A, B, C)`, `CircumcircularSector(A, B, C)` | Arc or sector through three points |
+| `Ellipse(A, B, C)`, `Hyperbola(A, B, C)` | Two foci and a point |
+| `Parabola(A, f)` | Focus and directrix |
+| `Conic(A, B, C, D, E)` | Conic through five points |
+
+## Polygons, planes and solids
+
+| Command | Result |
+|---|---|
+| `Polygon(A, B, C)` | Polygon with these corners |
+| `Polygon(A, B, 5)`, `Polygon(A, B, 5, xOyPlane)` | Regular polygon over a side, also with the plane it shall lie in |
+| `Plane(A, B, C)`, `Plane(D, f)`, `Plane(f, g)`, `Plane(t)` | Plane through points and lines, plane of a flat object |
+| `Plane(A, p)` | Parallel plane |
+| `PerpendicularPlane(A, f)`, `PerpendicularPlane(A, u)` | Plane perpendicular to a line or vector |
+| `PlaneBisector(A, B)`, `PlaneBisector(s)` | Plane of equal distance to two points |
+| `Pyramid(t, D)`, `Pyramid(t, 3)`, `Prism(t, D)`, `Prism(t, 3)` | Solid over a polygon with an apex, a first top corner, or a height |
+| `Cube(A, B)`, `Tetrahedron(A, B)`, `Octahedron(A, B)` | Regular solids over an edge |
+| `Cone(A, D, 2)`, `Cone(c, D)`, `Cone(c, 3)` | Centre of the base, apex and radius; circle and apex; circle and height |
+| `Cylinder(A, D, 2)`, `Cylinder(c, D)`, `Cylinder(c, 3)` | The same for cylinders |
+| `Sphere(A, B)`, `Sphere(A, 2)`, `Sphere(A, B, C, D)` | Centre and point, centre and radius, four points |
+| `Circumsphere(k)`, `Insphere(k)` | Spheres through all corners, or touching all faces |
+| `Face(k, 1)` | Face of a solid |
+| `Net(k, r)` | Unfolded surface; `r` runs from 0 (closed) to 1 (flat) |
+| `Section(p, k)`, `Section(p, b)`, `Intersect(p, q)`, `Intersect(b, Sphere(B, 3))` | Cross-section, common line of two planes, common circle |
+
+## Measuring
+
+| Command | Result |
+|---|---|
+| `Distance(A, f)` | Shortest distance of any two objects |
+| `Length(s)`, `Length(u)`, `Length(c)`, `Perimeter(t)`, `Radius(c)` | Lengths |
+| `Area(t)`, `Area(c)`, `Area(k)`, `Volume(k)`, `Volume(b)` | Area, surface and volume |
+| `Angle(A, B, C)`, `ReflexAngle(A, B, C)` | Angle at `B`, below or above 180° |
+| `Angle(f, g)`, `Angle(f, p)`, `Angle(p, q)` | Angle between lines and planes |
+| `Slope(f)` | Slope |
+
+## Moving
+
+| Command | Result |
+|---|---|
+| `Reflect(o, f)`, `Reflect(o, A)`, `Reflect(o, p)`, `Reflect(A, c)` | Reflection in a line, point or plane, inversion in a circle |
+| `Rotate(o, 40°, A)`, `Rotate(o, 40°, f)` | Rotation around a point (in the plane of the drawing) or an axis |
+| `Translate(o, u)`, `Translate(o, A, B)` | Translation |
+| `Dilate(o, 2, A)` | Enlargement from a point |
+| `Locus(M, P)`, `Locus(M, r)` | Path of `M` while `P` moves on its object or the slider `r` runs |
+
+Other spellings that are understood: `Perpendicular`, `Parallel`, `Bisector`, `Centre`, `Circumcentre`, `Incentre`, `Orthocentre`,
+`Circumcircle`, `Mirror`, `Enlarge`, `Intersection`, `CrossSection`, `RegularPolygon`, `CommonPerpendicular`, `Foot`.

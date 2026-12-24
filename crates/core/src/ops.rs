@@ -321,7 +321,13 @@ pub fn find_cmd(name: &str, kinds: &[Kind]) -> Option<(Op, Out, bool)> {
     Some((c.op, c.out, c.multi && c.args.len() > kinds.len()))
 }
 
-pub fn cmd_name(op: Op) -> &'static str {
+/// Would this command have several results because the number of the result is missing?
+pub fn wants_index(op: Op, kinds: &[Kind]) -> bool {
+    CMDS.iter().any(|c| c.op == op && c.multi && c.args.len() == kinds.len() + 1 && c.args.iter().zip(kinds).all(|(t, &k)| t.accepts(k)))
+}
+
+/// The name under which [`find_cmd`] finds this operation for these arguments.
+pub fn cmd_name(op: Op, kinds: &[Kind]) -> &'static str {
     match op {
         Op::Polygon => "Polygon",
         Op::Polyline => "Polyline",
@@ -330,7 +336,10 @@ pub fn cmd_name(op: Op) -> &'static str {
         Op::AxisZ => "zAxis",
         Op::PlaneXY => "xOyPlane",
         Op::Section => "Section",
-        _ => CMDS.iter().find(|c| c.op == op).map_or("", |c| c.name),
+        _ => {
+            let fits = |c: &&Cmd| c.op == op && c.args.len() == kinds.len() && c.args.iter().zip(kinds).all(|(t, &k)| t.accepts(k));
+            CMDS.iter().find(fits).or_else(|| CMDS.iter().find(|c| c.op == op)).map_or("", |c| c.name)
+        }
     }
 }
 
@@ -1270,7 +1279,7 @@ mod tests {
     fn every_op_has_a_command() {
         for &op in ALL_OPS {
             if !matches!(op, Op::Free | Op::Expr) {
-                assert!(!cmd_name(op).is_empty(), "{op:?}");
+                assert!(!cmd_name(op, &[]).is_empty(), "{op:?}");
             }
         }
     }

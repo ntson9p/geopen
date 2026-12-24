@@ -1,7 +1,7 @@
 //! Expressions and the command language: `Circle(A, 2r + 1)`, `(1, 2)`, `x^2 + y^2 = 4`.
 
 use crate::math::*;
-use crate::ops::{Kind, Op, Out, cmd_name, eval, find_cmd, out_kind};
+use crate::ops::{Kind, Op, Out, cmd_name, eval, find_cmd, out_kind, wants_index};
 use crate::value::*;
 
 pub type Id = u32;
@@ -113,7 +113,7 @@ impl Expr {
             Expr::Cmd(op, _, v) => {
                 v.iter_mut().for_each(|e| e.first_solution(s));
                 let kinds: Option<Vec<Kind>> = v.iter().map(|e| e.kind(s).ok()).collect();
-                if kinds.and_then(|k| find_cmd(cmd_name(*op), &k)).is_some_and(|c| c.2) {
+                if kinds.is_some_and(|k| wants_index(*op, &k)) {
                     v.push(Expr::Num(1.0));
                 }
             }
@@ -390,16 +390,17 @@ impl Expr {
                 (format!("{n}({})", list(v)), 9)
             }
             Expr::Tuple(v) => (format!("({})", list(v)), 9),
-            Expr::Cmd(op, _, v) => (show_cmd(*op, &list(v)), 9),
+            Expr::Cmd(op, _, v) => (show_cmd(*op, v, s), 9),
         }
     }
 }
 
-pub fn show_cmd(op: Op, args: &str) -> String {
-    match op {
-        Op::AxisX | Op::AxisY | Op::AxisZ | Op::PlaneXY => cmd_name(op).into(),
-        _ => format!("{}({args})", cmd_name(op)),
+pub fn show_cmd(op: Op, args: &[Expr], s: &dyn Scope) -> String {
+    if args.is_empty() {
+        return cmd_name(op, &[]).into();
     }
+    let kinds: Vec<Kind> = args.iter().map(|a| a.kind(s).unwrap_or(Kind::Num)).collect();
+    format!("{}({})", cmd_name(op, &kinds), args.iter().map(|e| e.show(s)).collect::<Vec<_>>().join(", "))
 }
 
 /// Shortest text that reads back as the same number.
