@@ -1146,6 +1146,10 @@ impl Engine {
         }
         let h = top?;
         let n = self.doc.get(h.id)?;
+        // A body can fill the window. Dragging it turns the view unless it was selected before.
+        if view == 1 && (h.rank == 3 || n.kind == Kind::Solid) && !self.selected.contains(&h.id) {
+            return None;
+        }
         if n.kind == Kind::Text {
             let Value::Text { at, .. } = self.doc.value(h.id) else { return None };
             return (!n.style.fixed && !self.read_only).then(|| Drag::Text(h.id, *at, self.plane_point(view, s, at.z)));
@@ -1814,6 +1818,20 @@ mod tests {
         // Removing the pyramid's base removes the pyramid.
         r.0.delete(&[r.0.doc.find("poly1").unwrap()]);
         assert!(r.0.doc.find("pyramid1").is_none());
+    }
+
+    #[test]
+    fn dragging_a_body_turns_the_view_first() {
+        let mut r = Rig::new(&["A = (0,0,0)", "B = (2,0,0)", "q = Cube(A, B)"]);
+        let (yaw, face) = (r.0.v3.yaw, v3(2.0, 1.0, 1.0));
+        r.0.v3.scale = 120.0;
+        r.drag(1, face, v3(2.0, 1.0, 1.6));
+        assert_eq!(r.point("A"), ORIGIN);
+        r.drag(1, face, v3(2.0, 1.6, 1.0));
+        assert!((r.0.v3.yaw - yaw).abs() > 0.1);
+        r.click(1, face);
+        r.drag(1, face, v3(2.0, 2.0, 1.0));
+        assert!(r.point("A").y > 0.5);
     }
 
     #[test]
