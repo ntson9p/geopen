@@ -81,7 +81,7 @@ impl View3 {
         self.r = v3(-sy, cy, 0.0);
         self.u = self.e.cross(self.r);
         // What was fitted turns around its own middle.
-        if self.frame.is_some_and(|f| f.cover != [0.0, 0.0]) {
+        if self.frame.is_some_and(|f| f.cover != [0.0; 3]) {
             self.aim();
         }
     }
@@ -120,8 +120,8 @@ impl View3 {
         (self.target, self.scale, self.frame) = (ORIGIN, 50.0, None);
         self.set(PI / 6.0, PI / 9.0);
     }
-    /// Shows everything. Controls cover the lower left corner of the size `cover`.
-    pub fn fit(&mut self, doc: &Doc, cover: P2) {
+    /// Shows everything beside the controls.
+    pub fn fit(&mut self, doc: &Doc, cover: Cover) {
         let Some((c, r)) = bounds(doc, |_, _| true) else {
             (self.target, self.scale, self.frame) = (ORIGIN, 50.0, None);
             return;

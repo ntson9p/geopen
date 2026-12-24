@@ -93,8 +93,8 @@ impl View2 {
         self.x = (self.x + p.x - q.x).clamp(-1e12, 1e12);
         self.y = (self.y + p.y - q.y).clamp(-1e12, 1e12);
     }
-    /// Shows everything. Controls cover the lower left corner of the size `cover`.
-    pub fn fit(&mut self, doc: &Doc, cover: P2) {
+    /// Shows everything beside the controls.
+    pub fn fit(&mut self, doc: &Doc, cover: Cover) {
         let all = extent(doc, |_, v| is_flat(v));
         let range = |k: fn(V3) -> f64| all.iter().map(|p| k(p.0)).fold((f64::MAX, f64::MIN), |m, v| (m.0.min(v), m.1.max(v)));
         let ((x0, x1), (y0, y1)) = (range(|p| p.x), range(|p| p.y));

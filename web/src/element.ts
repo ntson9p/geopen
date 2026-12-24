@@ -525,11 +525,13 @@ export class GeoPen extends Base {
     this.#sync();
   }
   #fit(view: number): void {
-    // Sliders and check boxes in the corner must not cover the drawing.
-    const [a, b] = [this.#views[view]!.box, this.#ui.low].map((e) => e.getBoundingClientRect()) as [DOMRect, DOMRect];
+    // Sliders, check boxes and buttons must not cover the drawing.
+    const box = this.#views[view]!.box;
+    const buttons = box.classList.contains("short") ? 0 : box.querySelector<HTMLElement>(".corner:not(.up)")!.offsetWidth;
+    const [a, b] = [box, this.#ui.low].map((e) => e.getBoundingClientRect()) as [DOMRect, DOMRect];
     const k = a.width / this.#views[view]!.w || 1;
     const over = b.height > 0 && b.left < a.right && b.right > a.left && b.top < a.bottom && b.bottom > a.top;
-    this.#fig.fit(view, over ? (b.right - a.left) / k : 0, over ? (a.bottom - b.top) / k : 0);
+    this.#fig.fit(view, over ? (b.right - a.left) / k : 0, over ? (a.bottom - b.top) / k : 0, buttons && buttons + 10);
   }
   /** Direction of the spatial view in degrees. */
   look(yaw: number, pitch: number, smooth = false): void {

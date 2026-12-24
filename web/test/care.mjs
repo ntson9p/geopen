@@ -765,3 +765,18 @@ test("the system's own colours", async (t) => {
   const back = (sel) => t.el(sel).evaluateAll((l) => new Set(l.map((e) => getComputedStyle(e).backgroundColor)).size);
   eq([await back(".colors button"), await back("[data-group=move], [data-group=line]")], [8, 2]);
 }, { context: { forcedColors: "active" } });
+
+test("fitting keeps the points away from the buttons", async (t) => {
+  await t.run("A = (0,0); B = (3,0)\nk = Cube(A,B)");
+  await t.g((g) => (g.layout = "split"));
+  await t.settle();
+  await t.g((g) => g.fit());
+  await t.settle();
+  const free = await t.g((g) => ["2d", "3d"].map((v, i) => {
+    const box = g.shadowRoot.querySelectorAll(".view")[i];
+    const right = box.querySelector(".corner:not(.up)").getBoundingClientRect().left - box.getBoundingClientRect().left;
+    const at = [...g.svg(v).matchAll(/d="M(-?[\d.]+) (-?[\d.]+)A[\d.]+ /g)].map((m) => +m[1]);
+    return at.length > 3 && Math.max(...at) < right;
+  }));
+  eq(free, [true, true]);
+}, { context: { viewport: { width: 900, height: 500 } } });

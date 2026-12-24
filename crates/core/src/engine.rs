@@ -589,10 +589,10 @@ impl Engine {
         self.touch(change::VIEW3);
     }
     pub fn fit(&mut self, view: ViewNo) {
-        self.fit_beside(view, [0.0, 0.0]);
+        self.fit_beside(view, [0.0; 3]);
     }
-    /// Shows everything and leaves room for controls of this size in the lower left corner.
-    pub fn fit_beside(&mut self, view: ViewNo, cover: [f64; 2]) {
+    /// Shows everything and leaves room for controls.
+    pub fn fit_beside(&mut self, view: ViewNo, cover: Cover) {
         let cover = cover.map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
         if view == 0 { self.v2.fit(&self.doc, cover) } else { self.v3.fit(&self.doc, cover) }
         self.touch(change::DRAW);
@@ -1667,7 +1667,7 @@ impl Engine {
         };
         // The window may be smaller than the one that the drawing was made in.
         let frame = |v: &[f64], scale: f64, mid: V3| match *v {
-            [w, h, ..] if w >= 1.0 && h >= 1.0 => Some(Frame { mid, half: [w / scale / 2.0, h / scale / 2.0], cover: [0.0; 2] }),
+            [w, h, ..] if w >= 1.0 && h >= 1.0 => Some(Frame { mid, half: [w / scale / 2.0, h / scale / 2.0], cover: [0.0; 3] }),
             _ => None,
         };
         if let Some(v) = nums("view2", 3).filter(|v| v[2] > 0.0) {
@@ -1990,8 +1990,8 @@ mod tests {
         for (w, h) in [(300.0, 400.0), (900.0, 300.0), (400.0, 300.0)] {
             e.resize(0, 500.0, 500.0);
             e.resize(1, 500.0, 500.0);
-            e.fit_beside(0, [200.0, 100.0]);
-            e.fit_beside(1, [200.0, 100.0]);
+            e.fit_beside(0, [200.0, 100.0, 0.0]);
+            e.fit_beside(1, [200.0, 100.0, 0.0]);
             e.resize(0, w, h);
             e.resize(1, w, h);
             for turn in 0..8 {
@@ -2004,6 +2004,17 @@ mod tests {
                 assert!((c[0] - w / 2.0).abs() < 1e-6 && (c[1] - (h - 100.0) / 2.0).abs() < 1e-6 || (c[0] - (w + 200.0) / 2.0).abs() < 1e-6 && (c[1] - h / 2.0).abs() < 1e-6);
             }
         }
+        // A column on the right stays free as well, and costs nothing where there is room.
+        for (w, h, more) in [(300.0, 400.0, [0.0, 0.0]), (300.0, 400.0, [200.0, 100.0]), (900.0, 300.0, [0.0, 0.0])] {
+            e.resize(0, w, h);
+            e.resize(1, w, h);
+            e.fit_beside(0, [more[0], more[1], 50.0]);
+            e.fit_beside(1, [more[0], more[1], 50.0]);
+            assert!(inside(&e) && e.v2.at(B)[0] < w - 50.0 && e.v3.project(B)[0] < w - 50.0);
+            assert!(w < 500.0 || (e.v2.x - e.v2.frame.unwrap().mid.x).abs() < 1e-9);
+        }
+        e.resize(0, 1000.0, 500.0);
+        e.resize(1, 1000.0, 500.0);
         e.load(&file).unwrap();
         // A view that was moved by hand keeps its scale.
         e.zoom(0, 10.0, 10.0, 2.0);

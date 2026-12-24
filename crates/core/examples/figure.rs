@@ -45,10 +45,10 @@ fn main() {
     if mode3 {
         v3.perspective = set.perspective;
         v3.set(yaw.to_radians(), pitch.to_radians());
-        v3.fit(&doc, [0.0; 2]);
+        v3.fit(&doc, [0.0; 3]);
         v3.render(&scene, &mut out);
     } else {
-        v2.fit(&doc, [0.0; 2]);
+        v2.fit(&doc, [0.0; 3]);
         v2.render(&scene, &mut out);
     }
     eprintln!("drawn in {:?}", t.elapsed());

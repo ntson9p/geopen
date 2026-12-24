@@ -116,8 +116,8 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
 .btn { padding: 8px 16px; border: 1px solid var(--line); min-height: 36px; } .btn:hover { background: var(--hover); }
 .btn.go { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
 .toast { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); background: var(--ink); color: var(--bg); border-radius: 8px; padding: 8px 14px; z-index: 9; pointer-events: none; max-width: 90%; }
-.fail { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px; color: var(--soft); pointer-events: none; }
-.fail.part { position: static; flex: none; max-height: 30%; overflow: auto; pointer-events: auto; padding: 8px 12px; background: var(--bg); color: var(--bad); border-top: 1px solid var(--line); white-space: pre-line; text-align: left; place-content: start; overflow-wrap: anywhere; }
+.fail { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: max-content; max-width: 90%; padding: 8px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); text-align: center; pointer-events: none; z-index: 1; }
+.fail.part { position: static; transform: none; width: auto; max-width: none; border: 0; border-radius: 0; flex: none; max-height: 30%; overflow: auto; pointer-events: auto; padding: 8px 12px; background: var(--bg); color: var(--bad); border-top: 1px solid var(--line); white-space: pre-line; text-align: left; overflow-wrap: anywhere; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .low { position: absolute; left: 10px; bottom: 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; justify-items: start; max-width: calc(100% - 70px); pointer-events: none; }
 .low > * { pointer-events: auto; }
