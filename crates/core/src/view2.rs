@@ -92,24 +92,14 @@ impl View2 {
         self.y = (self.y + p.y - q.y).clamp(-1e12, 1e12);
     }
     pub fn fit(&mut self, doc: &Doc) {
-        let Some((c, _)) = bounds(doc, |_, v| is_flat(v)) else { return self.reset() };
-        // The box, not the ball, decides in a flat view.
-        let (mut rx, mut ry) = (0.0f64, 0.0f64);
-        for i in 0..2 {
-            let mut lo = f64::MAX;
-            let mut hi = f64::MIN;
-            for (_, v) in doc.iter().filter(|(n, v)| n.style.visible && is_flat(v)) {
-                for p in extent(v) {
-                    let k = if i == 0 { p.x } else { p.y };
-                    lo = lo.min(k);
-                    hi = hi.max(k);
-                }
-            }
-            if lo <= hi {
-                *(if i == 0 { &mut rx } else { &mut ry }) = (hi - lo) / 2.0;
-            }
+        let all = extent(doc, |_, v| is_flat(v));
+        let range = |k: fn(V3) -> f64| all.iter().map(|p| k(p.0)).fold((f64::MAX, f64::MIN), |m, v| (m.0.min(v), m.1.max(v)));
+        let ((x0, x1), (y0, y1)) = (range(|p| p.x), range(|p| p.y));
+        if x0 > x1 {
+            return self.reset();
         }
-        (self.x, self.y) = (c.x, c.y);
+        (self.x, self.y) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        let (rx, ry) = ((x1 - x0) / 2.0, (y1 - y0) / 2.0);
         if rx.max(ry) < 1e-9 {
             (self.scale, self.frame) = (50.0, None);
             return;
@@ -435,8 +425,8 @@ impl View2 {
             arm([o[0], self.h], [o[0], 1.0]);
         }
         // Numbers stay at the border when the axis is outside.
-        let y = o[1].clamp(-12.0, self.h - 24.0);
-        let x = o[0].clamp(26.0, self.w + 2.0);
+        let y = o[1].min(self.h - 24.0).max(-12.0);
+        let x = o[0].min(self.w + 2.0).max(26.0);
         for i in (a.x / step).ceil() as i64..=(b.x / step).floor() as i64 {
             let v = i as f64 * step;
             let px = self.at(v3(v, 0.0, 0.0))[0];
@@ -524,20 +514,6 @@ impl View2 {
             let b = label_box(tag.at, tag.anchor, &tag.text, font_of(set, n));
             (s[0] >= b[0] - 2.0 && s[0] <= b[2] + 2.0 && s[1] >= b[1] && s[1] <= b[3]).then_some((n.id, tag.off))
         })
-    }
-}
-
-/// Points that must be inside of the window when the view is fitted.
-fn extent(v: &Value) -> Vec<V3> {
-    match v {
-        Value::Point(p) => vec![*p],
-        Value::Text { at, .. } => vec![*at],
-        Value::Vector { at, v } => vec![*at, *at + *v],
-        Value::Line(l) if l.ext == Extent::Segment => vec![l.p, l.p + l.d],
-        Value::Conic(c) if c.kind == ConicKind::Ellipse => (0..24).map(|i| c.at(TAU * i as f64 / 24.0)).collect(),
-        Value::Conic(c) => vec![c.c, c.at(1.5)],
-        Value::Polygon(p) => p.clone(),
-        _ => vec![],
     }
 }
 

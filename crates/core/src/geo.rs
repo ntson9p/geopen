@@ -35,11 +35,14 @@ fn line_conic_coplanar(l: &Line, c: &Conic) -> Option<(f64, f64)> {
     let (x, y) = c.local(l.p);
     let (dx, dy) = (l.d.dot(c.u), l.d.dot(c.v));
     let q = c.implicit();
-    quadratic(
-        q[0] * dx * dx + q[2] * dy * dy,
+    let a = q[0] * dx * dx + q[2] * dy * dy;
+    let (s, t) = quadratic(
+        a,
         2.0 * (q[0] * x * dx + q[2] * y * dy) + q[3] * dx,
         q[0] * x * x + q[2] * y * y + q[3] * x + q[5],
-    )
+    )?;
+    // Past an asymptote one point comes back from the other end of the line.
+    Some(if a < 0.0 { (t, s) } else { (s, t) })
 }
 
 fn in_plane(l: &Line, p: &Plane) -> bool {
@@ -72,7 +75,7 @@ fn line_conic(l: &Line, c: &Conic) -> [Option<V3>; 2] {
 /// Is a point (in 3D) on the curve?
 pub fn on_conic(c: &Conic, p: V3) -> bool {
     let q = c.at(c.nearest(p));
-    q.dist(p) <= 1e-7 * (1.0 + p.mag() + c.a)
+    q.dist(p) <= 1e-7 * (c.a + p.dist(c.c)) + 1e-12 * p.mag()
 }
 
 /// All common points of two conics. Slots are stable for circles; for other conics the
@@ -125,6 +128,8 @@ fn conic_conic(c: &Conic, d: &Conic) -> Vec<Option<V3>> {
         ConicKind::Hyperbola => quad([r(a / 2.0), z, r(a / 2.0)], [r(b / 2.0), z, r(-b / 2.0)], [z, r(1.0), z]),
         ConicKind::Parabola => quad([r(a), z, z], [z, r(2.0 * a), z], [z, z, r(1.0)]),
     };
+    // Hyperbolas with the same asymptotes meet only by rounding, very far away.
+    let far = 1e6 * (c.a + c.b + d.a + d.b + c.c.dist(d.c));
     let f = |p: V3| {
         let (x, y) = d.local(p);
         q[0] * x * x + q[2] * y * y + q[3] * x + q[5]
@@ -156,7 +161,7 @@ fn conic_conic(c: &Conic, d: &Conic) -> Vec<Option<V3>> {
         }
         let p = c.at(t);
         let near = d.at(d.nearest(p)).dist(p) <= 1e-6 * (1.0 + p.dist(c.c));
-        if near && p.is_finite() && !ts.iter().any(|&s| c.at(s).dist(p) <= 1e-5 * (c.a + c.b)) {
+        if near && p.dist(c.c) < far && !ts.iter().any(|&s| c.at(s).dist(p) <= 1e-5 * (c.a + c.b)) {
             ts.push(t);
         }
     }
@@ -352,7 +357,7 @@ pub fn intersect(a: &Value, b: &Value) -> Vec<Option<V3>> {
             }
         }
         (W::Line(l), W::Solid(s)) | (W::Solid(s), W::Line(l)) => {
-            line_solid(l, s).into_iter().filter(|&t| l.has(t)).map(|t| Some(l.at(t))).collect()
+            line_solid(l, s).into_iter().map(|t| l.has(t).then(|| l.at(t))).collect()
         }
         // Flat regions pierced by a line, or cut along their boundary in their own plane.
         (W::Line(l), f @ (W::Polygon(_) | W::Curve { .. })) | (f @ (W::Polygon(_) | W::Curve { .. }), W::Line(l)) => {
@@ -367,7 +372,11 @@ pub fn intersect(a: &Value, b: &Value) -> Vec<Option<V3>> {
                         .filter(|&q| in_polygon(p, pl.n, q) || near_boundary(p, q)),
                 ];
             }
-            collect(sides(f).iter().filter_map(|s| line_line(l, s).filter(|&(u, v)| l.has(u) && s.has(v)).map(|(u, _)| (u, l.at(u)))))
+            // Solutions beyond the end of a segment count as well, so that the others keep their number.
+            collect(sides(f).iter().filter_map(|s| line_line(l, s).filter(|&(_, v)| s.has(v)).map(|(u, _)| (u, l.at(u)))))
+                .into_iter()
+                .map(|p| p.filter(|&p| l.has(l.param(p))))
+                .collect()
         }
         (W::Conic(c), f @ (W::Polygon(_) | W::Curve { .. })) | (f @ (W::Polygon(_) | W::Curve { .. }), W::Conic(c)) => {
             collect(sides(f).iter().enumerate().flat_map(|(i, s)| {
@@ -420,7 +429,11 @@ pub fn tangents(p: V3, c: &Conic) -> Option<[Line; 2]> {
     let (s, t) = line_conic_coplanar(&polar, c)?;
     let l = |t: f64| Line { p, d: polar.p + polar.d * t - p, ext: Extent::Line };
     let (l, m) = (l(s), l(t));
-    // Order by turning direction, so that the two solutions keep their identity.
+    // Order by turning direction, so that the two solutions keep their identity. The points
+    // of a hyperbola are in order already, and its tangents may touch different branches.
+    if c.kind == ConicKind::Hyperbola {
+        return Some([l, m]);
+    }
     Some(if l.d.cross(m.d).dot(canonical(c.n())) >= 0.0 { [l, m] } else { [m, l] })
 }
 
@@ -631,7 +644,8 @@ pub fn section(pl: &Plane, s: &Solid) -> Option<Value> {
                 }
             }
             match loops.len() {
-                0 => None,
+                // The plane only touches the body, perhaps along a face.
+                0 => faces.iter().find(|f| f.iter().all(|&k| h[k as usize] == 0.0)).map(|f| Value::Polygon(f.iter().map(|&k| verts[k as usize]).collect())),
                 1 => loops.pop().map(Value::Polygon),
                 _ => Some(Value::Curve { runs: loops, closed: true }),
             }
@@ -646,30 +660,44 @@ pub fn section(pl: &Plane, s: &Solid) -> Option<Value> {
                 };
                 Line { p, d, ext: Extent::Segment }
             };
-            // Parallel to the base of a cylinder or cone: a scaled copy of the base.
+            // Signed distance of the base circle from the plane: g0 + r cos(t - m).
+            let (g0, x, y) = (pl.dist(base.c), base.a * pl.n.dot(base.u), base.b * pl.n.dot(base.v));
+            let (r, m) = (x.hypot(y), y.atan2(x));
+            // Where the rim is at the distance `d` from the plane
+            let roots = |d: f64| ((d - g0).abs() < r).then(|| ((d - g0) / r).acos()).map(|w| [wrap(m - w), wrap(m + w)]);
+            let size = base.a + base.b + ruling(0.0).d.len();
+            // How far the plane is from the apex, or how much a ruling of a cylinder leaves it
+            let (top, flat) = match s {
+                Solid::Cone { apex, .. } => (pl.dist(*apex), true),
+                Solid::Cylinder { h, .. } => (-pl.n.dot(*h), false),
+                Solid::Poly { .. } => (0.0, false),
+            };
+            if top.abs() <= 1e-9 * size {
+                // The plane contains rulings: a triangle or a parallelogram.
+                let [a, b] = roots(0.0)?.map(ruling);
+                let mut v = vec![a.p, b.p, b.p + b.d];
+                if !flat {
+                    v.push(a.p + a.d);
+                }
+                return Some(Value::Polygon(v));
+            }
+            let mut cuts: Vec<f64> = roots(0.0).into_iter().chain(if flat { None } else { roots(top) }).flatten().collect();
+            cuts.sort_by(f64::total_cmp);
+            let all = cuts.is_empty();
+            if all {
+                cuts.push(0.0);
+            }
             const N: usize = 180;
             let mut pts: Vec<V3> = vec![];
-            let mut all = true;
-            let inside = |k: f64| k > 1e-9 && k < 1.0 - 1e-9;
-            let on = |a: f64| line_plane(&ruling(a), pl).filter(|&k| (0.0..=1.0).contains(&k));
-            for i in 0..N {
-                let (a, b) = (TAU * i as f64 / N as f64, TAU * (i + 1) as f64 / N as f64);
-                let (p, q) = (on(a), on(b));
-                if let Some(k) = p {
-                    pts.push(ruling(a).at(k));
+            for (i, &a) in cuts.iter().enumerate() {
+                let b = cuts.get(i + 1).copied().unwrap_or(cuts[0] + TAU);
+                let on = |t: f64| line_plane(&ruling(t), pl).filter(|k| (-1e-9..=1.0 + 1e-9).contains(k)).map(|k| ruling(t).at(k.clamp(0.0, 1.0)));
+                if on(0.5 * (a + b)).is_some() {
+                    pts.extend((0..=N).filter_map(|i| on(a + (b - a) * i as f64 / N as f64)));
                 }
-                all &= p.is_some_and(inside);
-                // The curve leaves the lateral surface inside this step: find the exact spot.
-                if p.is_some() != q.is_some() {
-                    let (mut lo, mut hi) = if p.is_some() { (a, b) } else { (b, a) };
-                    for _ in 0..60 {
-                        let m = 0.5 * (lo + hi);
-                        if on(m).is_some() { lo = m } else { hi = m }
-                    }
-                    if let Some(k) = on(lo) {
-                        pts.push(ruling(lo).at(k));
-                    }
-                }
+            }
+            if pts.is_empty() {
+                return None;
             }
             if all {
                 let five = [0.0, 1.1, 2.3, 3.7, 5.0].map(|a| {

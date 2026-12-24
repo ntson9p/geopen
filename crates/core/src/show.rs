@@ -52,16 +52,22 @@ fn square(v: &str, c: f64, d: usize) -> String {
     }
 }
 
-/// Scales coefficients so that equations look like the ones in a textbook.
-fn tidy(k: &mut [f64]) {
+/// Scales coefficients so that equations look like the ones in a textbook. `vars` are the
+/// places that belong to each variable: at least one of them must stay visible.
+fn tidy(k: &mut [f64], vars: &[&[usize]], d: usize) {
     let max = k.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    k.iter_mut().filter(|v| v.abs() <= 1e-9 * max).for_each(|v| *v = 0.0);
     let Some(first) = k.iter().copied().find(|v| v.abs() > 1e-9 * max) else { return };
     // Small whole numbers if possible, otherwise a leading 1.
     let base = k.iter().filter(|v| v.abs() > 1e-9 * max).fold(f64::INFINITY, |m, v| m.min(v.abs()));
     let mut f = 1.0 / first;
+    let least = vars.iter().map(|v| v.iter().fold(0.0f64, |m, &i| m.max(k[i].abs()))).filter(|&v| v > 0.0).fold(f64::INFINITY, f64::min);
+    if least * f.abs() < 10f64.powi(1 - d as i32).min(1.0) {
+        f = first.signum() / least;
+    }
     for m in 1..=12 {
         let s = m as f64 / base;
-        if k.iter().all(|v| (v * s - (v * s).round()).abs() < 1e-6 && (v * s).abs() < 1000.0) {
+        if k.iter().all(|v| (v * s - (v * s).round()).abs() < 1e-6 && (v * s).abs() < 1e5) {
             f = s * first.signum();
             break;
         }
@@ -88,18 +94,18 @@ pub fn value(v: &Value, d: usize) -> String {
             Extent::Segment => number(l.d.len(), d),
             _ if l.d.z == 0.0 && l.p.z == 0.0 => {
                 let mut k = [l.d.y, -l.d.x, l.d.y * l.p.x - l.d.x * l.p.y];
-                tidy(&mut k);
+                tidy(&mut k, &[&[0], &[1]], d);
                 format!("{} = {}", sum(&[(k[0], "x"), (k[1], "y")], d), number(k[2], d))
             }
             _ => {
                 let mut k = [l.d.x, l.d.y, l.d.z];
-                tidy(&mut k);
+                tidy(&mut k, &[&[0], &[1], &[2]], d);
                 format!("{} + λ {}", point3(l.p, d), point3(v3(k[0], k[1], k[2]), d))
             }
         },
         Value::Plane(p) => {
             let mut k = [p.n.x, p.n.y, p.n.z, p.n.dot(p.p)];
-            tidy(&mut k);
+            tidy(&mut k, &[&[0], &[1], &[2]], d);
             format!("{} = {}", sum(&[(k[0], "x"), (k[1], "y"), (k[2], "z")], d), number(k[3], d))
         }
         Value::Conic(c) => conic(c, d),
@@ -144,7 +150,7 @@ fn conic(c: &Conic, d: usize) -> String {
         -2.0 * (q[0] * ou * u.y + q[2] * ov * v.y) + q[3] * u.y,
         -(q[0] * ou * ou + q[2] * ov * ov - q[3] * ou + q[5]),
     ];
-    tidy(&mut k);
+    tidy(&mut k, &[&[0, 1, 3], &[2, 1, 4]], d);
     format!(
         "{} = {}",
         sum(&[(k[0], "x²"), (k[1], "xy"), (k[2], "y²"), (k[3], "x"), (k[4], "y")], d),

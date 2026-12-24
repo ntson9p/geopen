@@ -183,6 +183,7 @@ pub static CMDS: &[Cmd] = cmds! {
     "Focus" Focus(C, N) Point multi;
     "ClosestPoint" Closest(Path, P) Point;
     "Projection" Closest(P, Path) Point;
+    "ClosestPoint" Closest(P, Path) Point;
     "Segment" Segment(P, P) Segment;
     "Line" Line(P, P) Line;
     "Line" Parallel(P, L) Line;
@@ -204,6 +205,7 @@ pub static CMDS: &[Cmd] = cmds! {
     "Polar" Polar(P, C) Line;
     "Edge" Edge(Solid, N) Segment multi;
     "Side" Edge(G, N) Segment multi;
+    "Edge" Edge(G, N) Segment multi;
     "Plane" Plane3(P, P, P) Plane;
     "Plane" PlanePL(P, L) Plane;
     "Plane" PlaneLL(L, L) Plane;
@@ -343,8 +345,8 @@ pub fn cmd_name(op: Op, kinds: &[Kind]) -> &'static str {
     }
 }
 
-/// Kind of the second branch of `Reflect(line, circle)` depends on the position, so an
-/// inverted line or circle is declared as a general curve-like circle.
+/// The image of a line in a circle is declared as a circle, although it is a line when it
+/// goes through the centre.
 pub fn out_kind(op: Op, out: Out, first: Option<Kind>) -> Kind {
     match (op, out, first) {
         (Op::Invert, _, Some(Kind::Line)) => Kind::Circle,
@@ -386,6 +388,10 @@ fn region_has(x: &Value, p: V3) -> bool {
     }
 }
 
+fn face_of(verts: &[V3], f: &[u32]) -> Value {
+    Value::Polygon(f.iter().map(|&k| verts[k as usize]).collect())
+}
+
 /// The point at a stored position on an object.
 pub fn place(x: &Value, inside: bool, s: [f64; 3]) -> Option<V3> {
     if inside && let Some((o, u, v)) = frame(x) {
@@ -412,6 +418,8 @@ pub fn place(x: &Value, inside: bool, s: [f64; 3]) -> Option<V3> {
         }
         Value::Solid(Solid::Cone { base, apex }) => Some(base.at(s[0]).lerp(*apex, s[1].clamp(0.0, 1.0))),
         Value::Solid(Solid::Cylinder { base, h }) => Some(base.at(s[0]) + *h * s[1].clamp(0.0, 1.0)),
+        // The number of the face and the place in it
+        Value::Solid(Solid::Poly { verts, faces }) => place(&face_of(verts, faces.get(s[0] as usize).or(faces.last())?), true, [s[1], s[2], 0.0]),
         _ => None,
     }
 }
@@ -428,6 +436,10 @@ fn along(p: &[V3], closed: bool, t: f64) -> Option<V3> {
 
 /// Position on an object nearest to `p`, in the form [`place`] understands.
 pub fn project(x: &Value, inside: bool, p: V3) -> Option<[f64; 3]> {
+    position(x, inside, p).filter(|s| s.iter().all(|v| v.is_finite()))
+}
+
+fn position(x: &Value, inside: bool, p: V3) -> Option<[f64; 3]> {
     if inside && let Some((o, u, v)) = frame(x) {
         let n = u.cross(v);
         let q = p - n * ((p - o).dot(n) / n.dot(n));
@@ -476,6 +488,14 @@ pub fn project(x: &Value, inside: bool, p: V3) -> Option<[f64; 3]> {
             let n = base.n();
             let k = ((p - base.c).dot(n) / h.dot(n)).clamp(0.0, 1.0);
             [base.nearest(p - *h * k), k, 0.0]
+        }
+        Value::Solid(Solid::Poly { verts, faces }) => {
+            let near = |(i, f): (usize, &Vec<u32>)| {
+                let f = face_of(verts, f);
+                let s = position(&f, true, p)?;
+                Some((place(&f, true, s)?.dist(p), [i as f64, s[0], s[1]]))
+            };
+            faces.iter().enumerate().filter_map(near).min_by(|a, b| a.0.total_cmp(&b.0))?.1
         }
         _ => return None,
     })
@@ -636,7 +656,7 @@ fn incenter(a: V3, b: V3, c: V3) -> Option<(V3, f64)> {
 
 fn arc(center: V3, a: V3, b: V3, n: V3, sector: bool) -> Option<Value> {
     let mut c = Conic::circle(center, center.dist(a), n);
-    if c.a <= 0.0 {
+    if c.a <= 0.0 || center.dist(b) <= 1e-9 * c.a {
         return None;
     }
     let ang = |p: V3| {

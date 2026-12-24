@@ -357,6 +357,7 @@ impl Engine {
     /// Takes back the last click of an unfinished tool, or else the last action.
     pub fn undo(&mut self) -> bool {
         self.ask = None;
+        (self.drag, self.moved) = (Drag::None, false);
         if let Some(p) = self.picks.pop() {
             self.doc.restore(&p.before);
             self.after_restore();
@@ -433,6 +434,9 @@ impl Engine {
         self.edit(|d| d.redefine(id, src))
     }
     pub fn rename(&mut self, id: Id, name: &str) -> Result<(), Error> {
+        if self.doc.lookup(name.trim()) == Some(id) {
+            return Ok(());
+        }
         self.edit(|d| d.rename(id, name))
     }
     pub fn delete(&mut self, ids: &[Id]) {
@@ -466,6 +470,7 @@ impl Engine {
             return false;
         }
         let point = n.kind == Kind::Point;
+        self.settle();
         if step {
             let before = self.doc.snapshot();
             self.record(before);
@@ -497,6 +502,7 @@ impl Engine {
     /// Changes the look of objects. `step` starts a new undo step.
     pub fn style(&mut self, ids: &[Id], patch: &str, step: bool) -> bool {
         let Some(j) = Json::parse(patch) else { return false };
+        self.settle();
         if step {
             self.mark();
         }
@@ -591,6 +597,12 @@ impl Engine {
         self.touch(change::DRAW | change::STATE);
         true
     }
+    /// Changes from outside end an unfinished tool first; otherwise Escape would take them back too.
+    fn settle(&mut self) {
+        if !self.picks.is_empty() {
+            self.cancel();
+        }
+    }
     /// Drops the clicks of an unfinished tool, including the points they created.
     pub fn cancel(&mut self) {
         self.ask = None;
@@ -673,7 +685,7 @@ impl Engine {
             if let Some((op, i)) = h.part {
                 let kind = if op == Op::Edge { Kind::Segment } else { Kind::Polygon };
                 let cmd = match (op, n.kind) {
-                    (Op::Edge, Kind::Polygon) => "Side",
+                    (Op::Edge, Kind::Polygon | Kind::Curve) => "Side",
                     (Op::Edge, _) => "Edge",
                     _ => "Face",
                 };
@@ -759,7 +771,7 @@ impl Engine {
         let n = self.doc.get(h.id)?;
         Some(match (h.part, n.kind) {
             (Some((Op::Edge, i)), Kind::Solid) => format!("Edge({}, {i})", n.name),
-            (Some((Op::Edge, i)), Kind::Polygon) => format!("Side({}, {i})", n.name),
+            (Some((Op::Edge, i)), Kind::Polygon | Kind::Curve) => format!("Side({}, {i})", n.name),
             (Some((Op::Face, i)), _) => format!("Face({}, {i})", n.name),
             _ => n.name.clone(),
         })
@@ -1418,6 +1430,9 @@ impl Engine {
     }
     /// The pointer was taken over, for example by a second finger.
     pub fn pointer_cancel(&mut self) {
+        if self.moved && matches!(self.drag, Drag::Points { .. } | Drag::Label(..) | Drag::Text(..)) {
+            self.touch(change::OBJECTS | change::STATE);
+        }
         self.drag = Drag::None;
         self.moved = false;
         self.preview = None;

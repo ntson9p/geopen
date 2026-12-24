@@ -499,7 +499,7 @@ pub fn clip_half(planes: &[(f64, f64)], range: (f64, f64)) -> Option<(f64, f64)>
 /// Balls that together contain the visible bounded objects.
 pub fn extent(doc: &Doc, keep: impl Fn(&Node, &Value) -> bool) -> Vec<(V3, f64)> {
     let mut out: Vec<(V3, f64)> = vec![];
-    let ring = |c: &Conic| (0..16).map(|i| c.at(TAU * i as f64 / 16.0)).collect::<Vec<_>>();
+    let ring = |c: &Conic| (0..24).map(|i| c.at(TAU * i as f64 / 24.0)).collect::<Vec<_>>();
     for (n, v) in doc.iter().filter(|(n, v)| n.style.visible && keep(n, v)) {
         let mut each = |p: &[V3]| out.extend(p.iter().map(|&p| (p, 0.0)));
         match v {

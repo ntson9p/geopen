@@ -309,14 +309,22 @@ impl Doc {
                 _ => Value::Point(v3(n.st[0], n.st[1], n.st[2])),
             },
             Op::Expr => match n.args.first() {
-                Some(e) if e.has_vars() => same_kind(e.solve(self), n.kind),
+                Some(e) if e.has_vars() => match e.solve(self) {
+                    // `x + a*z = 1` with a = 0 is still a plane.
+                    Value::Line(l) if n.kind == Kind::Plane => l.d.cross(Z).unit().map_or(Value::Undef, |n| Value::Plane(Plane { p: l.p, n: canonical(n) })),
+                    v => same_kind(v, n.kind),
+                },
                 Some(e) => e.eval(self),
                 None => Value::Undef,
             },
             Op::Locus => self.locus(n).unwrap_or(Value::Undef),
             op => {
                 let a: Vec<Value> = n.args.iter().map(|e| e.eval(self)).collect();
-                same_kind(eval(op, &a, n.st), n.kind)
+                match eval(op, &a, n.st) {
+                    // Circles through the centre of an inversion become lines and lines circles.
+                    v @ (Value::Line(_) | Value::Conic(_)) if op == Op::Invert => v,
+                    v => same_kind(v, n.kind),
+                }
             }
         }
     }
@@ -353,7 +361,7 @@ impl Doc {
 
     /// Every position of `args[0]` while the point `args[1]` runs along its path.
     fn locus(&self, n: &Node) -> Option<Value> {
-        let (Expr::Ref(q), Expr::Ref(p)) = (n.args.first()?, n.args.get(1)?) else { return None };
+        let (q, Expr::Ref(p)) = (n.args.first()?, n.args.get(1)?) else { return None };
         let mover = self.get(*p)?;
         // A number runs through its slider range, a point along its path.
         let slider = mover.op == Op::Free && matches!(mover.kind, Kind::Num | Kind::Angle);
@@ -398,18 +406,20 @@ impl Doc {
         };
 
         // Objects between the moving point and the traced one.
-        let (ip, iq) = (self.index(*p)?, self.index(*q)?);
+        let ip = self.index(*p)?;
         let mut from_p = vec![false; self.pos.len()];
         from_p[*p as usize] = true;
         let mut chain: Vec<usize> = vec![];
-        for (i, m) in self.nodes.iter().enumerate().take(iq + 1).skip(ip + 1) {
+        for (i, m) in self.nodes.iter().enumerate().skip(ip + 1) {
             if m.deps.iter().any(|&d| from_p[d as usize]) {
                 from_p[m.id as usize] = true;
                 chain.push(i);
             }
         }
         let mut need = vec![false; self.pos.len()];
-        need[*q as usize] = true;
+        let mut ends = vec![];
+        q.deps(&mut ends);
+        ends.iter().for_each(|&d| need[d as usize] = true);
         for &i in chain.iter().rev() {
             let m = &self.nodes[i];
             if need[m.id as usize] {
@@ -417,7 +427,7 @@ impl Doc {
             }
         }
         chain.retain(|&i| need[self.nodes[i].id as usize]);
-        if !from_p[*q as usize] || chain.iter().any(|&i| self.nodes[i].op == Op::Locus) {
+        if !ends.iter().any(|&d| from_p[d as usize]) || chain.iter().any(|&i| self.nodes[i].op == Op::Locus) {
             return None;
         }
 
@@ -431,7 +441,7 @@ impl Doc {
             for &i in &chain {
                 work.vals[i] = work.compute(i);
             }
-            if let Value::Point(p) = work.vals[iq] { Some(p) } else { None }
+            if let Value::Point(p) = q.eval(&work) { Some(p) } else { None }
         };
 
         const N: usize = 240;
@@ -496,7 +506,7 @@ impl Doc {
             let mut n = self.name(*i).to_string();
             for _ in 0..4 {
                 n.push('\'');
-                if self.lookup(&n).is_none() {
+                if self.lookup(&n).is_none() && valid_name(&n) {
                     return n;
                 }
             }
@@ -555,6 +565,11 @@ impl Doc {
 
     /// Reads a definition such as `Circle(A, 3)`. A missing solution index gives all of them.
     pub fn read(&self, src: &str) -> Result<(Option<String>, Vec<Def>), Error> {
+        self.read_as(src, None)
+    }
+
+    /// The same with the known kind of an equation, which may have no solution at the moment.
+    fn read_as(&self, src: &str, known: Option<Kind>) -> Result<(Option<String>, Vec<Def>), Error> {
         let (name, mut stmt) = parse(src, self)?;
         // Inside of other commands `Intersect(f, c)` means the first solution.
         match &mut stmt {
@@ -577,9 +592,10 @@ impl Doc {
                     Value::Conic(c) if c.is_circle() => Kind::Circle,
                     Value::Conic(_) => Kind::Conic,
                     Value::Sphere { .. } => Kind::Sphere,
+                    _ if known.is_some() => Kind::Num,
                     _ => return err("equation", src),
                 };
-                Def::new(Op::Expr, kind, vec![e])
+                Def::new(Op::Expr, known.unwrap_or(kind), vec![e])
             }
             Stmt::Expr(e) => {
                 let kind = e.kind(self)?;
@@ -940,7 +956,9 @@ impl Doc {
             if !valid_name(name) || d.lookup(name).is_some() {
                 return err("file", name);
             }
-            let (_, mut defs) = d.read(def)?;
+            // With the name in front `k = y` stays an equation.
+            let known = [Kind::Line, Kind::Plane, Kind::Circle, Kind::Conic, Kind::Sphere].into_iter().find(|k| o.str("kind") == Some(k.name()));
+            let (_, mut defs) = d.read_as(&format!("{name}: {def}"), known)?;
             if defs.len() != 1 {
                 return err("file", name);
             }

@@ -21,7 +21,7 @@ const FUNCS: &[(&str, Func, usize)] = &[
 
 /// Names that objects cannot have.
 pub fn reserved(name: &str) -> bool {
-    matches!(name, "pi" | "π" | "e" | "x" | "y" | "z") || FUNCS.iter().any(|f| f.0 == name)
+    matches!(name, "pi" | "π" | "e" | "x" | "y" | "z" | "xy" | "yz" | "xz") || FUNCS.iter().any(|f| f.0 == name)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -309,54 +309,67 @@ impl Expr {
     }
 
     fn solve_inner(&self, s: &dyn Scope) -> Option<Value> {
-        let f = |x: f64, y: f64, z: f64| match self.calc(s, v3(x, y, z))? {
+        let f = |p: V3| match self.calc(s, p)? {
             Value::Num(n) if n.v.is_finite() => Some(n.v),
             Value::Angle(a) => Some(a.v),
             _ => None,
         };
-        // A polynomial of degree two is fixed by ten samples.
-        let c0 = f(0.0, 0.0, 0.0)?;
-        let e = [X, Y, Z];
-        let at = |p: V3| f(p.x, p.y, p.z);
-        let mut lin = [0.0; 3];
-        let mut sq = [0.0; 3];
-        for i in 0..3 {
-            let (p, m) = (at(e[i])?, at(-e[i])?);
-            lin[i] = (p - m) / 2.0;
-            sq[i] = (p + m) / 2.0 - c0;
-        }
-        let mix = |i: usize, j: usize| -> Option<f64> {
-            Some((at(e[i] + e[j])? - at(e[i] - e[j])? - at(e[j] - e[i])? + at(-(e[i] + e[j]))?) / 4.0)
-        };
-        let (xy, xz, yz) = (mix(0, 1)?, mix(0, 2)?, mix(1, 2)?);
-        let size = lin.iter().chain(&sq).chain(&[xy, xz, yz, c0]).fold(0.0f64, |m, v| m.max(v.abs()));
-        for p in [v3(2.0, -3.0, 1.5), v3(-1.7, 0.6, 2.9)] {
-            let q = c0 + lin[0] * p.x + lin[1] * p.y + lin[2] * p.z
-                + sq[0] * p.x * p.x + sq[1] * p.y * p.y + sq[2] * p.z * p.z
-                + xy * p.x * p.y + xz * p.x * p.z + yz * p.y * p.z;
-            if (q - at(p)?).abs() > 1e-7 * size {
-                return None;
-            }
+        // The unit of length comes from the equation, so that huge, tiny and far curves keep
+        // their precision.
+        let q = Quadratic::sample(&f, ORIGIN, 1.0)?;
+        let (sq, lin) = (q.square(), q.lin.iter().fold(0.0f64, |m, v| m.max(v.abs())));
+        let unit = if sq > 1e-14 * lin.max(q.c.abs()) { (q.c.abs() / sq).sqrt().max(lin / sq) } else { q.c.abs() / lin };
+        let h = whole_unit(unit);
+        let q = Quadratic::sample(&f, ORIGIN, h)?;
+        let size = q.size();
+        if !q.fits(&f, ORIGIN, h, size)? {
+            return None;
         }
         let zero = |v: f64| v.abs() <= 1e-12 * size;
-        let flat = zero(lin[2]) && zero(sq[2]) && zero(xz) && zero(yz);
-        if sq.iter().chain(&[xy, xz, yz]).all(|&v| zero(v)) {
-            let n = v3(lin[0], lin[1], if flat { 0.0 } else { lin[2] });
-            let p = n * (-c0 / n.dot(n));
+        let flat = zero(q.lin[2]) && zero(q.sq[2]) && zero(q.xz) && zero(q.yz);
+        if zero(q.square()) {
+            let n = v3(q.lin[0], q.lin[1], if flat { 0.0 } else { q.lin[2] });
+            let p = n * (-q.c / n.dot(n) * h);
             return if flat {
                 Some(Value::Line(Line { p, d: v3(n.y, -n.x, 0.0).unit()?, ext: Extent::Line }))
             } else {
                 Some(Value::Plane(Plane { p, n: canonical(n.unit()?) }))
             };
         }
-        if flat {
-            let c = crate::geo::conic_from([sq[0], xy, sq[1], lin[0], lin[1], c0])?;
-            return Some(Value::Conic(if c.is_circle() { Conic::circle(c.c, c.a, Z) } else { c }));
+        let same = zero(q.sq[0] - q.sq[1]) && zero(q.xy);
+        let center = if flat {
+            let det = 4.0 * q.sq[0] * q.sq[1] - q.xy * q.xy;
+            let k = 1.0 / det;
+            (det.abs() > 1e-9 * q.square().powi(2)).then(|| {
+                v3((q.xy * q.lin[1] - 2.0 * q.sq[1] * q.lin[0]) * k, (q.xy * q.lin[0] - 2.0 * q.sq[0] * q.lin[1]) * k, 0.0)
+            })
+        } else if same && zero(q.sq[0] - q.sq[2]) && zero(q.xz) && zero(q.yz) {
+            Some(v3(q.lin[0], q.lin[1], q.lin[2]) * (-0.5 / q.sq[0]))
+        } else {
+            return None;
+        };
+        let Some(center) = center else {
+            let c = crate::geo::conic_from([q.sq[0], q.xy, q.sq[1], q.lin[0], q.lin[1], q.c])?;
+            return Some(Value::Conic(Conic { c: c.c * h, a: c.a * h, b: c.b * h, ..c }));
+        };
+        // Around the centre the constant is the only other number: no digits cancel out.
+        let o = center * h;
+        let k = f(o)?;
+        if k.abs() <= 1e-13 * size {
+            return None; // a pair of lines or a single point
         }
-        let same = zero(sq[0] - sq[1]) && zero(sq[0] - sq[2]) && zero(xy) && zero(xz) && zero(yz);
-        let c = v3(lin[0], lin[1], lin[2]) * (-0.5 / sq[0]);
-        let r2 = c.dot(c) - c0 / sq[0];
-        (same && r2 > 0.0).then(|| Value::Sphere { c, r: r2.sqrt() })
+        if !flat {
+            let r2 = -k / q.sq[0];
+            return (r2 > 0.0).then(|| Value::Sphere { c: o, r: r2.sqrt() * h });
+        }
+        if same {
+            let r2 = -k / q.sq[0];
+            return (r2 > 0.0).then(|| Value::Conic(Conic::circle(o, r2.sqrt() * h, Z)));
+        }
+        let u = (k.abs() / q.square()).sqrt();
+        let g = u * u / k.abs();
+        let c = crate::geo::conic_from([q.sq[0] * g, q.xy * g, q.sq[1] * g, 0.0, 0.0, k.signum()])?;
+        Some(Value::Conic(Conic { c: o, a: c.a * u * h, b: c.b * u * h, ..c }))
     }
 
     pub fn show(&self, s: &dyn Scope) -> String {
@@ -401,6 +414,59 @@ pub fn show_cmd(op: Op, args: &[Expr], s: &dyn Scope) -> String {
     }
     let kinds: Vec<Kind> = args.iter().map(|a| a.kind(s).unwrap_or(Kind::Num)).collect();
     format!("{}({})", cmd_name(op, &kinds), args.iter().map(|e| e.show(s)).collect::<Vec<_>>().join(", "))
+}
+
+/// A power of two near `v`, which scales without rounding.
+fn whole_unit(v: f64) -> f64 {
+    if v.is_normal() { 2f64.powi(v.log2().round().clamp(-200.0, 200.0) as i32) } else { 1.0 }
+}
+
+/// `c + lin·p + sq·p² + xy x y + …`
+struct Quadratic {
+    c: f64,
+    lin: [f64; 3],
+    sq: [f64; 3],
+    xy: f64,
+    xz: f64,
+    yz: f64,
+}
+
+impl Quadratic {
+    /// The polynomial of degree two through ten samples at the distance `h` from `o`,
+    /// in units of `h`.
+    fn sample(f: &dyn Fn(V3) -> Option<f64>, o: V3, h: f64) -> Option<Quadratic> {
+        let at = |p: V3| f(o + p * h);
+        let c = at(ORIGIN)?;
+        let e = [X, Y, Z];
+        let (mut lin, mut sq) = ([0.0; 3], [0.0; 3]);
+        for i in 0..3 {
+            let (p, m) = (at(e[i])?, at(-e[i])?);
+            (lin[i], sq[i]) = ((p - m) / 2.0, (p + m) / 2.0 - c);
+        }
+        let mix = |i: usize, j: usize| -> Option<f64> {
+            Some((at(e[i] + e[j])? - at(e[i] - e[j])? - at(e[j] - e[i])? + at(-(e[i] + e[j]))?) / 4.0)
+        };
+        Some(Quadratic { c, lin, sq, xy: mix(0, 1)?, xz: mix(0, 2)?, yz: mix(1, 2)? })
+    }
+    /// Largest coefficient of the second degree
+    fn square(&self) -> f64 {
+        self.sq.iter().chain(&[self.xy, self.xz, self.yz]).fold(0.0, |m, v| m.max(v.abs()))
+    }
+    fn size(&self) -> f64 {
+        self.lin.iter().chain(&[self.c]).fold(self.square(), |m, v| m.max(v.abs()))
+    }
+    /// Is the function really a polynomial of this kind?
+    fn fits(&self, f: &dyn Fn(V3) -> Option<f64>, o: V3, h: f64, size: f64) -> Option<bool> {
+        for p in [v3(2.0, -3.0, 1.5), v3(-1.7, 0.6, 2.9)] {
+            let q = self.c + self.lin[0] * p.x + self.lin[1] * p.y + self.lin[2] * p.z
+                + self.sq[0] * p.x * p.x + self.sq[1] * p.y * p.y + self.sq[2] * p.z * p.z
+                + self.xy * p.x * p.y + self.xz * p.x * p.z + self.yz * p.y * p.z;
+            if (q - f(o + p * h)?).abs() > 1e-7 * size {
+                return Some(false);
+            }
+        }
+        Some(true)
+    }
 }
 
 /// Shortest text that reads back as the same number.
@@ -539,19 +605,25 @@ struct Parser<'a> {
     t: Vec<Tok>,
     i: usize,
     s: &'a dyn Scope,
+    /// Open brackets
     depth: usize,
+    /// Height of the expression that was read last. Expressions are walked recursively, so
+    /// a long chain such as `1 + 1 + …` must have an end as well.
+    high: usize,
 }
+
+const HIGHEST: usize = 400;
 
 /// Parses `[name =|:] definition`.
 pub fn parse(src: &str, s: &dyn Scope) -> Result<(Option<String>, Stmt), Error> {
     if src.len() > 100_000 {
         return err("syntax", "too long");
     }
-    let mut p = Parser { t: lex(src)?, i: 0, s, depth: 0 };
+    let mut p = Parser { t: lex(src)?, i: 0, s, depth: 0, high: 0 };
     let mut name = None;
     if let (Tok::Name(n), Tok::Sym(c @ ('=' | ':'))) = (&p.t[0], p.t.get(1).unwrap_or(&Tok::End)) {
         // `y = 2x` is an equation, `r = 3` a definition.
-        if *c == ':' || !matches!(n.as_str(), "x" | "y" | "z") {
+        if *c == ':' || !matches!(n.as_str(), "x" | "y" | "z" | "xy" | "yz" | "xz") {
             name = Some(n.clone());
             p.i = 2;
             // `c: r = 3` is not useful, but `c := …` is common.
@@ -607,7 +679,9 @@ impl Parser<'_> {
         let mut a = self.term()?;
         loop {
             let op = if self.eat('+') { '+' } else if self.eat('-') { '-' } else { break };
+            let high = self.high;
             a = Expr::Bin(op, Box::new(a), Box::new(self.term()?));
+            self.grow(high)?;
         }
         self.depth -= 1;
         Ok(a)
@@ -616,18 +690,27 @@ impl Parser<'_> {
     fn term(&mut self) -> Result<Expr, Error> {
         let mut a = self.unary()?;
         loop {
+            let high = self.high;
             let op = if self.eat('*') {
                 '*'
             } else if self.eat('/') {
                 '/'
             } else if matches!(self.peek(), Tok::Name(_) | Tok::Sym('(')) {
                 a = Expr::Bin('*', Box::new(a), Box::new(self.power()?));
+                self.grow(high)?;
                 continue;
             } else {
                 return Ok(a);
             };
             a = Expr::Bin(op, Box::new(a), Box::new(self.unary()?));
+            self.grow(high)?;
         }
+    }
+
+    /// The expression just read becomes part of a larger one, beside one of the height `other`.
+    fn grow(&mut self, other: usize) -> Result<(), Error> {
+        self.high = self.high.max(other) + 1;
+        if self.high > HIGHEST { err("syntax", "too long") } else { Ok(()) }
     }
 
     fn unary(&mut self) -> Result<Expr, Error> {
@@ -638,8 +721,14 @@ impl Parser<'_> {
             }
             let e = self.unary()?;
             self.depth -= 1;
+            self.grow(0)?;
             return Ok(match e {
                 Expr::Num(v) => Expr::Num(-v),
+                // `-30°` is a value like `30°`.
+                Expr::Deg(v) if matches!(*v, Expr::Num(_)) => {
+                    let Expr::Num(v) = *v else { return err("syntax", "°") };
+                    Expr::Deg(Box::new(Expr::Num(-v)))
+                }
                 e => Expr::Neg(Box::new(e)),
             });
         }
@@ -651,14 +740,17 @@ impl Parser<'_> {
         let mut a = self.atom()?;
         while self.eat('°') {
             a = Expr::Deg(Box::new(a));
+            self.grow(0)?;
         }
         if self.eat('^') {
             self.depth += 1;
             if self.depth > 60 {
                 return err("syntax", "too deep");
             }
+            let high = self.high;
             let b = self.unary()?;
             self.depth -= 1;
+            self.grow(high)?;
             return Ok(Expr::Bin('^', Box::new(a), Box::new(b)));
         }
         Ok(a)
@@ -666,11 +758,14 @@ impl Parser<'_> {
 
     fn args(&mut self) -> Result<Vec<Expr>, Error> {
         let mut v = vec![];
+        let mut high = 0;
         if self.eat(')') {
             return Ok(v);
         }
         loop {
             v.push(self.expr()?);
+            self.grow(high)?;
+            high = self.high - 1;
             if !(self.eat(',') || self.eat(';')) {
                 self.need(')')?;
                 return Ok(v);
@@ -681,6 +776,7 @@ impl Parser<'_> {
     fn atom(&mut self) -> Result<Expr, Error> {
         let t = self.peek().clone();
         self.i += 1;
+        self.high = 0;
         match t {
             Tok::Num(v) => Ok(Expr::Num(v)),
             Tok::Sym('(') => {
@@ -702,14 +798,23 @@ impl Parser<'_> {
         let call = self.peek() == &Tok::Sym('(');
         if call {
             if let Some(f) = FUNCS.iter().find(|f| f.0 == n) {
+                let open = self.i;
                 self.i += 1;
                 let v = self.args()?;
                 if v.len() != f.2 {
                     return err("arguments", n);
                 }
+                // `x(A)` is the coordinate of a point, `x(x - 2)` a product.
+                let var = ["x", "y", "z"].iter().position(|v| *v == n);
+                if let Some(i) = var.filter(|_| matches!(v[0].kind(self.s), Ok(Kind::Num | Kind::Angle))) {
+                    self.i = open;
+                    self.high = 0;
+                    return Ok(Expr::Var(i as u8));
+                }
                 return Ok(Expr::Fn(f.1, v));
             }
-            if crate::ops::is_cmd(&n) && self.s.lookup(&n).is_none() {
+            // Also when an object has the same name
+            if crate::ops::is_cmd(&n) {
                 self.i += 1;
                 let v = self.args()?;
                 let kinds = v.iter().map(|e| e.kind(self.s)).collect::<Result<Vec<_>, _>>()?;
