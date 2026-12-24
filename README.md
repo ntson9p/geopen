@@ -56,7 +56,7 @@ A site with a content security policy has to allow `script-src 'wasm-unsafe-eval
 | `toolbar` | `off`, or your own: `move \| point intersect \| segment line \| circle` (`\|` starts a new button) |
 | `panel`, `controls`, `axes`, `grid` | `off` hides the object list, the buttons for the view, the axes, the grid |
 | `steps` | Shows buttons that play the construction |
-| `theme` | `light`, `dark`; without it the system decides |
+| `theme` | `light` (the standard), `dark`, `auto` (as the system) |
 | `lang` | `en`, `vi`; without it the page decides |
 
 ### JavaScript
@@ -80,7 +80,7 @@ const picture = await g.png({ scale: 2 });         // or g.svg(), g.tikz()
 
 All members are described in [`web/geopen.d.ts`](web/geopen.d.ts), the commands in [`docs/commands.md`](docs/commands.md). A frame understands the
 same calls as messages: `frame.contentWindow.postMessage({ geopen: "run", args: ["A = (1, 2)"], id: 1 }, "*")`. The answer is
-`{ geopen: "result", id: 1, value }`.
+`{ geopen: "result", id: 1, value }`. The properties `layout`, `tool`, `settings` and `step` work the same way: `args: ["3d"]` sets, no `args` asks.
 
 With React, Vue, Svelte or Angular, import `geopen.js` once and write `<geo-pen>` like any other element.
 

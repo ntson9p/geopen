@@ -10,7 +10,11 @@ export function serve(port = 0, headers = () => ({}), root = join(import.meta.di
     const path = normalize(decodeURIComponent(new URL(q.url, "http://x").pathname)).replace(/^(\.\.[/\\])+/, "");
     try {
       const body = page(path) ?? await readFile(join(root, path.endsWith("/") ? path + "index.html" : path));
-      r.writeHead(200, { "content-type": types[extname(path) || ".html"] ?? "application/octet-stream", "access-control-allow-origin": "*", ...headers(path) }).end(body);
+      r.writeHead(200, { "content-type": types[extname(path) || ".html"] ?? "application/octet-stream", "access-control-allow-origin": "*", ...headers(path) });
+      // Tests send some pages in pieces, like a slow network does.
+      const parts = [body].flat();
+      for (const p of parts.slice(0, -1)) r.write(p), await new Promise((ok) => setTimeout(ok, 300));
+      r.end(parts.at(-1));
     } catch {
       r.writeHead(404).end();
     }

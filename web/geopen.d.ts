@@ -61,7 +61,7 @@ export type Look = Partial<Pick<ObjectInfo, "color" | "fill" | "width" | "size" 
 
 /** Thrown for commands that cannot be carried out. `message` is in the language of the figure. */
 export class GeoPenError extends Error {
-  /** syntax, type, arguments, unknown, equation, circular, kind, copy, name, taken, empty, file, version, readOnly, crash */
+  /** syntax, type, arguments, unknown, command, equation, circular, kind, copy, name, taken, empty, file, version, readOnly, crash */
   readonly key: string;
   readonly detail: string;
 }
@@ -72,17 +72,20 @@ export class GeoPenError extends Error {
  * `steps` (buttons that play the construction), `theme` (light, dark, auto), `lang` (en, vi), `src` (address of a saved drawing or of a text with commands).
  * Text inside the element is run as commands.
  *
- * Events: `ready`, `change` (`detail.dragging` is true while something moves), `error`.
+ * Events: `ready`, `change` (`detail.dragging` is true while something moves), `error`. A command in the content that is wrong gives an
+ * `error` event and a message; the others are carried out.
  */
 export class GeoPen extends HTMLElement {
   readonly ready: Promise<void>;
-  readonly readOnly: boolean;
+  /** The attribute `readonly` */
+  readOnly: boolean;
+  /** These four can be set before the figure is ready. All methods have to wait for `ready`. */
   layout: Layout;
   tool: string;
   get settings(): Settings;
   set settings(s: Partial<Settings>);
   readonly objects: readonly ObjectInfo[];
-  /** Runs commands, one per line. Returns the names of the new objects. */
+  /** Runs commands, one per line. `//` starts a comment. Returns the names of the new objects. */
   run(commands: string): string[];
   /** Coordinates of a point or vector, or the value of a number (angles in radians). */
   value(name: string): number | number[] | undefined;
@@ -101,8 +104,9 @@ export class GeoPen extends HTMLElement {
   face(name: string, smooth?: boolean): boolean;
   /** What two to four objects have to do with each other. */
   relations(names: readonly string[]): Relation[];
-  /** Number of steps of the construction. */
-  readonly steps: number;
+  /** Number of steps of the construction. Setting it changes the attribute `steps`. */
+  get steps(): number;
+  set steps(shown: boolean | string | null | undefined);
   /** The last step that is shown; `undefined` for the whole drawing. */
   step: number | undefined;
   save(): string;

@@ -15,12 +15,19 @@
     const old = localStorage.getItem(key);
     if (old) g.load(old);
   } catch { /* storage is off or holds something unreadable */ }
+  let last = g.save();
+  const keep = () => {
+    const now = g.save();
+    if (now === last) return;
+    try { localStorage.setItem(key, (last = now)); } catch { /* storage is off or full */ }
+  };
   let timer;
   g.addEventListener("change", () => {
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      try { localStorage.setItem(key, g.save()); } catch { /* storage is off or full */ }
-    }, 400);
+    timer = setTimeout(keep, 400);
   });
+  // Also the last moment, and the views
+  addEventListener("pagehide", keep);
+  addEventListener("visibilitychange", keep);
 </script>
 </html>
