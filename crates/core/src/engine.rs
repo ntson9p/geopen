@@ -2146,7 +2146,7 @@ mod tests {
                 let s = if rnd(3) == 0 { spots[rnd(spots.len() as u64) as usize] } else { [150.0 + rnd(500) as f64, 100.0 + rnd(400) as f64] };
                 spots.push(s);
                 let m = Mods { shift: rnd(9) == 0, add: rnd(9) == 0, alt: rnd(5) == 0, touch: rnd(4) == 0 };
-                match rnd(30) {
+                match rnd(32) {
                     24 => {
                         let ids: Vec<Id> = e.doc.iter().map(|(n, _)| n.id).filter(|_| rnd(3) == 0).take(4).collect();
                         let _ = (e.relations(&ids), e.facing(ids.first().copied().unwrap_or(9)), e.tikz(view));
@@ -2163,6 +2163,16 @@ mod tests {
                     }
                     28 => drop(e.nudge(view, 1.0, 0.0, 0.0)),
                     29 => e.free(e.doc.iter().last().map_or(9, |x| x.0.id)).unwrap_or(()),
+                    30 => {
+                        let _ = e.command(["true", "1.5", "If(1 < 2, 3, 4)", "A == B", "x(A) > 0 || true"][rnd(5) as usize]);
+                    }
+                    31 => {
+                        let all: Vec<(Id, String)> = e.doc.iter().map(|(n, _)| (n.id, n.name.clone())).collect();
+                        let ids: Vec<Id> = all.iter().map(|a| a.0).filter(|_| rnd(3) == 0).collect();
+                        let n = all.get(rnd(all.len().max(1) as u64) as usize).map_or("A", |a| a.1.as_str());
+                        let when = [n.to_string(), format!("{n} > 1"), format!("x({n}) < 1 && !(y({n}) > 0)"), format!("{n} != {n}"), String::new()];
+                        let _ = e.set_when(&ids, &when[rnd(5) as usize], rnd(2) == 0);
+                    }
                     0..=5 => {
                         e.set_tool(TOOLS[rnd(TOOLS.len() as u64) as usize].id);
                     }
