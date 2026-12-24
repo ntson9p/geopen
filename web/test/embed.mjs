@@ -165,12 +165,17 @@ test("a frame address with a stray percent sign", async (t) => {
 
 test("removing and adding again keeps the drawing", async (t) => {
   await t.run(TRI);
-  await t.p.evaluate(() => {
+  const canvas = `document.querySelector("geo-pen").shadowRoot.querySelector("canvas")`;
+  const wide = await t.p.evaluate(`${canvas}.width`);
+  eq(await t.p.evaluate(() => {
     const g = document.querySelector("geo-pen");
     g.remove();
+    const left = g.shadowRoot.querySelector("canvas").width; // memory that Safari would not free soon
     document.body.append(g);
-  });
+    return left;
+  }), 0);
   await t.settle();
+  eq(await t.p.evaluate(`${canvas}.width`), wide);
   eq((await t.names()).length, 4);
   await t.drag([4, 0], [3, 1]);
   eq(await t.value("B"), [3, 1, 0]);

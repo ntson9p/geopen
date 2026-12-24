@@ -166,6 +166,8 @@ export class GeoPen extends Base {
     // Fingers that are on the figure now are lifted somewhere else.
     this.#release();
     if (this.#alive) this.#fig.stop();
+    // Safari allows a page only so much memory for canvases, and is slow to take back that of removed ones.
+    this.#views.forEach((v) => (v.canvas.width = v.canvas.height = 0));
   }
   #release(): void {
     clearTimeout(this.#press);
