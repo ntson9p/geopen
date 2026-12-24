@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { eq, near, ok, test } from "./lib.mjs";
 
 const doc = (body, head = "") => `<!doctype html><meta name="viewport" content="width=device-width">${head}<script type="module" src="geopen.js"></script>${body}`;
@@ -251,3 +252,14 @@ test("gallery", async (t) => {
   await t.p.locator("article button").nth(1).click();
   await t.p.waitForFunction(() => document.querySelector("dialog geo-pen")?.objects?.length > 10);
 }, { path: "gallery.html?lang=en" });
+
+test("the examples of the README work", async (t) => {
+  const page = readFileSync(new URL("../../README.md", import.meta.url), "utf8");
+  const code = (lang) => [...page.matchAll(new RegExp("```" + lang + "\\n([\\s\\S]*?)```", "g"))].map((m) => m[1]);
+  const [figures, frame] = code("html");
+  await t.p.setContent(figures.replace("geopen.js", t.server.base + "geopen.js") + frame.replace("embed.html", t.server.base + "embed.html"));
+  await t.p.waitForFunction(() => document.querySelectorAll("geo-pen")[1]?.objects?.length === 5);
+  await t.p.frameLocator("iframe").locator("geo-pen canvas").nth(1).waitFor();
+  const r = await t.p.evaluate(`(async () => { ${code("js")[0]}; return [g.objects.length, picture.type, g.value("A"), localStorage.getItem("figure") === g.save()]; })()`);
+  eq(r, [3, "image/png", [0, 0, 0], true]);
+});
