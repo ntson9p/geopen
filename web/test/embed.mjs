@@ -251,6 +251,16 @@ test("gallery", async (t) => {
   await t.p.waitForFunction(() => document.querySelector("h2").textContent.includes("Euler") && document.documentElement.lang === "vi");
   await t.p.locator("article button").nth(1).click();
   await t.p.waitForFunction(() => document.querySelector("dialog geo-pen")?.objects?.length > 10);
+  // The own drawing is still there after a visit to another one.
+  const own = async () => {
+    await t.p.locator("dialog > form button").click();
+    await t.p.locator("#own").click();
+    await t.p.evaluate(() => document.querySelector("dialog geo-pen").ready);
+  };
+  await own();
+  eq(await t.p.evaluate(() => { const g = document.querySelector("dialog geo-pen"); g.run("Q = (7, 1)"); return g.objects.length; }), 1);
+  await own();
+  await t.p.waitForFunction(() => document.querySelector("dialog geo-pen").value("Q")?.[0] === 7);
 }, { path: "gallery.html?lang=en" });
 
 test("the examples of the README work", async (t) => {

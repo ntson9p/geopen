@@ -18,6 +18,8 @@
   article p { margin: 0 16px 12px; color: var(--soft); flex: 1; }
   button { font: inherit; padding: 6px 14px; border: 1px solid var(--line); border-radius: 6px; background: none; color: inherit; cursor: pointer; }
   button:hover { background: var(--back); }
+  #own { background: #1f5fbf; border-color: #1f5fbf; color: #fff; }
+  #own:hover { background: #184c99; }
   article button { align-self: start; margin: 0 16px 16px; }
   dialog { width: min(1200px, 96vw); height: min(800px, 92dvh); max-width: none; max-height: none; box-sizing: border-box; padding: 0; border: 0; border-radius: 10px; background: var(--card); }
   dialog::backdrop { background: rgb(0 0 0 / .5); }
@@ -29,6 +31,7 @@
 <header>
   <h1>GeoPen</h1>
   <p></p>
+  <button id="own"></button>
   <button id="lang"></button>
 </header>
 <main></main>
@@ -37,8 +40,8 @@
   import examples from "./examples.js";
 
   const say = {
-    en: { lead: "Every picture is live. Drag the points and turn the bodies.", open: "Open with all tools", close: "Close", other: "Tiếng Việt" },
-    vi: { lead: "Mọi hình đều tương tác được. Hãy kéo các điểm và xoay các khối.", open: "Mở với đầy đủ công cụ", close: "Đóng", other: "English" },
+    en: { lead: "Every picture is live. Drag the points and turn the bodies.", open: "Open with all tools", close: "Close", own: "Draw your own", other: "Tiếng Việt" },
+    vi: { lead: "Mọi hình đều tương tác được. Hãy kéo các điểm và xoay các khối.", open: "Mở với đầy đủ công cụ", close: "Đóng", own: "Vẽ hình của bạn", other: "English" },
   };
   let lang = new URLSearchParams(location.search).get("lang") ?? (navigator.language.startsWith("vi") ? "vi" : "en");
   if (!say[lang]) lang = "en";
@@ -59,26 +62,42 @@
     figure.fit();
   }
 
+  /** The full editor in a dialog. `prepare` gets it when it is ready. */
+  function edit(title, view, prepare) {
+    const large = document.createElement("geo-pen");
+    large.setAttribute("view", view);
+    large.setAttribute("lang", lang);
+    $("dialog span").textContent = title;
+    $("dialog geo-pen")?.remove();
+    $("dialog").append(large);
+    $("dialog").showModal();
+    large.ready.then(() => prepare(large));
+  }
+  // The drawing of the visitor stays in this browser. index.html shows the same one.
+  const key = "geopen";
+  $("#own").onclick = () => edit(say[lang].own, "2d", (g) => {
+    try {
+      const old = localStorage.getItem(key);
+      if (old) g.load(old);
+    } catch { /* storage is off or holds something unreadable */ }
+    g.addEventListener("change", (e) => {
+      if (e.detail.dragging) return;
+      try { localStorage.setItem(key, g.save()); } catch { /* storage is off or full */ }
+    });
+  });
+
   function show() {
     document.documentElement.lang = lang;
     $("header p").textContent = say[lang].lead;
     $("#lang").textContent = say[lang].other;
+    $("#own").textContent = say[lang].own;
     $("dialog button").textContent = say[lang].close;
     $("main").replaceChildren(...examples.map((x) => {
       const figure = document.createElement("geo-pen");
       for (const [k, v] of Object.entries({ view: x[0], lang, toolbar: "off", panel: "off", controls: "off", grid: "off", axes: "off" })) figure.setAttribute(k, v);
       const [title, text] = lang === "vi" ? x.slice(5) : x.slice(3);
       const open = make("button", { textContent: say[lang].open });
-      open.onclick = () => {
-        const large = document.createElement("geo-pen");
-        large.setAttribute("view", x[0]);
-        large.setAttribute("lang", lang);
-        $("dialog span").textContent = title;
-        $("dialog geo-pen")?.remove();
-        $("dialog").append(large);
-        $("dialog").showModal();
-        large.ready.then(() => { large.load(figure.save()); large.fit(); });
-      };
+      open.onclick = () => edit(title, x[0], (g) => { g.load(figure.save()); g.fit(); });
       return make("article", {}, figure, make("h2", { textContent: title }), make("p", { textContent: text }), open);
     }));
     [...document.querySelectorAll("article geo-pen")].forEach((f, i) => fill(f, examples[i]));
