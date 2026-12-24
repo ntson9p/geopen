@@ -341,7 +341,7 @@ test("space: standard directions and perspective", async (t) => {
   await t.g((g) => (g.layout = "3d"));
   await t.el("[data-key=views]").click();
   await t.el(".pop .item").nth(1).click();
-  near(JSON.parse(await t.g((g) => g.save())).view3[1], Math.PI / 2, 1e-9);
+  await t.p.waitForFunction(() => Math.abs(JSON.parse(document.querySelector("geo-pen").save()).view3[1] - Math.PI / 2) < 1e-9);
   await t.el("[data-key=perspective]").click();
   eq(await t.g((g) => g.settings.perspective), true);
   eq(await t.el("[data-key=perspective]").getAttribute("aria-pressed"), "true");
@@ -438,4 +438,156 @@ test("reading a figure: no editing, sliders work, page scrolls", async (t) => {
   c = Circle(A, r)
   B = Point(c)
 </geo-pen><div style="height:3000px"></div>`,
+});
+
+test("polyline, attach, make free", async (t) => {
+  await t.tool("polyline");
+  for (const [x, y] of [[0, 0], [2, 0], [2, 2]]) await t.click(x, y);
+  await t.el(".hint button").click();
+  eq((await t.defs())["path1"], "Polyline(A, B, C)");
+  await t.run("c = Circle((-3,0), 1)");
+  await t.tool("attach");
+  await t.click(0, 0);
+  await t.click(-3, 1);
+  eq((await t.defs())["A"], "Point(c)");
+  near(await t.value("A"), [-2, 0, 0]);
+  await t.tool("move");
+  await t.click(-2, 0, 0, 0, { button: "right" });
+  await t.el(".pop .item", { hasText: "Make free" }).click();
+  eq((await t.defs())["A"], "(-2, 0)");
+  // The centre of a circle cannot sit on it.
+  await t.run("M = (4,3)\nd = Circle(M, 1)");
+  await t.tool("attach");
+  await t.click(4, 3);
+  await t.click(4, 4);
+  ok((await t.el(".toast").textContent()).includes("depend on itself"), "says why");
+});
+
+test("comparing objects", async (t) => {
+  await t.run(TRI + "\nD = Midpoint(A,C)\nE = Midpoint(B,C)\nf = Segment(D,E)\ng = Segment(A,B)");
+  await t.tool("relation");
+  await t.click(1, 1.5); // D is not a segment: chosen and dropped again
+  await t.click(1, 1.5);
+  await t.click(1.5, 1.5);
+  await t.click(3, 0);
+  const facts = await t.el(".facts").innerText();
+  ok(/Always:\s*parallel, ratio 1 : 2/.test(facts), facts);
+  ok(/Not:.*perpendicular/.test(facts), facts);
+  eq(await t.g((g) => g.relations(["f", "g"]).filter((r) => r.always).map((r) => r.key)), ["parallel", "ratio"]);
+  await t.tool("move");
+  ok(!(await t.el(".facts").isVisible()), "gone with the tool");
+});
+
+test("traces", async (t) => {
+  await t.run("A = (0,0)\nB = (2,0)\nM = Midpoint(A,B)");
+  await t.click(1, 0, 0, 0, { button: "right" });
+  await t.el(".pop .item", { hasText: "Leave a trace" }).click();
+  await t.drag([2, 0], [2, 4]);
+  const dots = () => t.g((g) => (g.svg().match(/fill-opacity="0.55"/g) ?? []).length);
+  ok((await dots()) >= 5, "marks");
+  await t.el("[data-key=menu]").click();
+  await t.el(".pop .item", { hasText: "Clear traces" }).click();
+  eq(await dots(), 0);
+});
+
+test("copy, cut, paste, duplicate", async (t) => {
+  await t.run("A = (0,0)\nB = (2,0)\nc = Circle(A,B)");
+  await t.click(0, 2);
+  await t.p.keyboard.press("Control+c");
+  await t.p.keyboard.press("Control+v");
+  eq((await t.names()).length, 6);
+  eq(await t.g((g) => g.objects[5].def), "Circle(C, D)");
+  await t.p.keyboard.press("Control+d"); // the copy is selected
+  eq((await t.names()).length, 9);
+  await t.p.keyboard.press("Control+x");
+  eq((await t.names()).length, 8, "only the circle goes");
+  await t.p.keyboard.press("Control+z");
+  eq((await t.names()).length, 9);
+  // Text in an input stays text.
+  await t.el(".cmd input").fill("Circle");
+  await t.p.keyboard.press("Control+a");
+  await t.p.keyboard.press("Control+c");
+  await t.el(".cmd input").fill("");
+  await t.p.keyboard.press("Control+v");
+  eq(await t.el(".cmd input").inputValue(), "Circle");
+}, { context: { permissions: ["clipboard-read", "clipboard-write"] } });
+
+test("step by step", async (t) => {
+  await t.run(TRI + "\nt1 = Polygon(A,B,C)\nk = Circle(A,B,C)");
+  await t.el("[data-key=menu]").click();
+  await t.el(".pop .item", { hasText: "Step by step" }).click();
+  eq(await t.el(".steps span").textContent(), "0 / 5");
+  const on = t.el(".steps [data-key=stepOn]");
+  for (let i = 0; i < 4; i++) await on.click();
+  eq(await t.el(".steps em").textContent(), "t1 = Polygon(A, B, C)");
+  eq(await t.g((g) => (g.svg().match(/<path/g) ?? []).length > 0 && !g.svg().includes("A3.") ), true);
+  eq(await t.el(".row.later").count(), 1);
+  await on.click();
+  ok(await on.isDisabled(), "at the end");
+  await t.el(".steps [data-key=stepFirst]").click();
+  eq(await t.g((g) => g.step), 0);
+  await t.el(".steps [data-key=play]").click();
+  await t.p.waitForFunction(() => document.querySelector("geo-pen").step >= 1);
+  // A new object ends the playing.
+  await t.run("Z = (5,5)");
+  eq(await t.g((g) => g.step), undefined);
+});
+
+test("net with its slider, plane from the front", async (t) => {
+  await t.g((g) => (g.layout = "3d"));
+  await t.run("q = Cube((0,0,0), (2,0,0))");
+  await t.tool("net");
+  await t.click(1, 1, 2, 1);
+  const o = await t.g((g) => g.objects.slice(-2));
+  eq(o[0].range, [0, 1, 0.01]);
+  eq(o[1].def, `Net(q, ${o[0].name})`);
+  await t.run("A = (1,0,0)\nB = (0,1,0)\nC = (0,0,1)\np = Plane(A,B,C)");
+  eq(await t.g((g) => g.face("p")), true);
+  const s = JSON.parse(await t.g((g) => g.save()));
+  near(s.view3.slice(0, 2), [Math.PI / 4, Math.asin(1 / Math.sqrt(3))], 1e-9);
+  await t.el("[data-key=views]").click();
+  await t.el(".pop .item", { hasText: "From above" }).click();
+  await t.p.waitForFunction(() => Math.abs(JSON.parse(document.querySelector("geo-pen").save()).view3[1] - Math.PI / 2) < 1e-9);
+});
+
+test("LaTeX", async (t) => {
+  await t.run(TRI + "\nk = Circle(A,B,C)\nα = Angle(B,A,C)");
+  const s = await t.g((g) => g.tikz());
+  ok(s.startsWith("% \\usepackage{tikz}\n\\begin{tikzpicture}") && s.trimEnd().endsWith("\\end{tikzpicture}"), s);
+  ok(s.includes("controls") && s.includes("{$A$}") && !/NaN|undefined/.test(s), s);
+});
+
+test("every text has a translation", async (t) => {
+  const missing = await t.p.evaluate(async () => {
+    const { LANGS } = await import("./geopen.js");
+    const all = Object.keys(LANGS.en.dict);
+    return Object.entries(LANGS).flatMap(([l, { dict }]) => all.filter((k) => !dict[k] || dict[k].split("|").length !== LANGS.en.dict[k].split("|").length).map((k) => l + ":" + k));
+  });
+  eq(missing, []);
+});
+
+test("every tool has an icon and a text", async (t) => {
+  const bad = await t.p.evaluate(async () => {
+    const { LANGS, TOOLBARS, ICONS } = await import("./geopen.js");
+    return Object.values(TOOLBARS).flat().flatMap((g) => g.tools).filter((n) => !LANGS.en.dict[n]?.includes("|") || !ICONS.includes(n));
+  });
+  eq(bad, []);
+  // Tools of the kernel that no toolbar offers
+  const lost = await t.p.evaluate(async () => {
+    const { TOOLBARS, toolNames } = await import("./geopen.js");
+    const all = new Set(Object.values(TOOLBARS).flat().flatMap((g) => g.tools));
+    return toolNames().filter((n) => !all.has(n));
+  });
+  eq(lost, []);
+});
+
+test("a toolbar of its own", async (t) => {
+  await t.g((g) => g.setAttribute("toolbar", "move | point | segment line bogus | circle"));
+  eq(await t.el("[data-group]").count(), 4);
+  await t.el("[data-tool=segment]").click();
+  eq(await t.el(".pop button").count(), 2);
+  await t.g((g) => (g.setAttribute("toolbar", "off")));
+  ok(!(await t.el(".top").isVisible()), "hidden");
+  await t.g((g) => (g.setAttribute("toolbar", "on")));
+  ok((await t.el("[data-group]").count()) > 8, "all of it");
 });

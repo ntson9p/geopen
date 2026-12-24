@@ -140,7 +140,7 @@ impl Figure {
         self.e.paste(view, s).map_err(text)
     }
     /// Makes a dependent point free.
-    pub fn free(&mut self, id: u32) -> Result<(), String> {
+    pub fn detach(&mut self, id: u32) -> Result<(), String> {
         self.e.free(id).map_err(text)
     }
     /// Yaw and pitch that show a flat object from the front.

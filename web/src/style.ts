@@ -108,7 +108,18 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
 .toast { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); background: var(--ink); color: var(--bg); border-radius: 8px; padding: 8px 14px; z-index: 9; pointer-events: none; max-width: 90%; }
 .fail { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px; color: var(--soft); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.sliders { position: absolute; left: 10px; bottom: 10px; display: grid; gap: 6px; max-width: min(280px, calc(100% - 70px)); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; opacity: .95; }
+.low { position: absolute; left: 10px; bottom: 10px; display: grid; gap: 6px; justify-items: start; max-width: calc(100% - 70px); pointer-events: none; }
+.low > * { pointer-events: auto; }
+.steps { display: flex; align-items: center; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 2px; max-width: 100%; opacity: .95; }
+.steps .b { width: 34px; height: 34px; } .steps .b svg { width: 20px; height: 20px; }
+.steps span { padding: 0 6px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.steps em { font-style: normal; color: var(--soft); padding-right: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.row.later { opacity: .4; }
+.facts { left: 10px; top: 52px; width: min(300px, calc(100% - 20px)); max-height: calc(100% - 110px); padding: 10px 14px; pointer-events: none; animation: none; z-index: 1; }
+.facts h3 { margin: 0 0 4px; font-size: 15px; } .facts p { margin: 4px 0; display: grid; grid-template-columns: 24px 1fr; } .facts b { font-weight: 600; }
+.facts .yes i { color: #1b7f3b; } .facts .now i { color: #a15c00; } .facts .no { color: var(--soft); } .facts i { font-style: normal; font-weight: 700; } .facts small { color: var(--soft); }
+:host(.dark) .facts .yes i { color: #7ddc98; } :host(.dark) .facts .now i { color: #ffc074; }
+.sliders { display: grid; gap: 6px; max-width: min(280px, 100%); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; opacity: .95; }
 .sliders:empty { display: none; }
 .sliders label { display: grid; grid-template-columns: minmax(64px, auto) 1fr; gap: 10px; align-items: center; } .sliders input { width: 100%; accent-color: var(--accent); min-height: 26px; }
 

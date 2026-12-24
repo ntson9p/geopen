@@ -53,8 +53,9 @@ export class Page {
   defs() {
     return this.g((g) => Object.fromEntries(g.objects.map((o) => [o.name, o.def])));
   }
-  el(sel) {
-    return this.p.locator(`geo-pen >> css=${sel}`);
+  el(sel, opt) {
+    const l = this.p.locator(`geo-pen >> css=${sel}`);
+    return opt ? l.filter(opt) : l;
   }
   /** Position on the page of a point of the drawing. */
   async at(x, y, z = 0, view = 0) {

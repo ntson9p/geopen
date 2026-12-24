@@ -30,6 +30,20 @@ export interface ObjectInfo {
   fixed: boolean;
   /** Marks on segments and angles that show equal sizes. */
   ticks: number;
+  /** Leaves marks behind when it moves. */
+  trace: boolean;
+}
+
+export interface Relation {
+  /** same, on, parallel, perpendicular, sameLine, coplanar, equalLength, equalRadius, concentric, tangent, center, inside, equalArea,
+   *  congruent, similar, equalVolume, equal, complementary, supplementary, collinear, concyclic, concurrent, ratio */
+  key: string;
+  /** The ratio, for example `1 : 2` */
+  detail: string;
+  /** Holds in the drawing as it is. */
+  now: boolean;
+  /** Holds in all random positions that were tried, which is strong evidence but not a proof. */
+  always: boolean;
 }
 
 export interface Settings {
@@ -43,7 +57,7 @@ export interface Settings {
   perspective: boolean;
 }
 
-export type Look = Partial<Pick<ObjectInfo, "color" | "fill" | "width" | "size" | "dash" | "visible" | "label" | "caption" | "fixed" | "ticks" | "range">>;
+export type Look = Partial<Pick<ObjectInfo, "color" | "fill" | "width" | "size" | "dash" | "visible" | "label" | "caption" | "fixed" | "ticks" | "trace" | "range">>;
 
 /** Thrown for commands that cannot be carried out. `message` is in the language of the figure. */
 export class GeoPenError extends Error {
@@ -53,8 +67,9 @@ export class GeoPenError extends Error {
 }
 
 /**
- * `<geo-pen>`. Attributes: `view` (2d, 3d, split), `readonly`, `toolbar`, `panel`, `controls`, `axes`, `grid` (`off` to hide),
- * `theme` (light, dark, auto), `lang` (en, vi), `src` (address of a saved drawing or of a text with commands).
+ * `<geo-pen>`. Attributes: `view` (2d, 3d, split), `readonly`, `toolbar` (`off`, or
+ * a list such as `move | point intersect | segment line | circle`), `panel`, `controls`, `axes`, `grid` (`off` to hide),
+ * `steps` (buttons that play the construction), `theme` (light, dark, auto), `lang` (en, vi), `src` (address of a saved drawing or of a text with commands).
  * Text inside the element is run as commands.
  *
  * Events: `ready`, `change` (`detail.dragging` is true while something moves), `error`.
@@ -81,10 +96,20 @@ export class GeoPen extends HTMLElement {
   clear(): void;
   fit(): void;
   /** Direction of the spatial view in degrees. */
-  look(yaw: number, pitch: number): void;
+  look(yaw: number, pitch: number, smooth?: boolean): void;
+  /** Shows a flat object of the spatial view from the front. */
+  face(name: string, smooth?: boolean): boolean;
+  /** What two to four objects have to do with each other. */
+  relations(names: readonly string[]): Relation[];
+  /** Number of steps of the construction. */
+  readonly steps: number;
+  /** The last step that is shown; `undefined` for the whole drawing. */
+  step: number | undefined;
   save(): string;
   load(data: string | object): void;
   svg(view?: "2d" | "3d"): string;
+  /** The drawing for LaTeX documents that use the package `tikz`. */
+  tikz(view?: "2d" | "3d"): string;
   png(options?: { view?: "2d" | "3d"; scale?: number }): Promise<Blob>;
   /** HTML that shows this drawing on another page. */
   embedCode(): string;
@@ -93,7 +118,13 @@ export class GeoPen extends HTMLElement {
 /** Address of `geopen.wasm`, if it is not next to the script. Call it before the first figure appears. */
 export function setWasmUrl(url: string | URL): void;
 export function splitCommands(text: string): string[];
+/** Texts of the interface. Add a language with `LANGS.fr = { name: "Français", dict: { … } }` before the first figure appears. */
 export const LANGS: Record<string, { name: string; dict: Record<string, string> }>;
+/** Names of all icons, tools and commands (with the kinds of their arguments), and the standard toolbars. */
+export const ICONS: string[];
+export function toolNames(): string[];
+export function commandForms(): string[];
+export const TOOLBARS: Record<"2d" | "3d", { id: string; tools: string[] }[]>;
 
 declare global {
   interface HTMLElementTagNameMap {

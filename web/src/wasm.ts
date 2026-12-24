@@ -40,4 +40,4 @@ export function restart(): void {
 }
 
 export const commandForms = (): string[] => commands();
-export const toolIds = (): string[] => tools();
+export const toolNames = (): string[] => tools();
