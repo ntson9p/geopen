@@ -68,7 +68,7 @@ export class Page {
     if (engine === "firefox" || process.env.PATIENT) await patient(p);
     const t = new Page();
     Object.assign(t, { c, p, server, errors: [] });
-    p.on("console", (m) => m.type() === "error" && t.errors.push(m.text()));
+    p.on("console", (m) => m.type() === "error" && !m.text().includes("favicon") && t.errors.push(m.text()));
     p.on("pageerror", (e) => t.errors.push(e.stack ?? String(e)));
     server.pages = { "/test.html": html ?? `<!doctype html><meta name="viewport" content="width=device-width"><style>body{margin:0}geo-pen{height:100vh}</style><script type="module" src="geopen.js"></script><geo-pen lang="en"></geo-pen>` };
     server.extra = headers ?? (() => ({}));
@@ -136,12 +136,15 @@ export class Page {
 
 export async function main(only) {
   const list = tests.filter((t) => (!only || t.name.includes(only)) && (!t.opt.engine || t.opt.engine === engine));
-  const browser = await launch();
+  // Firefox mixes up the mouse of pages that are open at the same time in one browser.
+  const alone = engine === "firefox";
+  const shared = alone ? undefined : await launch();
   let failed = 0;
   let next = 0;
   const started = Date.now();
   const worker = async () => {
     const http = await serve(0, (path) => server.extra?.(path) ?? {}, undefined, (path) => server.pages?.[path]);
+    const browser = shared ?? (await launch());
     const server = { http, base: `http://localhost:${http.address().port}/` };
     while (next < list.length) {
       const t = list[next++];
@@ -160,9 +163,10 @@ export async function main(only) {
       await page?.c.close();
     }
     http.close();
+    if (alone) await browser.close();
   };
   await Promise.all(Array.from({ length: 4 }, worker));
-  await browser.close();
+  await shared?.close();
   console.log(`${list.length - failed} of ${list.length} passed in ${((Date.now() - started) / 1000).toFixed(1)} s (${engine})`);
   process.exit(failed ? 1 : 0);
 }

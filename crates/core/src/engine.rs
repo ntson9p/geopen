@@ -1374,6 +1374,10 @@ impl Engine {
 
     pub fn pointer_up(&mut self, view: ViewNo, x: f64, y: f64, m: Mods) {
         let s = [x, y];
+        if s != self.last && !matches!(self.drag, Drag::None) {
+            // Browsers may leave out the last movement before the button comes up.
+            self.pointer_move(view, x, y, true, m);
+        }
         let drag = std::mem::replace(&mut self.drag, Drag::None);
         self.preview = None;
         if !self.moved {
@@ -1861,6 +1865,15 @@ mod tests {
         let mut f = Engine::new();
         f.load(&file).unwrap();
         assert_eq!(end(&f), 12.0);
+    }
+
+    #[test]
+    fn a_drag_ends_where_the_button_comes_up() {
+        let mut r = Rig::new(&["A = (1,1)"]);
+        let (a, b) = (r.screen(0, v3(1.0, 1.0, 0.0)), r.screen(0, v3(3.0, 2.0, 0.0)));
+        r.0.pointer_down(0, a[0], a[1], button::PRIMARY, Mods::default());
+        r.0.pointer_up(0, b[0], b[1], Mods::default());
+        assert_eq!(r.point("A"), v3(3.0, 2.0, 0.0));
     }
 
     #[test]
