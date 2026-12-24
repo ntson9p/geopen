@@ -1700,9 +1700,18 @@ fn corners(d: &mut Doc, ids: &[Id]) {
             d.set_style(t, |s| s.range = if s.range == [-5.0, 5.0, 0.1] { [0.0, 1.0, 0.01] } else { s.range });
             continue;
         }
+        if n.op == Op::Half {
+            // The parts take the place of the whole and are told apart by their colours.
+            let whole = n.args.iter().find_map(|a| if let Expr::Ref(k) = a { Some(*k).filter(|&k| d.get(k).is_some_and(|k| k.kind == Kind::Solid)) } else { None });
+            whole.into_iter().for_each(|k| d.set_style(k, |s| s.visible = false));
+            if ids.len() == 2 && id == ids[1] {
+                d.set_style(id, |s| s.color = ORANGE);
+            }
+            continue;
+        }
         let first = match n.op {
-            Op::Cube | Op::Tetra | Op::Octa | Op::RegPoly | Op::RegPolyIn => 2,
-            Op::Prism | Op::PrismH | Op::Pyramid | Op::PyramidH => {
+            Op::Cube | Op::Tetra | Op::Octa | Op::Dodeca | Op::Icosa | Op::RegPoly | Op::RegPolyIn => 2,
+            Op::Prism | Op::PrismH | Op::Pyramid | Op::PyramidH | Op::Frustum => {
                 match n.args[0].eval(d) {
                     Value::Polygon(p) => p.len() + usize::from(n.op == Op::Pyramid),
                     _ => continue,
@@ -1723,7 +1732,7 @@ fn corners(d: &mut Doc, ids: &[Id]) {
         };
         // Corners above A, B, C are called A', B', C'.
         let base: Vec<String> = match (n.op, n.args.first()) {
-            (Op::Prism | Op::PrismH, Some(Expr::Ref(p))) => d
+            (Op::Prism | Op::PrismH | Op::Frustum, Some(Expr::Ref(p))) => d
                 .get(*p)
                 .filter(|p| p.op == Op::Polygon)
                 .map(|p| p.args.iter().map(|a| a.show(d)).collect())

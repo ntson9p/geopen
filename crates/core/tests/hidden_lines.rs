@@ -113,7 +113,7 @@ fn agrees_with_walking_to_the_viewer() {
     let mut r = Rng(0x1234_5678_9abc_def1);
     let mut curves = (0, 0);
     let (mut compared, mut hidden, mut skipped) = (0, 0, 0);
-    for round in 0..400 {
+    for round in 0..600 {
         // One to three random bodies
         let mut d = Doc::new();
         let mut lines: Vec<Line> = vec![];
@@ -126,7 +126,7 @@ fn agrees_with_walking_to_the_viewer() {
             let (a, b, c, t) = (p(3.0), p(3.0), p(3.0), p(4.0));
             let (z, h) = (p(1.0), r.at(0.5, 4.0));
             let k = r.at(0.4, 2.0);
-            let cmd = match (r.next() * 9.0) as u32 {
+            let cmd = match (r.next() * 13.0) as u32 {
                 0 => format!("Tetrahedron({a},{b})"),
                 1 => format!("Cube({a},{b})"),
                 2 => format!("Pyramid(Polygon({a},{b},{c}),{t})"),
@@ -136,14 +136,18 @@ fn agrees_with_walking_to_the_viewer() {
                 6 => format!("Polygon({a},{b},{c})"),
                 // An arrow head as base: not convex
                 7 => format!("Prism(Polygon((0,0),(3,-2),(1,0),(3,2)),{h})"),
-                _ => format!("Octahedron({z},{b})"),
+                8 => format!("Octahedron({z},{b})"),
+                9 => format!("Dodecahedron({z},{b})"),
+                10 => format!("Icosahedron({z},{b})"),
+                11 => format!("Frustum(Polygon({a},{b},{c}),{t},{:.3})", 0.2 + 0.15 * k),
+                _ => format!("Cut(Icosahedron({z},{b}),Plane({a},{c},{t}))"),
             };
             let Ok(ids) = d.define(&cmd) else { continue };
             let v = d.value(ids[0]).clone();
             match &v {
                 Value::Solid(s @ Solid::Poly { verts, .. }) => {
-                    lines.extend(s.edges().iter().map(|&(a, b)| {
-                        let (a, b) = (verts[a as usize], verts[b as usize]);
+                    // A plane that divides a body can leave edges that are shorter than a pixel.
+                    lines.extend(s.edges().iter().map(|&(a, b)| (verts[a as usize], verts[b as usize])).filter(|(a, b)| a.dist(*b) > 0.01).map(|(a, b)| {
                         Line { p: a, d: b - a, ext: Extent::Segment }
                     }));
                 }

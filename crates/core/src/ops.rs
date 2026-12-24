@@ -116,16 +116,16 @@ macro_rules! ops {
 
 ops! {
     Free, Expr, AxisX, AxisY, AxisZ, PlaneXY,
-    PointOn, PointIn, Midpoint, MidpointS, Center, Centroid, Centroid3, Intersect, Vertex, Focus, Closest,
+    PointOn, PointIn, Midpoint, MidpointS, Center, Centroid, Centroid3, Intersect, Vertex, VertexC, Focus, Closest,
     Circumcenter, Incenter, Orthocenter,
     Segment, Line, Ray, Vector, VectorOf, Parallel, LineDir, Perp, PerpToPlane, PerpBisector, PerpBisectorS,
-    Bisector, Bisector2, Tangent, TangentPar, TangentCC, Polar, Edge, CommonPerp,
+    Bisector, Bisector2, Tangent, TangentPar, TangentCC, Polar, Edge, CommonPerp, ConicAxis, Asymptote, Directrix,
     Plane3, PlanePL, PlaneLL, PlaneParallel, PlaneOf, PlanePerp, PlaneMid, PlaneMidS,
-    CircleP, CircleR, CircleS, Circle3, CircleAxis, CircleDir, Semicircle, Arc, Arc3, Sector, Sector3, Incircle,
+    CircleP, CircleR, CircleS, Circle3, CircleAxis, CircleDir, Semicircle, Arc, Arc3, Sector, Sector3, Incircle, Excircle,
     Ellipse, Hyperbola, Parabola, Conic5,
     Polygon, RegPoly, RegPolyIn, Face,
     CutPP, CutPS, CutSS, Section, SectionSphere,
-    Prism, PrismH, Pyramid, PyramidH, Cube, Tetra, Octa, Cone, ConeH, ConeR, Cylinder, CylinderH, CylinderR,
+    Prism, PrismH, Pyramid, PyramidH, Frustum, Half, Cube, Tetra, Octa, Dodeca, Icosa, Cone, ConeH, ConeR, Cylinder, CylinderH, CylinderR,
     SphereP, SphereR, Sphere4, Circumsphere, Insphere,
     If, Dot, Cross, Distance, Length, Perimeter, Area, Volume, Slope, Radius, Angle3, Reflex3, AngleLL, AngleVV, AngleLF, AngleFF,
     MirrorL, MirrorP, MirrorPl, Invert, Rotate, RotateAxis, Translate, Translate2, Dilate,
@@ -185,6 +185,7 @@ pub static CMDS: &[Cmd] = cmds! {
     "Net" Net(Solid, N) Curve;
     "Vertex" Vertex(G, N) Point multi;
     "Vertex" Vertex(Solid, N) Point multi;
+    "Vertex" VertexC(C, N) Point multi;
     "Focus" Focus(C, N) Point multi;
     "ClosestPoint" Closest(Path, P) Point;
     "Projection" Closest(P, Path) Point;
@@ -208,6 +209,9 @@ pub static CMDS: &[Cmd] = cmds! {
     "Tangent" TangentPar(L, C, N) Line multi;
     "Tangent" TangentCC(C, C, N) Line multi;
     "Polar" Polar(P, C) Line;
+    "Axis" ConicAxis(C, N) Line multi;
+    "Asymptote" Asymptote(C, N) Line multi;
+    "Directrix" Directrix(C, N) Line multi;
     "Edge" Edge(Solid, N) Segment multi;
     "Side" Edge(G, N) Segment multi;
     "Edge" Edge(G, N) Segment multi;
@@ -234,6 +238,7 @@ pub static CMDS: &[Cmd] = cmds! {
     "Sector" Sector(P, P, P) Arc;
     "CircumcircularSector" Sector3(P, P, P) Arc;
     "Incircle" Incircle(P, P, P) Circle;
+    "Excircle" Excircle(P, P, P) Circle;
     "Ellipse" Ellipse(P, P, P) Conic;
     "Hyperbola" Hyperbola(P, P, P) Conic;
     "Parabola" Parabola(P, L) Conic;
@@ -245,9 +250,14 @@ pub static CMDS: &[Cmd] = cmds! {
     "Prism" PrismH(G, N) Solid;
     "Pyramid" Pyramid(G, P) Solid;
     "Pyramid" PyramidH(G, N) Solid;
+    "Frustum" Frustum(G, P, N) Solid;
+    "Cut" Half(Solid, F, N) Solid multi;
+    "Cut" Half(F, Solid, N) Solid multi;
     "Cube" Cube(P, P) Solid;
     "Tetrahedron" Tetra(P, P) Solid;
     "Octahedron" Octa(P, P) Solid;
+    "Dodecahedron" Dodeca(P, P) Solid;
+    "Icosahedron" Icosa(P, P) Solid;
     "Cone" Cone(C, P) Solid;
     "Cone" ConeH(C, N) Solid;
     "Cone" ConeR(P, P, N) Solid;
@@ -608,12 +618,17 @@ fn reg_poly(a: V3, b: V3, n: f64, up: V3) -> Option<Value> {
 }
 
 fn prism(base: &[V3], h: V3) -> Option<Value> {
+    tower(base, base.iter().map(|&p| p + h).collect(), h)
+}
+
+/// Joins a polygon with a similar one that lies in the direction `h`.
+fn tower(base: &[V3], top: Vec<V3>, h: V3) -> Option<Value> {
     let n = base.len() as u32;
     let up = polygon_plane(base)?.n;
     if h.dot(up).abs() <= 1e-10 * h.len() || h.len() == 0.0 {
         return None;
     }
-    let verts = base.iter().copied().chain(base.iter().map(|&p| p + h)).collect();
+    let verts = base.iter().copied().chain(top).collect();
     let mut faces: Vec<Vec<u32>> = vec![(0..n).rev().collect(), (n..2 * n).collect()];
     faces.extend((0..n).map(|i| {
         let j = (i + 1) % n;
@@ -640,6 +655,108 @@ fn pyramid(base: &[V3], apex: V3) -> Option<Value> {
     Some(Value::Solid(Solid::Poly { verts, faces }))
 }
 
+/// Corners over the edge from (0, 0, 0) to (1, 0, 0) with the first face on the ground, and faces.
+type Regular = (&'static [[f64; 3]], &'static [&'static [u32]]);
+
+/// 20 triangles
+const ICOSA: Regular = (&[
+    [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 0.8660254037844386, 0.0], [0.5, -0.6454972243679028, 0.5773502691896257],
+    [1.3090169943749475, 0.7557613140761708, 0.5773502691896257], [-0.30901699437494745, 0.7557613140761708, 0.5773502691896257],
+    [-0.30901699437494745, -0.17841104488654497, 0.9341723589627157], [1.3090169943749475, -0.17841104488654497, 0.9341723589627157],
+    [0.5, 1.2228474935575286, 0.9341723589627157], [0.5, -0.28867513459481287, 1.5115226281523415], [1.0, 0.5773502691896257, 1.5115226281523415],
+    [0.0, 0.5773502691896257, 1.5115226281523415],
+], &[
+    &[0, 2, 1], &[0, 1, 3], &[0, 3, 6], &[0, 5, 2], &[0, 6, 5], &[1, 2, 4], &[1, 4, 7], &[1, 7, 3], &[2, 5, 8], &[2, 8, 4], &[3, 7, 9], &[3, 9, 6],
+    &[4, 8, 10], &[4, 10, 7], &[5, 6, 11], &[5, 11, 8], &[6, 9, 11], &[7, 10, 9], &[8, 11, 10], &[9, 10, 11],
+]);
+
+/// 12 pentagons
+const DODECA: Regular = (&[
+    [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.3090169943749475, 0.9510565162951535, 0.0], [0.5, 1.5388417685876268, 0.0],
+    [-0.30901699437494745, 0.9510565162951535, 0.0], [-0.30901699437494745, -0.42532540417601994, 0.8506508083520399],
+    [1.3090169943749475, -0.42532540417601994, 0.8506508083520399], [1.8090169943749475, 1.1135163644116068, 0.8506508083520399],
+    [0.5, 2.0645728807067605, 0.8506508083520399], [-0.8090169943749475, 1.1135163644116068, 0.8506508083520399],
+    [0.5, -0.6881909602355868, 1.3763819204711736], [1.8090169943749475, 0.2628655560595668, 1.3763819204711736],
+    [1.3090169943749475, 1.8017073246471935, 1.3763819204711736], [-0.30901699437494745, 1.8017073246471935, 1.3763819204711736],
+    [-0.8090169943749475, 0.2628655560595668, 1.3763819204711736], [0.5, -0.16245984811645317, 2.2270327288232137],
+    [1.3090169943749475, 0.42532540417601994, 2.2270327288232137], [1.0, 1.3763819204711736, 2.2270327288232137],
+    [0.0, 1.3763819204711736, 2.2270327288232137], [-0.30901699437494745, 0.42532540417601994, 2.2270327288232137],
+], &[
+    &[0, 4, 3, 2, 1], &[0, 1, 6, 10, 5], &[0, 5, 14, 9, 4], &[1, 2, 7, 11, 6], &[2, 3, 8, 12, 7], &[3, 4, 9, 13, 8], &[5, 10, 15, 19, 14],
+    &[6, 11, 16, 15, 10], &[7, 12, 17, 16, 11], &[8, 13, 18, 17, 12], &[9, 14, 19, 18, 13], &[15, 16, 17, 18, 19],
+]);
+
+fn regular((verts, faces): Regular, a: V3, b: V3) -> Option<Value> {
+    let d = distinct(a, b)?;
+    let up = up_from(d);
+    let (w, h) = (up.cross(d), up * d.len());
+    let verts = verts.iter().map(|p| a + d * p[0] + w * p[1] + h * p[2]).collect();
+    Some(Value::Solid(Solid::Poly { verts, faces: faces.iter().map(|f| f.to_vec()).collect() }))
+}
+
+/// The part of a body on the side of a plane that `side` tells. The cut has to be in one piece.
+fn half(s: &Solid, pl: &Plane, side: f64) -> Option<Value> {
+    /// A corner twice, or the ends of the edge that is cut
+    type Key = (u32, u32);
+    let Solid::Poly { verts, faces } = s else { return None };
+    let size = verts.iter().map(|p| p.dist(verts[0])).fold(0.0, f64::max);
+    let d = |i: u32| {
+        let p = verts[i as usize];
+        let x = pl.dist(p) * side;
+        if x.abs() <= 1e-9 * (size + p.mag()) { 0.0 } else { x }
+    };
+    let all = || 0..verts.len() as u32;
+    if all().all(|i| d(i) >= 0.0) {
+        return all().any(|i| d(i) > 0.0).then(|| Value::Solid(s.clone()));
+    }
+    let mut parts: Vec<Vec<Key>> = vec![];
+    // Sides of the new face, against the direction of the old faces
+    let mut rim: Vec<(Key, Key)> = vec![];
+    for f in faces.iter().filter(|f| f.iter().any(|&i| d(i) > 0.0)) {
+        let mut g: Vec<Key> = vec![];
+        for (k, &a) in f.iter().enumerate() {
+            let b = f[(k + 1) % f.len()];
+            if d(a) >= 0.0 {
+                g.push((a, a));
+            }
+            if d(a) * d(b) < 0.0 {
+                g.push((a.min(b), a.max(b)));
+            }
+        }
+        let on: Vec<usize> = (0..g.len()).filter(|&k| g[k].0 != g[k].1 || d(g[k].0) == 0.0).collect();
+        match on[..] {
+            [] | [_] => {}
+            [i, j] if j == i + 1 => rim.push((g[j], g[i])),
+            [0, j] if j == g.len() - 1 => rim.push((g[0], g[j])),
+            _ => return None,
+        }
+        parts.push(g);
+    }
+    let mut cap = vec![rim.first()?.0];
+    while cap.len() <= rim.len() {
+        let mut to = rim.iter().filter(|r| r.0 == cap[cap.len() - 1]);
+        match (to.next(), to.next()) {
+            (Some(r), None) if r.1 == cap[0] => break,
+            (Some(r), None) => cap.push(r.1),
+            _ => return None,
+        }
+    }
+    if cap.len() != rim.len() || cap.len() < 3 {
+        return None;
+    }
+    parts.push(cap);
+    // Old corners first, then the new ones
+    let mut keys: Vec<Key> = parts.iter().flatten().copied().collect();
+    keys.sort_unstable_by_key(|k| (k.0 != k.1, *k));
+    keys.dedup();
+    let faces = parts.iter().map(|f| f.iter().filter_map(|k| Some(keys.iter().position(|q| q == k)? as u32)).collect()).collect();
+    let verts = keys
+        .iter()
+        .map(|&(a, b)| if a == b { verts[a as usize] } else { verts[a as usize].lerp(verts[b as usize], d(a) / (d(a) - d(b))) })
+        .collect();
+    Some(Value::Solid(Solid::Poly { verts, faces }))
+}
+
 fn centroid(p: &[V3]) -> Option<V3> {
     let n = newell(p);
     let nn = n.dot(n);
@@ -662,6 +779,22 @@ fn incenter(a: V3, b: V3, c: V3) -> Option<(V3, f64)> {
         return None;
     }
     Some(((a * x + b * y + c * z) * (1.0 / s), 2.0 * area / s))
+}
+
+/// Circle that touches the side opposite of `a` and the other two sides extended
+fn excircle(a: V3, b: V3, c: V3) -> Option<(V3, f64)> {
+    let (x, y, z) = (b.dist(c), c.dist(a), a.dist(b));
+    let (area, s) = (0.5 * (b - a).cross(c - a).len(), y + z - x);
+    if area <= 1e-10 * (x + y + z).powi(2) {
+        return None;
+    }
+    Some(((b * y + c * z - a * x) * (1.0 / s), 2.0 * area / s))
+}
+
+/// Direction and length of the longer half axis of an ellipse, or of the one through the foci, then of the other one.
+fn half_axes(c: &Conic) -> [(V3, f64); 2] {
+    let (p, q) = ((c.u, c.a), (c.v, c.b));
+    if c.kind == ConicKind::Ellipse && c.b > c.a { [q, p] } else { [p, q] }
 }
 
 fn arc(center: V3, a: V3, b: V3, n: V3, sector: bool) -> Option<Value> {
@@ -769,6 +902,13 @@ pub fn count(op: Op, a: &[Value]) -> usize {
             _ => 0,
         },
         Op::Focus => conic(&a[0]).map_or(0, |c| if c.kind == ConicKind::Parabola || c.is_circle() { 1 } else { 2 }),
+        Op::VertexC => conic(&a[0]).map_or(0, |c| match c.kind {
+            _ if c.is_circle() => 0,
+            ConicKind::Ellipse => 4,
+            ConicKind::Hyperbola => 2,
+            ConicKind::Parabola => 1,
+        }),
+        Op::ConicAxis | Op::Directrix => conic(&a[0]).map_or(0, |c| if c.kind == ConicKind::Parabola { 1 } else { 2 }),
         Op::TangentCC => 4,
         _ => 2,
     }
@@ -835,6 +975,41 @@ fn compute(op: Op, a: &[Value], st: [f64; 3]) -> Option<Value> {
         Op::Focus => {
             let (x, y) = c(0)?.foci();
             pt(slot(&[x, y], n(1)?)?)
+        }
+        Op::VertexC => {
+            let c = c(0)?;
+            let [(u, a), (v, b)] = half_axes(c);
+            let all = match c.kind {
+                _ if c.is_circle() => vec![],
+                ConicKind::Ellipse => vec![c.c - u * a, c.c + u * a, c.c - v * b, c.c + v * b],
+                ConicKind::Hyperbola => vec![c.c - u * a, c.c + u * a],
+                ConicKind::Parabola => vec![c.c],
+            };
+            pt(slot(&all, n(1)?)?)
+        }
+        Op::ConicAxis => {
+            let c = c(0)?;
+            let k = if c.kind == ConicKind::Parabola { 1 } else { 2 };
+            if c.is_circle() {
+                return None;
+            }
+            full(c.c, slot(&half_axes(c)[..k], n(1)?)?.0)
+        }
+        Op::Asymptote => {
+            let c = c(0)?;
+            let d = slot(&[c.u * c.a - c.v * c.b, c.u * c.a + c.v * c.b], n(1)?)?;
+            if c.kind == ConicKind::Hyperbola { full(c.c, d) } else { None }
+        }
+        Op::Directrix => {
+            let c = c(0)?;
+            let [(u, a), (v, b)] = half_axes(c);
+            let all = match c.kind {
+                ConicKind::Parabola => vec![-a],
+                _ if c.is_circle() => vec![],
+                ConicKind::Ellipse => vec![-a * a / ((a - b) * (a + b)).sqrt(), a * a / ((a - b) * (a + b)).sqrt()],
+                ConicKind::Hyperbola => vec![-a * a / hypot(a, b), a * a / hypot(a, b)],
+            };
+            full(c.c + u * slot(&all, n(1)?)?, v)
         }
         Op::Closest => {
             let (x, q) = match (v(0)?, v(1)?) {
@@ -984,6 +1159,10 @@ fn compute(op: Op, a: &[Value], st: [f64; 3]) -> Option<Value> {
             let (o, r) = incenter(p(0)?, p(1)?, p(2)?)?;
             Some(Value::Conic(Conic::circle(o, r, normal3(p(0)?, p(1)?, p(2)?))))
         }
+        Op::Excircle => {
+            let (o, r) = excircle(p(0)?, p(1)?, p(2)?)?;
+            Some(Value::Conic(Conic::circle(o, r, normal3(p(0)?, p(1)?, p(2)?))))
+        }
         Op::Ellipse | Op::Hyperbola => {
             let (x, y, q) = (p(0)?, p(1)?, p(2)?);
             let (r, s, e) = (q.dist(x), q.dist(y), x.dist(y) / 2.0);
@@ -1063,6 +1242,17 @@ fn compute(op: Op, a: &[Value], st: [f64; 3]) -> Option<Value> {
         Op::PrismH => prism(g(0)?, polygon_plane(g(0)?)?.n * n(1)?),
         Op::Pyramid => pyramid(g(0)?, p(1)?),
         Op::PyramidH => pyramid(g(0)?, centroid(g(0)?)? + polygon_plane(g(0)?)?.n * n(1)?),
+        Op::Frustum => {
+            let (base, apex, k) = (g(0)?, p(1)?, n(2)?);
+            let top = base.iter().map(|q| q.lerp(apex, k)).collect();
+            (k > 1e-9 && k < 1.0 - 1e-9).then(|| tower(base, top, apex - base[0]))?
+        }
+        Op::Half => {
+            let (k, pl) = if let Value::Solid(k) = v(0)? { (k, f(1)?) } else { (s(1)?, f(0)?) };
+            half(k, &pl, slot(&[1.0, -1.0], n(2)?)?)
+        }
+        Op::Dodeca => regular(DODECA, p(0)?, p(1)?),
+        Op::Icosa => regular(ICOSA, p(0)?, p(1)?),
         Op::Cube => {
             let d = distinct(p(0)?, p(1)?)?;
             let up = up_from(d);

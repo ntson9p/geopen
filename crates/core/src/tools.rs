@@ -116,6 +116,7 @@ pub static TOOLS: &[Tool] = tools! {
     "sector" Form { (P, P, P) => "Sector($1, $2, $3)"; }
     "sector3" Form { (P, P, P) => "CircumcircularSector($1, $2, $3)"; }
     "incircle" Form { (P, P, P) => "Incircle($1, $2, $3)"; }
+    "excircle" Form { (P, P, P) => "Excircle($1, $2, $3)"; }
     "circleAxis" Form { (L, P) => "Circle($1, $2)"; }
     "circleDirection" Form = "2" { (P, L, N) => "Circle($1, $3, $2)"; [space] (P, F, N) => "Circle($1, $3, $2)"; }
 
@@ -178,6 +179,10 @@ pub static TOOLS: &[Tool] = tools! {
     "tetrahedron" Form { (P, P) => "Tetrahedron($1, $2)"; }
     "cube" Form { (P, P) => "Cube($1, $2)"; }
     "octahedron" Form { (P, P) => "Octahedron($1, $2)"; }
+    "dodecahedron" Form { (P, P) => "Dodecahedron($1, $2)"; }
+    "icosahedron" Form { (P, P) => "Icosahedron($1, $2)"; }
+    "frustum" Form = "0.5" ^1 { [space] (G, P, N) => "Frustum($1, $2, $3)"; }
+    "cut" Form !yes { [space] (Solid, F) => "Cut($1, $2)"; }
     "sphere" Form { (P, P) => "Sphere($1, $2)"; }
     "sphereRadius" Form = "2" { (P, N) => "Sphere($1, $2)"; }
     "circumsphere" Form !yes { [space] (Solid) => "Circumsphere($1)"; }

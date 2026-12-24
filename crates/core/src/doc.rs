@@ -164,7 +164,7 @@ const DARK: u32 = 0x37474f;
 const GREEN: u32 = 0x2e7d32;
 const RED: u32 = 0xc62828;
 const PURPLE: u32 = 0x6a1b9a;
-const ORANGE: u32 = 0xb35c00;
+pub const ORANGE: u32 = 0xb35c00;
 
 pub fn default_style(op: Op, kind: Kind) -> Style {
     let movable = matches!(op, Op::Free | Op::PointOn | Op::PointIn);
@@ -550,6 +550,10 @@ impl Doc {
                 Op::Cube => &["cube"],
                 Op::Tetra => &["tetra"],
                 Op::Octa => &["octa"],
+                Op::Dodeca => &["dodeca"],
+                Op::Icosa => &["icosa"],
+                Op::Frustum => &["frustum"],
+                Op::Half => &["part"],
                 Op::Cone | Op::ConeH | Op::ConeR => &["cone"],
                 Op::Cylinder | Op::CylinderH | Op::CylinderR => &["cylinder"],
                 _ => &["solid"],

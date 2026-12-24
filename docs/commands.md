@@ -45,7 +45,7 @@ plane it lies in, and a segment, ray or vector mostly for a line.
 | `Centroid(t)`, `Centroid(A, B, C)` | Centre of gravity |
 | `Circumcenter(A, B, C)`, `Incenter(A, B, C)`, `Orthocenter(A, B, C)` | Centres of a triangle |
 | `ClosestPoint(c, A)`, `Projection(A, f)` | Point of an object that is closest to a point, foot of the perpendicular |
-| `Vertex(t)`, `Vertex(k, 1)` | Corners of a polygon or solid |
+| `Vertex(t)`, `Vertex(k, 1)`, `Vertex(Ellipse(A, B, C))` | Corners of a polygon or solid, vertices of a conic |
 | `Focus(c)` | Foci of a conic |
 
 ## Lines
@@ -61,6 +61,7 @@ plane it lies in, and a segment, ray or vector mostly for a line.
 | `AngleBisector(A, B, C)`, `AngleBisector(f, g)` | Bisector of the angle at `B`, both bisectors of two lines |
 | `Tangent(A, c)`, `Tangent(f, c)`, `Tangent(c, d)` | Tangents through a point, parallel to a line, common to two circles |
 | `Polar(A, c)` | Polar line of a point |
+| `Axis(Ellipse(A, B, C))`, `Asymptote(Hyperbola(A, B, C))`, `Directrix(Parabola(A, f))` | Lines that belong to a conic; the first axis is the longer one or the one through the foci |
 | `Side(t)`, `Edge(k, 1)` | Sides of a polygon, edges of a solid |
 | `Polyline(A, B, C, D)` | Open path; ends at its start if the first point is repeated |
 
@@ -72,7 +73,7 @@ plane it lies in, and a segment, ray or vector mostly for a line.
 | `Circle(A, B, C)` | Circle through three points |
 | `Circle(f, B)` | Circle around an axis through a point |
 | `Circle(A, 3, p)`, `Circle(A, 3, f)` | Circle in space, parallel to a plane or perpendicular to a direction |
-| `Incircle(A, B, C)` | Inscribed circle |
+| `Incircle(A, B, C)`, `Excircle(A, B, C)` | Inscribed circle, circle that touches the side opposite of `A` from outside |
 | `Semicircle(A, B)`, `Arc(A, B, C)`, `Sector(A, B, C)` | Half circle; arc or sector with centre `A` from `B` to the ray through `C` |
 | `CircumcircularArc(A, B, C)`, `CircumcircularSector(A, B, C)` | Arc or sector through three points |
 | `Ellipse(A, B, C)`, `Hyperbola(A, B, C)` | Two foci and a point |
@@ -90,7 +91,9 @@ plane it lies in, and a segment, ray or vector mostly for a line.
 | `PerpendicularPlane(A, f)`, `PerpendicularPlane(A, u)` | Plane perpendicular to a line or vector |
 | `PlaneBisector(A, B)`, `PlaneBisector(s)` | Plane of equal distance to two points |
 | `Pyramid(t, D)`, `Pyramid(t, 3)`, `Prism(t, D)`, `Prism(t, 3)` | Solid over a polygon with an apex, a first top corner, or a height |
-| `Cube(A, B)`, `Tetrahedron(A, B)`, `Octahedron(A, B)` | Regular solids over an edge |
+| `Frustum(t, D, 0.5)` | Pyramid without its top: cut parallel to the base at this part of the way to the apex |
+| `Cube(A, B)`, `Tetrahedron(A, B)`, `Octahedron(A, B)`, `Dodecahedron(A, B)`, `Icosahedron(A, B)` | The five regular solids over an edge |
+| `Cut(k, p)`, `Cut(k, p, 1)` | The two parts into which a plane divides a solid with flat faces; the solid itself is hidden |
 | `Cone(A, D, 2)`, `Cone(c, D)`, `Cone(c, 3)` | Centre of the base, apex and radius; circle and apex; circle and height |
 | `Cylinder(A, D, 2)`, `Cylinder(c, D)`, `Cylinder(c, 3)` | The same for cylinders |
 | `Sphere(A, B)`, `Sphere(A, 2)`, `Sphere(A, B, C, D)` | Centre and point, centre and radius, four points |
