@@ -157,6 +157,12 @@ test("frame with messages", async (t) => {
   eq(r, [["A", "r"], [2, 3, 0], "unknown", true, 7]);
 }, { html: `<!doctype html><iframe sandbox="allow-scripts" src="embed.html?lang=en&view=2d" style="width:800px;height:500px"></iframe>` });
 
+test("a frame address with a stray percent sign", async (t) => {
+  await t.p.frameLocator("iframe").locator("geo-pen canvas").first().waitFor();
+  const f = t.p.frames()[1];
+  eq(await f.evaluate(async () => { const g = document.querySelector("geo-pen"); await g.ready; return g.objects.map((o) => o.value); }), ["50%"]);
+}, { html: `<!doctype html><iframe src='embed.html#"50%"' style="width:600px;height:400px"></iframe>` });
+
 test("removing and adding again keeps the drawing", async (t) => {
   await t.run(TRI);
   await t.p.evaluate(() => {
