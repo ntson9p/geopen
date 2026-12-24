@@ -259,7 +259,7 @@ test("gallery", async (t) => {
   await t.p.waitForFunction(() => document.querySelector("dialog geo-pen")?.objects?.length > 10);
   // The own drawing is still there after a visit to another one.
   const own = async () => {
-    await t.p.locator("dialog > form button").click();
+    await t.p.locator("dialog > div button").click();
     await t.p.locator("#own").click();
     await t.p.evaluate(() => document.querySelector("dialog geo-pen").ready);
   };
@@ -267,6 +267,11 @@ test("gallery", async (t) => {
   eq(await t.p.evaluate(() => { const g = document.querySelector("dialog geo-pen"); g.run("Q = (7, 1)"); return g.objects.length; }), 1);
   await own();
   await t.p.waitForFunction(() => document.querySelector("dialog geo-pen").value("Q")?.[0] === 7);
+  // Escape first leaves the tool, not the dialog.
+  await t.p.locator("dialog geo-pen canvas").first().focus();
+  await t.p.evaluate(() => (document.querySelector("dialog geo-pen").tool = "segment"));
+  await t.p.keyboard.press("Escape");
+  eq(await t.p.evaluate(() => [document.querySelector("dialog").open, document.querySelector("dialog geo-pen").tool]), [true, "move"]);
 }, { path: "gallery.html?lang=en" });
 
 test("the examples of the README work", async (t) => {
