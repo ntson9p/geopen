@@ -31,7 +31,7 @@ const common = { absWorkingDir: import.meta.dirname, bundle: true, format: "esm"
 await esbuild.build({ ...common, entryPoints: ["src/index.ts"], outfile: "dist/geopen.js" });
 await esbuild.build({ ...common, entryPoints: ["src/inline.ts"], outfile: "dist/geopen.inline.js", loader: { ".wasm": "binary" } });
 writeFileSync("dist/geopen.d.ts", readFileSync("geopen.d.ts"));
-for (const f of ["index.html", "embed.html", "src/embed.js", "src/embed.css"]) cpSync(f, `dist/${f.replace("src/", "")}`);
+for (const f of ["index.html", "embed.html", "gallery.html", "examples.js", "src/embed.js", "src/embed.css"]) cpSync(f, `dist/${f.replace("src/", "")}`);
 
 for (const f of ["geopen.js", "geopen.wasm", "geopen.inline.js"]) {
   const b = readFileSync(`dist/${f}`);

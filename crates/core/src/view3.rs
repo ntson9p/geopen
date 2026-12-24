@@ -21,6 +21,8 @@ pub struct View3 {
     pub w: f64,
     pub h: f64,
     pub perspective: bool,
+    /// See [`View3::resize`]
+    pub frame: Option<P2>,
     // Derived from the angles
     e: V3,
     r: V3,
@@ -30,7 +32,7 @@ pub struct View3 {
 impl Default for View3 {
     fn default() -> View3 {
         let mut v = View3 {
-            yaw: 0.0, pitch: 0.0, target: ORIGIN, scale: 50.0, w: 800.0, h: 600.0, perspective: false,
+            yaw: 0.0, pitch: 0.0, target: ORIGIN, scale: 50.0, w: 800.0, h: 600.0, perspective: false, frame: None,
             e: X, r: Y, u: Z,
         };
         v.reset();
@@ -79,13 +81,22 @@ impl View3 {
     pub fn orbit(&mut self, dx: f64, dy: f64) {
         self.set(self.yaw - dx * 0.008, self.pitch + dy * 0.008);
     }
+    /// What was fitted or loaded stays in the window when its size changes, until somebody moves the view.
+    pub fn resize(&mut self, w: f64, h: f64) {
+        (self.w, self.h) = (w, h);
+        if let Some(f) = self.frame {
+            self.scale = framed(f, w, h).clamp(1e-5, 1e7);
+        }
+    }
     pub fn pan(&mut self, dx: f64, dy: f64) {
+        self.frame = None;
         let t = self.target - self.r * (dx / self.scale) + self.u * (dy / self.scale);
         if t.mag() < 1e9 {
             self.target = t;
         }
     }
     pub fn zoom(&mut self, at: P2, k: f64) {
+        self.frame = None;
         let old = self.scale;
         self.scale = (self.scale * k).clamp(1e-5, 1e7);
         // Keep the point under the pointer at the depth of the target in place.
@@ -94,18 +105,17 @@ impl View3 {
         self.target = self.target + self.r * (x * f) - self.u * (y * f);
     }
     pub fn reset(&mut self) {
-        self.target = ORIGIN;
-        self.scale = 50.0;
+        (self.target, self.scale, self.frame) = (ORIGIN, 50.0, None);
         self.set(PI / 6.0, PI / 9.0);
     }
     pub fn fit(&mut self, doc: &Doc) {
         let Some((c, r)) = bounds(doc, |_, _| true) else {
-            (self.target, self.scale) = (ORIGIN, 50.0);
+            (self.target, self.scale, self.frame) = (ORIGIN, 50.0, None);
             return;
         };
         self.target = c;
         if r < 1e-9 {
-            self.scale = 50.0;
+            (self.scale, self.frame) = (50.0, None);
             return;
         }
         // What this direction shows of the objects, in the plane of the screen
@@ -118,8 +128,8 @@ impl View3 {
         let ((x, hw), (y, hh)) = (span(self.r), span(self.u));
         self.target = c + self.r * x + self.u * y;
         // Turning must not push much of it out of the window.
-        let k = (self.w / (2.4 * hw.max(0.6 * r))).min(self.h / (2.4 * hh.max(0.6 * r)));
-        self.scale = k.clamp(1e-5, 1e7);
+        self.frame = Some([1.2 * hw.max(0.6 * r), 1.2 * hh.max(0.6 * r)]);
+        self.resize(self.w, self.h);
     }
 
     /// Unit vector towards the viewer at the target.

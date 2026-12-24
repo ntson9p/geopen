@@ -117,6 +117,7 @@ export class GeoPen extends Base {
     this.#scroll?.disconnect();
     this.#darkQuery?.removeEventListener("change", this.#onTheme);
     removeEventListener("resize", this.#onResize);
+    removeEventListener("beforeprint", this.#drawNow);
     for (const k of CLIPBOARD) document.removeEventListener(k, this.#onClipboard);
     cancelAnimationFrame(this.#frame);
     this.#frame = 0;
@@ -195,6 +196,7 @@ export class GeoPen extends Base {
     this.#darkQuery ??= matchMedia("(prefers-color-scheme: dark)");
     this.#darkQuery.addEventListener("change", this.#onTheme);
     addEventListener("resize", this.#onResize); // also when the pixel density changes
+    addEventListener("beforeprint", this.#drawNow);
     for (const k of CLIPBOARD) document.addEventListener(k, this.#onClipboard);
   }
   #onTheme = (): void => this.#configure("theme");
@@ -516,16 +518,21 @@ export class GeoPen extends Base {
     this.#frame = requestAnimationFrame((now) => {
       this.#frame = 0;
       this.#animate(now);
-      this.#views.forEach((v, i) => {
-        if (!v.dirty || v.box.hidden || !v.w) return;
-        v.dirty = false;
-        const k = devicePixelRatio || 1;
-        const [w, hh] = [Math.round(v.w * k), Math.round(v.h * k)];
-        if (v.canvas.width !== w || v.canvas.height !== hh) (v.canvas.width = w), (v.canvas.height = hh);
-        this.#guard(() => this.#paint(v.ctx, i, k, false, v.w, v.h));
-      });
+      this.#drawNow();
     });
   }
+  /** Figures far outside the window wait until they come closer, but not until after printing. */
+  #drawNow = (): void => {
+    if (!this.#alive) return;
+    this.#views.forEach((v, i) => {
+      if (!v.dirty || v.box.hidden || !v.w) return;
+      v.dirty = false;
+      const k = devicePixelRatio || 1;
+      const [w, hh] = [Math.round(v.w * k), Math.round(v.h * k)];
+      if (v.canvas.width !== w || v.canvas.height !== hh) (v.canvas.width = w), (v.canvas.height = hh);
+      this.#guard(() => this.#paint(v.ctx, i, k, false, v.w, v.h));
+    });
+  };
   #paint(ctx: CanvasRenderingContext2D, view: number, k: number, plain: boolean, w: number, hh: number): void {
     const ops = this.#fig.render(view, plain);
     const paper = this.#fig.paper();

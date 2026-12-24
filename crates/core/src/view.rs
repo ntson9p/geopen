@@ -487,6 +487,11 @@ pub fn extent(doc: &Doc, keep: impl Fn(&Node, &Value) -> bool) -> Vec<(V3, f64)>
     out
 }
 
+/// Scale at which a frame, given by half its width and height, just fits into the window.
+pub fn framed(f: [f64; 2], w: f64, h: f64) -> f64 {
+    (w / (2.0 * f[0]).max(1e-300)).min(h / (2.0 * f[1]).max(1e-300))
+}
+
 /// Bounding ball of all visible bounded objects, `None` for an empty construction.
 pub fn bounds(doc: &Doc, keep: impl Fn(&Node, &Value) -> bool) -> Option<(V3, f64)> {
     let mut lo = v3(f64::MAX, f64::MAX, f64::MAX);

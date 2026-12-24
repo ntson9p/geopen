@@ -193,3 +193,61 @@ test("a broken address shows a message", async (t) => {
     return [r, g.shadowRoot.querySelector(".fail")?.getAttribute("role")];
   }), ["missing.json: HTTP 404", "alert"]);
 }, { errors: true });
+
+const TWO = "A = (-4, -2)\nB = (4, 2)\nq = Cube(A, B)";
+/** Are A and B inside the window of the view? */
+const framed = (t, sel) => t.p.evaluate((sel) => {
+  const g = document.querySelector(sel);
+  return ["2d", "3d"].map((v) => {
+    const [, w, h] = g.svg(v).match(/width="([\d.]+)" height="([\d.]+)"/).map(Number);
+    const at = [...g.svg(v).matchAll(/d="M(-?[\d.]+) (-?[\d.]+)A5.5 /g)].map((m) => [m[1] - 5.5, +m[2]]);
+    return at.length > 1 && at.every(([x, y]) => x > 0 && y > 0 && x < w && y < h);
+  });
+}, sel);
+
+test("a figure in a hidden tab fits when the tab opens", async (t) => {
+  await t.p.evaluate(() => (document.querySelector("div").hidden = false));
+  await t.settle();
+  eq(await framed(t, "geo-pen"), [true, true]);
+}, { html: `<!doctype html><script type="module" src="geopen.js"></script><div hidden><geo-pen view="split" style="width:500px;height:260px">${TWO}</geo-pen></div>` });
+
+test("a drawing from a wide screen fits on a narrow one", async (t) => {
+  await t.run(TWO);
+  await t.p.evaluate(async () => {
+    const g = document.querySelector("geo-pen");
+    g.fit();
+    const small = document.createElement("geo-pen");
+    small.id = "small";
+    small.style = "width:300px;height:260px";
+    document.body.append(small);
+    await small.ready;
+    small.load(g.save());
+  });
+  await t.settle();
+  eq(await framed(t, "#small"), [true, true]);
+});
+
+test("figures below the window are there when the page is printed", async (t) => {
+  const ink = () => t.p.evaluate(() => {
+    const c = document.querySelector("geo-pen").shadowRoot.querySelector("canvas");
+    const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) n += d[i + 3] > 0 && d[i] + d[i + 1] + d[i + 2] < 600 ? 1 : 0;
+    return n;
+  });
+  eq(await ink(), 0);
+  await t.p.evaluate(() => dispatchEvent(new Event("beforeprint")));
+  ok((await ink()) > 100, "drawn");
+}, { html: `<!doctype html><script type="module" src="geopen.js"></script><div style="height:4000px"></div><geo-pen view="2d" style="width:500px;height:260px">${TWO}</geo-pen>` });
+
+test("gallery", async (t) => {
+  await t.p.waitForFunction(() => {
+    const all = [...document.querySelectorAll("article geo-pen")];
+    return all.length > 9 && all.every((g) => g.objects.length > 3);
+  });
+  eq(await t.p.evaluate(() => [...document.querySelectorAll("article geo-pen")].flatMap((g) => g.objects.filter((o) => !o.defined).map((o) => o.name))), []);
+  await t.p.locator("#lang").click();
+  await t.p.waitForFunction(() => document.querySelector("h2").textContent.includes("Euler") && document.documentElement.lang === "vi");
+  await t.p.locator("article button").nth(1).click();
+  await t.p.waitForFunction(() => document.querySelector("dialog geo-pen")?.objects?.length > 10);
+}, { path: "gallery.html?lang=en" });

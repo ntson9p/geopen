@@ -17,11 +17,13 @@ pub struct View2 {
     pub scale: f64,
     pub w: f64,
     pub h: f64,
+    /// See [`View2::resize`]
+    pub frame: Option<P2>,
 }
 
 impl Default for View2 {
     fn default() -> View2 {
-        View2 { x: 0.0, y: 0.0, scale: 50.0, w: 800.0, h: 600.0 }
+        View2 { x: 0.0, y: 0.0, scale: 50.0, w: 800.0, h: 600.0, frame: None }
     }
 }
 
@@ -65,12 +67,21 @@ impl View2 {
     pub fn world(&self, s: P2) -> V3 {
         v3(self.x + (s[0] - self.w / 2.0) / self.scale, self.y - (s[1] - self.h / 2.0) / self.scale, 0.0)
     }
+    /// What was fitted or loaded stays in the window when its size changes, until somebody moves the view.
+    pub fn resize(&mut self, w: f64, h: f64) {
+        (self.w, self.h) = (w, h);
+        if let Some(f) = self.frame {
+            self.scale = framed(f, w, h).clamp(1e-6, 1e10);
+        }
+    }
     pub fn pan(&mut self, dx: f64, dy: f64) {
+        self.frame = None;
         self.x = (self.x - dx / self.scale).clamp(-1e12, 1e12);
         self.y = (self.y + dy / self.scale).clamp(-1e12, 1e12);
     }
     /// Scales around a screen point.
     pub fn zoom(&mut self, at: P2, k: f64) {
+        self.frame = None;
         let p = self.world(at);
         self.scale = (self.scale * k).clamp(1e-6, 1e10);
         let q = self.world(at);
@@ -96,11 +107,16 @@ impl View2 {
             }
         }
         (self.x, self.y) = (c.x, c.y);
-        let k = ((self.w - 120.0).max(80.0) / (2.0 * rx).max(1e-9)).min((self.h - 120.0).max(80.0) / (2.0 * ry).max(1e-9));
-        self.scale = if rx.max(ry) < 1e-9 { 50.0 } else { k.clamp(1e-6, 1e10) };
+        if rx.max(ry) < 1e-9 {
+            (self.scale, self.frame) = (50.0, None);
+            return;
+        }
+        // A tenth of the window stays free on every side.
+        self.frame = Some([1.25 * rx, 1.25 * ry]);
+        self.resize(self.w, self.h);
     }
     pub fn reset(&mut self) {
-        (self.x, self.y, self.scale) = (0.0, 0.0, 50.0);
+        (self.x, self.y, self.scale, self.frame) = (0.0, 0.0, 50.0, None);
     }
     /// Distance between grid lines that carry a number.
     pub fn step(&self) -> f64 {
@@ -562,7 +578,7 @@ mod tests {
         ]);
         for scale in [1e-6, 1e-3, 1.0, 50.0, 1e4, 1e7, 1e10] {
             // Look at a point of the circle.
-            let v = View2 { x: 4.0, y: 0.0, scale, w: 800.0, h: 600.0 };
+            let v = View2 { x: 4.0, scale, ..Default::default() };
             let o = draw(&d, &v);
             let svg = o.to_svg(800.0, 600.0, &LIGHT);
             assert!(!svg.contains("NaN") && !svg.contains("inf"), "{scale}");

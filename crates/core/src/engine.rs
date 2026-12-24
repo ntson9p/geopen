@@ -143,7 +143,7 @@ impl Engine {
     }
     pub fn resize(&mut self, view: ViewNo, w: f64, h: f64) {
         let (w, h) = (w.clamp(1.0, 1e5), h.clamp(1.0, 1e5));
-        if view == 0 { (self.v2.w, self.v2.h) = (w, h) } else { (self.v3.w, self.v3.h) = (w, h) }
+        if view == 0 { self.v2.resize(w, h) } else { self.v3.resize(w, h) }
         self.touch(change::DRAW);
     }
 
@@ -486,7 +486,13 @@ impl Engine {
             self.mark();
         }
         for &id in ids {
+            let range = self.doc.get(id).map(|n| n.style.range);
             self.doc.set_style(id, |s| read_style(&j, s));
+            if self.doc.get(id).map(|n| n.style.range) != range {
+                // Paths follow the slider from end to end.
+                self.doc.update(&[id]);
+                self.touch(change::VALUES);
+            }
             if !self.doc.get(id).is_some_and(|n| n.style.trace) {
                 self.traces.retain(|t| t.0 != id);
             }
@@ -1550,9 +1556,9 @@ impl Engine {
         let mut t = String::new();
         self.set.write(&mut t);
         o.raw("settings", &t);
-        o.raw("view2", &format!("[{},{},{}]", self.v2.x, self.v2.y, self.v2.scale));
+        o.raw("view2", &format!("[{},{},{},{},{}]", self.v2.x, self.v2.y, self.v2.scale, self.v2.w, self.v2.h));
         let v = &self.v3;
-        o.raw("view3", &format!("[{},{},{},{},{},{}]", v.yaw, v.pitch, v.target.x, v.target.y, v.target.z, v.scale));
+        o.raw("view3", &format!("[{},{},{},{},{},{},{},{}]", v.yaw, v.pitch, v.target.x, v.target.y, v.target.z, v.scale, v.w, v.h));
         t.clear();
         doc.write_objects(&mut t);
         o.raw("objects", &t);
@@ -1586,16 +1592,29 @@ impl Engine {
         self.v3.perspective = self.set.perspective;
         let nums = |k: &str, n: usize| -> Option<Vec<f64>> {
             let v: Vec<f64> = j.arr(k)?.iter().filter_map(Json::as_f64).collect();
-            (v.len() == n).then_some(v)
+            (v.len() >= n).then_some(v)
+        };
+        // The window may be smaller than the one that the drawing was made in.
+        let frame = |v: &[f64], scale: f64| match *v {
+            [w, h, ..] if w >= 1.0 && h >= 1.0 => Some([w / scale / 2.0, h / scale / 2.0]),
+            _ => None,
         };
         if let Some(v) = nums("view2", 3).filter(|v| v[2] > 0.0) {
             (self.v2.x, self.v2.y) = (v[0].clamp(-1e12, 1e12), v[1].clamp(-1e12, 1e12));
             self.v2.scale = v[2].clamp(1e-6, 1e10);
+            self.v2.frame = frame(&v[3..], self.v2.scale);
+            if v[3..] != [self.v2.w, self.v2.h] {
+                self.v2.resize(self.v2.w, self.v2.h);
+            }
         }
         if let Some(v) = nums("view3", 6).filter(|v| v[5] > 0.0) {
             self.v3.set(v[0], v[1]);
             self.v3.target = v3(v[2], v[3], v[4]);
             self.v3.scale = v[5].clamp(1e-5, 1e7);
+            self.v3.frame = frame(&v[6..], self.v3.scale);
+            if v[6..] != [self.v3.w, self.v3.h] {
+                self.v3.resize(self.v3.w, self.v3.h);
+            }
         }
         Ok(())
     }
@@ -1818,6 +1837,70 @@ mod tests {
         // Removing the pyramid's base removes the pyramid.
         r.0.delete(&[r.0.doc.find("poly1").unwrap()]);
         assert!(r.0.doc.find("pyramid1").is_none());
+    }
+
+    #[test]
+    fn paths_follow_the_range_of_their_slider() {
+        let mut e = Engine::new();
+        for c in ["r = 1", "P = (r, r)", "k = Locus(P, r)"] {
+            e.command(c).unwrap();
+        }
+        let id = |e: &Engine, n: &str| e.doc.find(n).unwrap();
+        let end = |e: &Engine| match e.doc.value(id(e, "k")) {
+            Value::Curve { runs, .. } => runs.iter().flatten().map(|p| p.x).fold(f64::MIN, f64::max),
+            v => panic!("{v:?}"),
+        };
+        assert_eq!(end(&e), 5.0);
+        e.style(&[id(&e, "r")], "{\"range\":[0,12,0.1]}", true);
+        assert_eq!(end(&e), 12.0);
+        let file = e.save();
+        e.undo();
+        assert_eq!(end(&e), 5.0);
+        e.redo();
+        assert_eq!(end(&e), 12.0);
+        let mut f = Engine::new();
+        f.load(&file).unwrap();
+        assert_eq!(end(&f), 12.0);
+    }
+
+    #[test]
+    fn a_frame_stays_in_the_window() {
+        let mut e = Engine::new();
+        e.resize(0, 1000.0, 500.0);
+        e.resize(1, 1000.0, 500.0);
+        for c in ["A = (-4, -2)", "B = (4, 2)", "q = Cube(A, B)"] {
+            e.command(c).unwrap();
+        }
+        let inside = |e: &Engine| {
+            [A, B].iter().all(|&p| {
+                let (s, t) = (e.v2.at(p), e.v3.project(p));
+                s[0] > 0.0 && s[1] > 0.0 && s[0] < e.v2.w && s[1] < e.v2.h && t[0] > 0.0 && t[1] > 0.0 && t[0] < e.v3.w && t[1] < e.v3.h
+            })
+        };
+        const A: V3 = v3(-4.0, -2.0, 0.0);
+        const B: V3 = v3(4.0, 2.0, 0.0);
+        e.fit(0);
+        e.fit(1);
+        assert!(inside(&e));
+        let file = e.save();
+        // Smaller window, then the old one again
+        let (k2, k3) = (e.v2.scale, e.v3.scale);
+        e.resize(0, 300.0, 400.0);
+        e.resize(1, 300.0, 400.0);
+        assert!(inside(&e) && e.v2.scale < k2 && e.v3.scale < k3);
+        e.load(&file).unwrap();
+        assert!(inside(&e) && e.v2.scale < k2 && e.v3.scale < k3);
+        e.resize(0, 1000.0, 500.0);
+        e.resize(1, 1000.0, 500.0);
+        assert!((e.v2.scale / k2 - 1.0).abs() < 1e-9 && (e.v3.scale / k3 - 1.0).abs() < 1e-9);
+        // The same window shows exactly the same.
+        e.load(&file).unwrap();
+        assert_eq!(e.save(), file);
+        // A view that was moved by hand keeps its scale.
+        e.zoom(0, 10.0, 10.0, 2.0);
+        let k = e.v2.scale;
+        e.resize(0, 500.0, 500.0);
+        assert_eq!(e.v2.scale, k);
     }
 
     #[test]

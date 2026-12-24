@@ -69,7 +69,7 @@ svg text { fill: currentColor; font-weight: 600; font-family: inherit; }
 
 .views { flex: 1; display: flex; min-width: 0; min-height: 0; }
 .view { flex: 1; position: relative; min-width: 0; min-height: 0; }
-.view + .view { border-left: 1px solid var(--line); }
+.view:not([hidden]) + .view { border-left: 1px solid var(--line); }
 .view[hidden] { display: none; }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 canvas:focus-visible { outline-offset: -3px; }
@@ -132,7 +132,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
   .main { flex-direction: column-reverse; }
   .panel { width: 100%; height: 42%; border-right: 0; border-top: 1px solid var(--line); }
   .views { flex-direction: column; }
-  .view + .view { border-left: 0; border-top: 1px solid var(--line); }
+  .view:not([hidden]) + .view { border-left: 0; border-top: 1px solid var(--line); }
   .hint { max-width: calc(100% - 20px); }
   .corner.up { top: auto; bottom: 8px; right: 52px; }
   .cmd input, .ask input, .ask textarea, .edit { font-size: 16px; }
@@ -140,5 +140,5 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
 /* Two fingers do it better. */
 @media (hover: none) { .corner [data-key^=zoom] { display: none; } }
 @media (prefers-reduced-motion: no-preference) { .pop { animation: in .1s ease-out; } @keyframes in { from { opacity: 0; } } }
-@media print { .top, .panel, .corner, .hint, .pop { display: none !important; } }
+@media print { .top, .panel, .corner, .hint, .pop { display: none !important; } canvas { object-fit: contain; } }
 `;

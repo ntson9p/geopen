@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GeoPen gallery</title>
+<style>
+  :root { color-scheme: light dark; --line: #d8dce3; --soft: #5c6675; --back: #f5f6f8; --card: #fff; }
+  @media (prefers-color-scheme: dark) { :root { --line: #363c47; --soft: #a3adbb; --back: #15181d; --card: #1d2127; } }
+  body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: var(--back); }
+  header, main { max-width: 1240px; margin: auto; padding: 0 20px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 20px; padding-top: 28px; }
+  h1 { margin: 0; font-size: 28px; }
+  header p { margin: 0; color: var(--soft); flex: 1 1 300px; }
+  main { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 20px; padding-block: 24px 60px; }
+  article { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  article geo-pen { height: 300px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+  h2 { margin: 14px 16px 2px; font-size: 18px; }
+  article p { margin: 0 16px 12px; color: var(--soft); flex: 1; }
+  button { font: inherit; padding: 6px 14px; border: 1px solid var(--line); border-radius: 6px; background: none; color: inherit; cursor: pointer; }
+  button:hover { background: var(--back); }
+  article button { align-self: start; margin: 0 16px 16px; }
+  dialog { width: min(1200px, 96vw); height: min(800px, 92dvh); max-width: none; max-height: none; box-sizing: border-box; padding: 0; border: 0; border-radius: 10px; background: var(--card); }
+  dialog::backdrop { background: rgb(0 0 0 / .5); }
+  dialog[open] { display: flex; flex-direction: column; }
+  dialog form { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 8px 16px; font-weight: 600; }
+  dialog geo-pen { flex: 1; min-height: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+</style>
+<script type="module" src="geopen.js"></script>
+<header>
+  <h1>GeoPen</h1>
+  <p></p>
+  <button id="lang"></button>
+</header>
+<main></main>
+<dialog><form method="dialog"><span></span><button></button></form></dialog>
+<script type="module">
+  import examples from "./examples.js";
+
+  const say = {
+    en: { lead: "Every picture is live. Drag the points and turn the bodies.", open: "Open with all tools", close: "Close", other: "Tiếng Việt" },
+    vi: { lead: "Mọi hình đều tương tác được. Hãy kéo các điểm và xoay các khối.", open: "Mở với đầy đủ công cụ", close: "Đóng", other: "English" },
+  };
+  let lang = new URLSearchParams(location.search).get("lang") ?? (navigator.language.startsWith("vi") ? "vi" : "en");
+  if (!say[lang]) lang = "en";
+  const $ = (s) => document.querySelector(s);
+  const make = (tag, props, ...kids) => {
+    const e = Object.assign(document.createElement(tag), props);
+    e.append(...kids);
+    return e;
+  };
+
+  async function fill(figure, [, commands, looks]) {
+    await figure.ready;
+    figure.run(commands.trim());
+    for (const [names, { at, ...look }] of Object.entries(looks)) {
+      if (at) figure.set(names, at);
+      figure.setStyle(names.split(","), look);
+    }
+    figure.fit();
+  }
+
+  function show() {
+    document.documentElement.lang = lang;
+    $("header p").textContent = say[lang].lead;
+    $("#lang").textContent = say[lang].other;
+    $("dialog button").textContent = say[lang].close;
+    $("main").replaceChildren(...examples.map((x) => {
+      const figure = document.createElement("geo-pen");
+      for (const [k, v] of Object.entries({ view: x[0], lang, toolbar: "off", panel: "off", controls: "off", grid: "off", axes: "off" })) figure.setAttribute(k, v);
+      const [title, text] = lang === "vi" ? x.slice(5) : x.slice(3);
+      const open = make("button", { textContent: say[lang].open });
+      open.onclick = () => {
+        const large = document.createElement("geo-pen");
+        large.setAttribute("view", x[0]);
+        large.setAttribute("lang", lang);
+        $("dialog span").textContent = title;
+        $("dialog geo-pen")?.remove();
+        $("dialog").append(large);
+        $("dialog").showModal();
+        large.ready.then(() => { large.load(figure.save()); large.fit(); });
+      };
+      return make("article", {}, figure, make("h2", { textContent: title }), make("p", { textContent: text }), open);
+    }));
+    [...document.querySelectorAll("article geo-pen")].forEach((f, i) => fill(f, examples[i]));
+  }
+  $("#lang").onclick = () => { lang = lang === "en" ? "vi" : "en"; show(); };
+  show();
+</script>
+</html>
