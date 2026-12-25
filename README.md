@@ -119,7 +119,8 @@ web/src        the element: buttons, forms, keyboard, and a painter that draws t
 
 The kernel knows no browser. It takes pointer positions and returns a list of lines, areas and texts to draw, for the plane and for
 space. An iOS app can use the same kernel and needs only its own painter and buttons; the kernel already compiles for
-`aarch64-apple-ios` on every change. [`docs/architecture-options.md`](docs/architecture-options.md) explains the decision and the alternatives.
+`aarch64-apple-ios` on every change. [`docs/architecture-options.md`](docs/architecture-options.md) explains the decision and the alternatives,
+[`docs/function-graphs.md`](docs/function-graphs.md) how function graphs and calculus could be added.
 
 Every object is defined by an expression over other objects. Moving a point computes only what depends on it. An object that is
 impossible at the moment (the circles do not meet) is undefined, never wrong, and comes back when it is possible again.
