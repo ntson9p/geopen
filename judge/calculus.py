@@ -51,10 +51,15 @@ def judge(c):
             for x, sure in spots:
                 if not sure: notes.append("unsure"); continue
                 near = min((abs(x - y) for y, _ in spots if y != x), default=1)
-                e = arb(min(1e-9 * (1e-3 * (b - a) + abs(x)), 1e-3 * near, 1e-3 * abs(x) or 1))
+                e = arb(max(min(1e-9 * (1e-3 * (b - a) + abs(x)), 1e-3 * near, 1e-3 * abs(x) or 1), 1e-15 * abs(x)))
                 X = arb(str(x)) if len(repr(x)) < 16 else arb(x)
                 l, r = t.sign(X - e, d), t.sign(X + e, d)
                 if d > 0:
+                    # The domain or the next place can be very close: cos(ln(x)) near 0
+                    for _ in range(3):
+                        if l is not None and r is not None and l * r < 0 or float(e) < 3e-14 * abs(x): break
+                        e /= 30
+                        l, r = t.sign(X - e, d), t.sign(X + e, d)
                     if l is None or r is None or l * r >= 0 or not continuous(t, X, e, arb(10) ** -60): bad.append(("wrong", NAME[d], x, l, r))
                     continue
                 y = t.raw(X)
@@ -110,7 +115,9 @@ def judge(c):
                         if abs(u) < abs(w): r = q
                         else: l = p
                     y = t.raw(l)
-                    if y is not None and abs(float(y)) < 1e-30 and not missing(l) and not any(abs(float(l) - x) <= 1e-7 * (1e-3 * (b - a) + abs(x)) for x in known): bad.append(("lost", "touching zero", float(l)))
+                    # exp(1/x) comes close to 0 on one side only
+                    beside = [t.raw(l + s * arb(10) ** -12) for s in (-1, 1)]
+                    if y is not None and None not in beside and max(abs(v) for v in beside) < 1e-3 and abs(float(y)) < 1e-30 and not missing(l) and not any(abs(float(l) - x) <= 1e-7 * (1e-3 * (b - a) + abs(x)) for x in known): bad.append(("lost", "touching zero", float(l)))
         ctx.prec = 128
         v, n = c["integral"], 4000
         y = [t.raw(a + arb(b - a) * (2 * i + 1) / (2 * n)) for i in range(n)]

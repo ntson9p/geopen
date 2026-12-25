@@ -179,7 +179,7 @@ def check_marks(c, sx, sy):
         v = [value(g(arb(x + (i - 200) * 0.13 / sx))) for i in range(401)]
         d = [abs(a - b) * sy for a, b in zip(v, v[1:]) if a is not None and b is not None]
         usual = sorted(d)[len(d) // 2] if d else 0
-        return sum(e > 1 + 8 * usual for e in d)
+        return sum(e > .5 + 8 * usual for e in d)
     for q in sorted({Fraction(k, n) for n in (1, 2, 3, 5, 10) if (X1 - X0) * n < 1000 for k in range(int(X0 * n), int(X1 * n) + 1)}):
         x = float(q)
         if not X0 < x < X1: continue
