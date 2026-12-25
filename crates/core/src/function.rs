@@ -203,6 +203,69 @@ fn compile(e: &Expr, s: &dyn Scope) -> Tape {
     Tape::new(c.ops)
 }
 
+/// 1 + cos(x) = 2·cos(x/2)², 1 − sin(x) = 2·sin(π/4 − x/2)², 1 − cos(x)² = sin(x)²: such a sum only
+/// touches 0, which cannot be proven from its values. The square of a wave shows it. The number in
+/// front is a `Neg` if it is below 0.
+fn as_square(e: &Expr) -> Option<(Expr, Expr)> {
+    /// c · cos(u)ⁿ as c, whether it is a sine, u and n
+    fn wave(e: &Expr) -> Option<(f64, bool, &Expr, bool)> {
+        Some(match e {
+            Expr::Neg(a) => {
+                let (c, s, u, n) = wave(a)?;
+                (-c, s, u, n)
+            }
+            Expr::Bin('*', a, b) => match (&**a, &**b) {
+                (Expr::Num(k), w) | (w, Expr::Num(k)) => {
+                    let (c, s, u, n) = wave(w)?;
+                    (if c.abs() == 1.0 { c * k } else { return None }, s, u, n)
+                }
+                _ => return None,
+            },
+            Expr::Bin('^', a, b) if **b == Expr::Num(2.0) => match wave(a)? {
+                (1.0, s, u, false) => (1.0, s, u, true),
+                _ => return None,
+            },
+            Expr::Fn(f @ (Func::Sin | Func::Cos), v) => (1.0, *f == Func::Sin, v.first().filter(|u| u.has_vars())?, false),
+            _ => return None,
+        })
+    }
+    let number = |e: &Expr| match e {
+        Expr::Num(k) => Some(*k),
+        Expr::Neg(a) if let Expr::Num(k) = **a => Some(-k),
+        _ => None,
+    };
+    let bin = |o: char, a: Expr, b: Expr| Expr::Bin(o, Box::new(a), Box::new(b));
+    let Expr::Bin(o @ ('+' | '-'), a, b) = e else { return None };
+    let minus = if *o == '-' { -1.0 } else { 1.0 };
+    let (k, (c, sine, u, square)) = match (number(a), number(b)) {
+        (Some(k), None) => {
+            let w = wave(b)?;
+            (k, (w.0 * minus, w.1, w.2, w.3))
+        }
+        (None, Some(k)) => (k * minus, wave(a)?),
+        _ => return None,
+    };
+    if k == 0.0 || !k.is_finite() || c.abs() != k.abs() {
+        return None;
+    }
+    let same = c == k;
+    let f = |f: Func, u: Expr| Expr::Fn(f, vec![u]);
+    let half = || match u {
+        Expr::Bin('*', a, v) if **a == Expr::Num(2.0) => (**v).clone(),
+        _ => bin('/', u.clone(), Expr::Num(2.0)),
+    };
+    let u = match (square, sine) {
+        // cos² + 1 is never 0.
+        (true, _) if same => return None,
+        (true, _) => f(if sine { Func::Cos } else { Func::Sin }, u.clone()),
+        (false, false) => f(if same { Func::Cos } else { Func::Sin }, half()),
+        (false, true) => f(Func::Sin, bin(if same { '+' } else { '-' }, bin('/', Expr::Pi, Expr::Num(4.0)), half())),
+    };
+    let n = Expr::Num(k.abs());
+    let n = if square { n } else { bin('*', Expr::Num(2.0), n) };
+    Some((if k < 0.0 { Expr::Neg(Box::new(n)) } else { n }, u))
+}
+
 struct Code<'a> {
     s: &'a dyn Scope,
     ops: Vec<Op>,
@@ -243,6 +306,14 @@ impl Code<'_> {
         let from = self.ops.len();
         if !a.has_vars() && self.known(a, &op) {
             return;
+        }
+        // √(1 + cos(x)) = √2·|cos(x/2)|
+        if op == Op::Root(2)
+            && let Some((k, u)) = as_square(a).filter(|s| !matches!(s.0, Expr::Neg(_)))
+        {
+            self.one(&k, Op::Root(2));
+            self.one(&u, Op::Abs);
+            return self.step(from, Op::Mul);
         }
         self.num(a);
         // √(u²) = |u|, ∛(u³) = u: without rounding, and with exact corners
@@ -367,6 +438,11 @@ impl Code<'_> {
             Expr::E => self.ops.push(Op::Con(E_I, Q::NONE)),
             Expr::Var(0) => self.ops.push(Op::X),
             Expr::Neg(a) => self.one(a, Op::Neg),
+            Expr::Bin('+' | '-', ..) if let Some((k, u)) = as_square(e) => {
+                self.num(&k);
+                self.one(&u, Op::Pow(2));
+                self.step(from, Op::Mul);
+            }
             Expr::Bin('+', a, b) => self.two(a, b, Op::Add),
             // The same twice gives 0, but only where it has a value.
             Expr::Bin('-', a, b) if a == b => self.two(a, &Expr::Num(0.0), Op::Mul),

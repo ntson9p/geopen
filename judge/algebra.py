@@ -3,7 +3,7 @@
 wrong:   a formula has other values than what was asked, or a value where there is none
 lost:    a value is missing where there is one, or a solution is missing
 usage: cargo run --release --example judge -- algebra < judge/cases.txt | python judge/algebra.py"""
-import json, multiprocessing, random, re, sys, time
+import json, math, multiprocessing, random, re, sys, time
 from flint import arb, ctx
 import truth
 from truth import ev, UNKNOWN
@@ -156,6 +156,9 @@ def solutions(c, t, k, op, right, lo, hi, xs):
             z = arb(((l + r) / 2).mid())
             near = [g(w) for w in (arb(round(float(z) * d)) / d for d in (1, 2, 3, 4, 5, 6, 10)) if abs(z - w) < 1e-30]
             if any(v is None or v is not UNKNOWN and abs(v) > 1e-20 for v in near): continue
+            # sin(x)²/sin(x) has no value at π.
+            w = arb.pi() * round(float(z) * 24 / math.pi) / 24
+            if abs(z - w) < 1e-30 and g(w) is None: continue
             if g(z + arb(0, 1e-60)) in (None, UNKNOWN): continue
             if inside(z) and op in "≡≤≥" and said(t, k, z) is False: return "lost", "solution", float(z)
     return None

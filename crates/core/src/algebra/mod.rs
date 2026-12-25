@@ -522,9 +522,9 @@ mod tests {
                 let there = (a * 720.0).round() / 720.0;
                 let empty = |v: f64| crate::function::with_doubt(|| crate::function::Fun::new(f, &check::Nobody).on(crate::limits::Point::at(v), 0)) == (None, false);
                 let hole = (there - a).abs() < 1e-3 && empty(there) || empty(a);
-                // e^(x³) = 1: plain numbers do not see the difference between 0 and −0.0000038.
+                // cosh(x³)^(x² + 2x) = 1: plain numbers do not see the difference between 0 and −0.0048.
                 let step = std::f64::consts::PI / 24.0;
-                let flat = |there: f64| (there - a).abs() < 1e-3 && said(there) == Some(true) && value(f, there).is_some_and(|w| w.abs() < 1e-15);
+                let flat = |there: f64| (there - a).abs() < 0.02 && said(there) == Some(true) && value(f, there).is_some_and(|w| w.abs() < 1e-15);
                 let hole = hole || flat(there) || flat((a / step).round() * step);
                 if !hole && near(a) && near(b) && plainly(&at(e, a), true) != Some(false) && said(a) == Some(false) {
                     return Some(format!("{a} is missing"));

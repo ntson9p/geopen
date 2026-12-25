@@ -838,10 +838,13 @@ impl Job<'_> {
         let y = j.c[0];
         let whole = j.def && j.cont;
         let n = if whole { 64 } else { 256 };
-        let mut v: Vec<f64> = (0..n).map(|i| self.t.val(sample(a, b, i))).filter(|v| v.is_finite()).collect();
-        self.out.evals += 1 + n / 4;
-        v.sort_by(f64::total_cmp);
         let (y0, y1) = (self.v.y0, self.v.y1);
+        // Near 0/0, values are often nothing but noise from rounding.
+        let known = |x: f64| self.t.range(I::at(x)).width() * self.v.sy <= 1.0;
+        let xs = (0..n).map(|i| sample(a, b, i));
+        let mut v: Vec<f64> = xs.map(|x| (x, self.t.val(x))).filter(|&(x, v)| if whole { v.is_finite() } else { (y0..=y1).contains(&v) && known(x) }).map(|p| p.1).collect();
+        self.out.evals += 1 + n / 4 + if whole { 0 } else { v.len() };
+        v.sort_by(f64::total_cmp);
         let c = |v: f64| v.clamp(y0, y1);
         if let (true, Some(&lo), Some(&hi)) = (whole, v.first(), v.last()) {
             let sure = (c(y.lo) - c(lo)).abs() * self.v.sy < 1.0 && (c(y.hi) - c(hi)).abs() * self.v.sy < 1.0;
@@ -850,7 +853,6 @@ impl Job<'_> {
             }
             return;
         }
-        v.retain(|v| (y0..=y1).contains(v));
         for g in v.chunk_by(|p, q| (q - p) * self.v.sy < 0.1 * (y1 - y0) * self.v.sy) {
             self.out.bands.push(Band { x0: a, x1: b, y0: g[0], y1: g[g.len() - 1], sure: false });
         }
@@ -886,6 +888,52 @@ mod tests {
     }
     /// Quotients of two functions that are both 0 at the same irrational place have a gap there, and surely no pole. The
     /// place itself is always in the interval that was found, from wherever it is looked at.
+    /// Quotients of functions that only touch 0: the graph has a gap there, and nothing else. What was
+    /// left of the numbers after rounding was once drawn as a tall line.
+    #[test]
+    fn touching_zeros() {
+        // As a square of a wave, and in forms that nothing is known of
+        let squares = ["(1-cos(2x))/(1+cos(x))", "sin(x)^2/(1+cos(x))", "(1-cos(x)^2)/(1+cos(x))", "sin(x)^2/(1-cos(x))", "cos(x)^2/(1-sin(x))", "cos(x)^2/(2+2sin(x))",
+            "(0.5-0.5cos(2x))/(cos(x)+1)", "cos(x)^2/(sin(x)-1)", "(1+cos(x))^2/(1+cos(x))", "sin(x)^3/(-1-cos(x))"];
+        let others = ["sin(x)^2/(1+x+cos(x)-x)", "sin(x)^4/(1+cos(x))^2", "(sin(x)-cos(x))^2/(sin(x)+cos(x)-sqrt(2))", "sin(3x)^2/(1+2cos(x)+cos(x)^2)", "(cos(2x)+3+4cos(x))/(1+cos(x))^2",
+            "sin(x)^2/(2-cos(2x)-cos(x)^2)", "cos(2x)^2/(tan(x)+1/tan(x)-2)"];
+        for (i, f) in squares.iter().chain(&others).enumerate() {
+            for (x0, x1, y0, y1) in [(-6.5, 6.7, -3.0, 6.0), (-21.306470988011693, 23.306351849831508, -2.0, 2.0), (1.0, 5.0, -10.0, 10.0), (0.3, 4.9, -5.0, 5.0)] {
+                let p = draw(f, x0, x1, y0, y1);
+                assert!(p.bands.iter().all(|b| b.y1 - b.y0 < 0.02 * (y1 - y0)), "{f}: {:?}", p.bands);
+                assert!(p.runs.iter().flatten().all(|p| p.1 >= 2.0 * y0 - y1 && p.1 <= 2.0 * y1 - y0), "{f}");
+                assert!(i >= squares.len() || p.bands.is_empty() && p.marks.iter().all(|m| m.open), "{f}: {:?} {:?}", p.bands, p.marks);
+            }
+        }
+    }
+    /// 1 + cos(u) is calculated as a square. It has the same values as the sum, which "+ 0·x" keeps.
+    #[test]
+    fn squares_of_waves() {
+        let mut n = 0;
+        for w in ["cos", "sin"] {
+            for u in ["x", "2x", "x/3+1", "3-x", "x^2", "ln(x)", "x°"] {
+                for (k, c) in [("1", ""), ("1", "-1*"), ("0.7", "0.7"), ("-3", "3"), ("2", "-2"), ("-0.1", "-0.1"), ("1", "2")] {
+                    for (sum, p) in [("K+W", ""), ("K-W", ""), ("W+K", ""), ("W-K", ""), ("K-W", "^2"), ("W+K", "^2"), ("-W+K", ""), ("sqrt(K+W)", ""), ("sqrt(K-W)", ""), ("sqrt(W+K)", "^2"), ("sqrt(K-W)", "^2")] {
+                        let c = if p.is_empty() { c } else { ["", "-1*"][usize::from(c.starts_with('-'))] };
+                        let wave = format!("{c}{w}({u}){p}");
+                        let [f, g] = [k.to_string(), format!("{k}+0*x")].map(|k| tape(&sum.replace('K', &format!("({k})")).replace('W', &format!("({wave})"))));
+                        for i in 0..20 {
+                            let x = I::at([-7.3, 0.001][usize::from(u == "ln(x)")] + f64::from(i) * 0.7391);
+                            let (a, b) = (f.range(x), g.range(x));
+                            assert!(a.is_empty() || b.is_empty() || a.lo <= b.hi && b.lo <= a.hi, "{sum} with {k} and {wave} at {x:?}: {a:?} {b:?}");
+                            let (a, b) = (f.jet(x, 2), g.jet(x, 2));
+                            assert!(!(a.def && b.is_none()) && !(b.def && a.is_none()), "{sum} with {k} and {wave} at {x:?}");
+                            if a.def && b.def {
+                                n += 1;
+                                assert!((0..3).all(|i| a.c[i].lo <= b.c[i].hi && b.c[i].lo <= a.c[i].hi), "{sum} with {k} and {wave} at {x:?}: {a:?} {b:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(n > 10_000, "{n}");
+    }
     #[test]
     fn common_zeros() {
         use crate::calculus::{asymptotes, spots};

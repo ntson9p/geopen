@@ -17,6 +17,8 @@ const TERMS: usize = 14;
 const FLAT: i32 = 12;
 /// Every step is 16 times closer to the point than the one before.
 const LAST: i32 = 12;
+/// The highest power m for x = sᵐ: (√x/∛x)^(1/3) needs 18, and with a root of a root, it is 36.
+const FINEST: i32 = 36;
 /// How many fractions are kept
 const EXACT: i32 = 12;
 
@@ -1261,7 +1263,7 @@ fn closer(t: &Tape, at: Place, size: f64, tol: f64, log: bool, tries: &mut usize
     let far = matches!(at, Place::Far(_));
     let mut k = 0;
     let last = if log { 3 * LAST } else { LAST };
-    while k <= last && m <= 12 {
+    while k <= last && m <= FINEST {
         *tries += 1;
         // Distance, or 1/x far out
         let d = size * 0.0625f64.powi(k);
@@ -1346,7 +1348,7 @@ fn closer(t: &Tape, at: Place, size: f64, tol: f64, log: bool, tries: &mut usize
             return match r.lim {
                 Lim::Unknown | Lim::Undefined => {
                     k += 1;
-                    if k > last && w.slow {
+                    if k > last && w.slow && m <= 6 {
                         // √x ln x: with x = s⁴ in place of s², the logarithm loses against the root.
                         (k, m) = (0, m * 2);
                     }
@@ -1379,7 +1381,7 @@ fn closer(t: &Tape, at: Place, size: f64, tol: f64, log: bool, tries: &mut usize
 /// all bounds there, like 1/√x. An error if there is no such integral, None if that is not known.
 pub fn mass(t: &Tape, p: Point, dir: i32, size: f64, tol: f64) -> Option<Result<(I, f64), ()>> {
     let (mut k, mut m) = (0, 1);
-    while k <= LAST && m <= 12 {
+    while k <= LAST && m <= FINEST {
         let eps = (size * 0.0625f64.powi(k)).powf(1.0 / f64::from(m));
         let mut c = vec![ZERO; m as usize + 1];
         (c[0], c[m as usize]) = (p.i, I::at(f64::from(dir)));
@@ -1522,6 +1524,10 @@ mod tests {
         is(right(&tape(&[&[X, Op::Root(2), X, Op::Ln, Op::Mul]]), 0.0), 0.0);
         is(right(&tape(&[&[X, Op::Root(4), X, Op::Ln, Op::Mul]]), 0.0), 0.0);
         is(right(&tape(&[&[X, Op::Root(2), X, Op::Ln, Op::Pow(2), Op::Mul]]), 0.0), 0.0);
+        // ∛(√x/∛x), ∛(∜x/∛x), √(√x)/∛(∛(sin x)): roots of quotients of roots
+        is(right(&tape(&[&[X, Op::Root(2), X, Op::Root(3), Op::Div, Op::Root(3)]]), 0.0), 0.0);
+        pole(right(&tape(&[&[X, Op::Root(4), X, Op::Root(3), Op::Div, Op::Root(3)]]), 0.0), 1);
+        is(right(&tape(&[&[X, Op::Root(2), Op::Root(2), X, Op::Sin, Op::Root(3), Op::Root(3), Op::Div]]), 0.0), 0.0);
         // ∛(x ln x), √(−x ln x), |x ln x|
         is(right(&tape(&[&[X, X, Op::Ln, Op::Mul, Op::Root(3)]]), 0.0), 0.0);
         is(right(&tape(&[&[X, Op::Neg, X, Op::Ln, Op::Mul, Op::Root(2)]]), 0.0), 0.0);
