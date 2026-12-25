@@ -74,6 +74,8 @@ def power(x, e, fixed=True):
 def at(q, r, f, ok=lambda x: True):
     """A function that gives a fraction only for the number q"""
     def g(x):
+        # tan(pi/4) is 1 and not a ball around it, or acos(tan(x)) has no value there.
+        if truth.ALIKE and x.q is None and x.b.is_finite() and abs(x.b) < 1e6 and abs(x.b - round(float(x.b))) < arb(10) ** -50: x = N(Q(round(float(x.b))))
         if x.q == q: return N(Q(r))
         if not ok(x): raise ValueError
         y = f(x.b)

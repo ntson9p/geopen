@@ -142,8 +142,9 @@ def steep(G, sy, Y1, py, lo, hi):
 def edge(G, c, sx, sy, py, void, some):
     """At an edge of the domain, the graph can climb steeply right beside it: does it pass the height py there?"""
     X0, X1, Y0, Y1 = c["view"]
-    far, was = [], None if (y := G(some)) is None else (Y1 - y) * sy
+    far, far2, was = [], [], None if (y := G(some)) is None else (Y1 - y) * sy
     for i in range(200):
+        if i % 40 == 0 and was is not None: far2.append(was)
         m = arb(((void + some) / 2).mid())
         y = G(m)
         if y is None: void = m; continue
@@ -160,7 +161,9 @@ def edge(G, c, sx, sy, py, void, some):
     if not (all(d > 0 for d in steps) or all(d < 0 for d in steps)): return False
     up = steps[0] > 0
     goals = [(Y1 - m[1]) * sy for m in c["marks"] if abs((m[0] - X0) * sx - float(some)) <= LIMIT]
-    if abs(far[-1] - far[len(far) // 2]) > 5 and not goals: goals = [1e300 if up else -1e300]
+    # The steps of ln(x) stay as long as they are, those of 1 / ln(x) get shorter.
+    long = [abs(b - a) for a, b in zip(far2[2:], far2[3:])]
+    if (abs(far[-1] - far[len(far) // 2]) > 5 or len(long) == 2 and long[1] > max(1, .8 * long[0])) and not goals: goals = [1e300 if up else -1e300]
     return any((py - far[-1]) * (h + (1 if up else -1) * LIMIT - py) >= 0 for h in goals)
 
 def value(y): return None if y is None or y is UNKNOWN else float(y)
