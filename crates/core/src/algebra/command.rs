@@ -8,7 +8,7 @@ use std::hash::{DefaultHasher, Hasher};
 
 use super::alone;
 use super::check::{Verdict, change, compare, equal, letters, primitive, with};
-use super::simplify::{Way, all, bin, rewrite};
+use super::simplify::{Way, all, bin, rewrite, said_once};
 use super::solve::{Why, solve};
 use super::system::system;
 use super::write::{decimals, has_decimals, too_large};
@@ -445,7 +445,7 @@ fn run(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
                 // And after each step it is asked about the edges between pieces.
                 let mut step = if any(&e, |e| matches!(e, Expr::Cmd(Op::If, ..))) { left.min(1) } else { left.min(6) };
                 let slope = |e: &Expr, n: u32| {
-                    let r = alone(|| super::derive::derivative(e, &x, n)).ok_or(Fail::Hard)?;
+                    let r = alone(|| Some(said_once(&super::derive::derivative(e, &x, n)?))).ok_or(Fail::Hard)?;
                     judged(compare(e, n as u8, &r, &x, &[]), r)
                 };
                 let first = if any(&e, |e| matches!(e, Expr::Fn(Func::Min | Func::Max, _))) { in_pieces(&e).and_then(|p| slope(&p, 1).ok()) } else { None };
@@ -468,9 +468,9 @@ fn run(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
         }
         Op::Antiderivative => {
             let x = variable(&f, asked)?;
-            let r = alone(|| super::integrate::antiderivative(&f, &x)).or_else(|| {
+            let r = alone(|| Some(said_once(&super::integrate::antiderivative(&f, &x)?))).or_else(|| {
                 let e = in_pieces(&f)?;
-                alone(|| super::integrate::antiderivative(&e, &x))
+                alone(|| Some(said_once(&super::integrate::antiderivative(&e, &x)?)))
             }).ok_or(Fail::Hard)?;
             judged(primitive(&r, &f, &x), r)
         }
@@ -480,7 +480,7 @@ fn run(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
                 Op::Expand => Way::Expand,
                 _ => Way::Factor,
             };
-            let r = alone(|| rewrite(&f, way)).ok_or(Fail::Hard)?;
+            let r = alone(|| Some(said_once(&rewrite(&f, way)?))).ok_or(Fail::Hard)?;
             let l = letters(&f);
             let v = |f: &Expr| match if l.contains(&Expr::Var(0)) { Some(&Expr::Var(0)) } else { l.first() } {
                 Some(x) => compare(f, 0, &r, x, &[]),

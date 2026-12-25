@@ -552,7 +552,7 @@ fn fits(conds: &[Cond], v: K, z: &One) -> Option<bool> {
 
 /// All solutions with their conditions. Those that all of them have are written once behind them. If one of `must` does
 /// not hold, there can be other solutions; for the others, it only means that this solution is none.
-pub fn together(mut parts: Vec<(Expr, Vec<Cond>)>, must: Vec<Cond>, assumed: Vec<Expr>) -> Expr {
+pub fn together(mut parts: Vec<(Expr, Vec<Cond>)>, must: Vec<Cond>, assumed: &[Expr]) -> Expr {
     // x = ln((b − √(b² + 8))/2) is never a solution.
     parts.retain(|p| !is_impossible(&[&p.1[..], &must].concat()));
     let mut shared = must;
@@ -582,6 +582,13 @@ pub fn together(mut parts: Vec<(Expr, Vec<Cond>)>, must: Vec<Cond>, assumed: Vec
     }
     let own = own.into_iter().map(|(e, c)| c.into_iter().fold(e, |a, b| bin('∧', a, b))).collect();
     let e = all('∨', own).unwrap_or(Expr::Bool(false));
+    // a > 0, because a is the base of a power, but only if nothing else says so
+    let new = |b: &Expr| {
+        let mut rd = Reader::default();
+        let known = rd.read(b).and_then(|u| rd.positive(&u)).is_some() && rd.conds.iter().all(|c| shared.contains(c));
+        if known { None } else { Some(bin('>', b.clone(), Expr::Num(0.0))) }
+    };
+    let assumed: Vec<Expr> = assumed.iter().filter_map(new).filter(|a| !last.contains(a)).collect();
     only(all('∧', assumed.into_iter().chain(last).collect()), e)
 }
 /// Conditions that hold only for one number: −3a² ≥ 0 for a = 0
@@ -909,7 +916,7 @@ fn with_letters(e: &Expr, x: &Expr, v: K, bases: &[Expr], k: &Expr) -> Result<So
         if parts.is_empty() && !bases.is_empty() {
             return None;
         }
-        Some(together(parts, must, bases.iter().map(|b| bin('>', b.clone(), Expr::Num(0.0))).collect()))
+        Some(together(parts, must, bases))
     };
     match go() {
         Some(e) => Ok(Solved { e, k: turns.then(|| k.clone()) }),
@@ -917,7 +924,7 @@ fn with_letters(e: &Expr, x: &Expr, v: K, bases: &[Expr], k: &Expr) -> Result<So
         None if rd.nowhere && bases.is_empty() => {
             let mut must = vec![];
             assumed(e, std::slice::from_ref(x), &mut must).ok_or(Why::Hard)?;
-            Ok(Solved { e: together(vec![], must, vec![]), k: None })
+            Ok(Solved { e: together(vec![], must, &[]), k: None })
         }
         None => Err(Why::Hard),
     }
@@ -1164,12 +1171,33 @@ fn two_kinds(f: &Sum, a: K, b: K, v: K, turn: Option<K>, depth: u32) -> Option<V
             add(&p.sub(&q)?, &[])?;
             add(&p.add(&q)?, &[])?;
         }
-        (Kernel::Exp(p), Kernel::Exp(q)) if f.0.len() == 2 && base_of(&Sum::kernel(a)).is_none_or(|b| !depends(&b, v)) && base_of(&Sum::kernel(b)).is_none_or(|b| !depends(&b, v)) => {
-            let r = coef(b)?.div(&coef(a)?)?.neg();
-            if surely(&r.n.mul(&r.d)?, &[]) != Sign::Pos {
-                return None;
+        // a²ˣ = bˣ⁺¹ is 2x·ln(a) = (x + 1)·ln(b).
+        (Kernel::Exp(_), Kernel::Exp(_)) if let [s, t] = &f.0[..] => {
+            let mut rd = Reader::default();
+            for base in [a, b].iter().filter_map(|k| base_of(&Sum::kernel(*k))) {
+                if depends(&base, v) {
+                    return None;
+                }
+                rd.positive(&base)?;
             }
-            add(&p.sub(q)?.sub(&ln(&r)?)?, &[])?;
+            let side = |t: &(Mono, Rat)| {
+                let (mut up, mut c) = (Frac::int(0), Frac::rat(t.1.clone()));
+                for (k, e) in &t.0 {
+                    match &*kernel(*k) {
+                        Kernel::Exp(u) if [a, b].contains(k) => up = up.add(&u.scale(&e.rat()))?,
+                        // ln(a³) = 3·ln(a)
+                        _ if surely(&Sum::kernel(*k), &rd.conds) == Sign::Pos => up = up.add(&ln(&Frac::power_of(*k, Power::ONE)?)?.scale(&e.rat()))?,
+                        _ => c = c.mul(&Frac::power_of(*k, *e)?)?,
+                    }
+                }
+                Some((up, c))
+            };
+            let ((p, c), (q, d)) = (side(s)?, side(t)?);
+            let r = d.div(&c)?.neg();
+            if rd.positive(&r).is_none() {
+                return rd.nowhere.then(|| no_way(&rd.conds).into_iter().collect());
+            }
+            add(&p.sub(&q)?.sub(&ln(&r)?)?, &rd.conds)?;
         }
         (Kernel::Root(n, s), _) if b == v && s.along(v).last().is_some_and(|c| c.0 == Power::ONE) => return with_root(f, a, *n, s, v, turn, depth),
         (_, Kernel::Root(n, s)) if a == v && s.along(v).last().is_some_and(|c| c.0 == Power::ONE) => return with_root(f, b, *n, s, v, turn, depth),
@@ -1270,8 +1298,14 @@ pub fn formulas(f: &Sum, v: K, turn: Option<K>, depth: u32) -> Option<Vec<Way>> 
                 }));
             }
             Some(match &*kernel(k) {
-                // x² to the power of a is 0 for x = 0 and a > 0.
-                Kernel::Exp(_) if c.is_zero() && base_of(&Sum::kernel(k)).is_some() => return None,
+                // x² to the power of a is 0 for x = 0 and a > 0, but aˣ is never 0.
+                Kernel::Exp(_) if c.is_zero() && let Some(b) = base_of(&Sum::kernel(k)) => {
+                    if !depends(&b, v) {
+                        rd.positive(&b)?;
+                        rd.nowhere = true;
+                    }
+                    return None;
+                }
                 Kernel::Exp(u) => {
                     rd.positive(&c)?;
                     (u.scale(&Rat::int(times)), vec![ln(&c)?])

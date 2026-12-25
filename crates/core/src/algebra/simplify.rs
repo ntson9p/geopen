@@ -55,6 +55,18 @@ pub fn compared(p: &Sum, op: char) -> Expr {
     }
     bin(op, w.sum(&Sum(l)), w.sum(&Sum(r).neg()))
 }
+/// The numbers whose logarithms are added, as a product minus the one of those that are subtracted
+fn without_logs(p: &Sum) -> Option<Frac> {
+    let (mut a, mut b) = (Frac::int(1), Frac::int(1));
+    for (m, c) in &p.0 {
+        let [(k, Power::ONE)] = m[..] else { return None };
+        let Kernel::Fn(Func::Ln, u) = &*kernel(k) else { return None };
+        let n = c.small().filter(|n| n.abs() <= 4)?;
+        let side = if n > 0 { &mut a } else { &mut b };
+        *side = side.mul(&u[0].pow(n.abs() as i32)?)?;
+    }
+    a.sub(&b)
+}
 pub fn cond(c: &Cond) -> Expr {
     match c {
         // ln(a) ≠ 0
@@ -65,15 +77,8 @@ pub fn cond(c: &Cond) -> Expr {
         {
             compared(&d.n, '≠')
         }
-        // ln(a) ≠ ln(b)
-        Cond::NonZero(p) if let [(m, c), (n, d)] = &p.0[..]
-            && c.add(d).is_zero()
-            && let ([(j, Power::ONE)], [(k, Power::ONE)]) = (&m[..], &n[..])
-            && let (Kernel::Fn(Func::Ln, u), Kernel::Fn(Func::Ln, w)) = (&*kernel(*j), &*kernel(*k))
-            && let Some(d) = u[0].sub(&w[0]) =>
-        {
-            compared(&d.n, '≠')
-        }
+        // b ≠ a² for ln(b) − 2·ln(a) ≠ 0, and ab ≠ 1 for ln(a) + ln(b) ≠ 0
+        Cond::NonZero(p) if p.0.len() > 1 && let Some(d) = without_logs(&p.primitive()) => compared(&d.n, '≠'),
         Cond::NonZero(p) => compared(p, '≠'),
         Cond::NonNeg(p) => compared(p, '≥'),
         Cond::Pos(p) => compared(p, '>'),
@@ -703,6 +708,55 @@ pub fn settled(e: &Expr) -> Option<Expr> {
         [a] => settled(a),
         _ => Some(Expr::Cmd(Op::If, *k, left)),
     }
+}
+/// {(x + 2, x > −2), x > 2} is {x + 2, x > 2}: what is true for a whole piece is not said again inside of it.
+pub fn said_once(e: &Expr) -> Expr {
+    let nested = |e: &Expr| matches!(e, Expr::Cmd(Op::If, _, v) if v.iter().any(|a| matches!(a, Expr::Cmd(Op::If, ..))));
+    let mut names = vec![];
+    super::check::change(e, &mut |e| {
+        if let Expr::Cmd(Op::If, _, v) = e {
+            v.chunks(2).filter(|p| p.len() == 2).for_each(|p| names.extend(super::check::letters(&p[0])));
+        }
+        None
+    });
+    names.dedup();
+    let ([x], true) = (&names[..], nested(e)) else { return e.clone() };
+    let Some(x) = super::solve::unknown(x) else { return e.clone() };
+    let set = |c: &Expr| super::solve::truth(c, x, None).ok();
+    /// The formula where `here` is true, None if that is not known
+    fn go(e: &Expr, here: Option<&Set>, set: &dyn Fn(&Expr) -> Option<Set>) -> Expr {
+        let Expr::Cmd(Op::If, k, v) = e else { return e.clone() };
+        if let [c, a] = &v[..] {
+            let (mut todo, mut left, mut there) = (vec![c.clone()], vec![], here.cloned());
+            while let Some(c) = todo.pop() {
+                if let Expr::Bin('∧', a, b) = c {
+                    todo.extend([*b, *a]);
+                    continue;
+                }
+                let s = set(&c);
+                if !here.zip(s.as_ref()).and_then(|(h, s)| h.with(s, |h, s| h && !s)).is_some_and(|s| s.is_empty()) {
+                    there = there.zip(s).and_then(|(h, s)| h.with(&s, |h, s| h && s));
+                    left.push(c);
+                }
+            }
+            return only(all('∧', left), go(a, there.as_ref(), set));
+        }
+        let mut rest = here.cloned();
+        let mut out = vec![];
+        for p in v.chunks(2) {
+            let [c, a] = p else {
+                out.push(go(&p[0], rest.as_ref(), set));
+                break;
+            };
+            let s = set(c);
+            let part = |f: fn(bool, bool) -> bool| rest.as_ref().zip(s.as_ref()).and_then(|(h, s)| h.with(s, f));
+            let (there, other) = (part(|h, s| h && s), part(|h, s| h && !s));
+            out.extend([c.clone(), go(a, there.as_ref(), set)]);
+            rest = other;
+        }
+        Expr::Cmd(Op::If, *k, out)
+    }
+    go(e, set(&Expr::Bool(true)).as_ref(), &set)
 }
 /// Applies something to every piece of a function with several.
 pub fn pieces(e: &Expr, f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Option<Expr> {

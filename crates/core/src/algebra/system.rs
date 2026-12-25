@@ -66,7 +66,7 @@ pub fn system(typed: &[Expr], xs: &[Expr]) -> Result<Solved, Why> {
             None if rd.nowhere => {
                 let mut must = vec![];
                 typed.iter().try_for_each(|e| super::solve::assumed(e, xs, &mut must)).ok_or(Why::Hard)?;
-                return Ok(Solved { e: super::solve::together(vec![], must, vec![]), k: None });
+                return Ok(Solved { e: super::solve::together(vec![], must, &[]), k: None });
             }
             None => return Err(Why::Hard),
         }
@@ -119,7 +119,7 @@ pub fn system(typed: &[Expr], xs: &[Expr]) -> Result<Solved, Why> {
         }
         parts.push((all('∧', e).unwrap_or(Expr::Bool(true)), s.conds.clone()));
     }
-    Ok(Solved { e: super::solve::together(parts, out.must, vec![]), k: None })
+    Ok(Solved { e: super::solve::together(parts, out.must, &[]), k: None })
 }
 /// As many equations of the first degree as unknowns, with other letters in front of them: every unknown is a quotient of
 /// two determinants.

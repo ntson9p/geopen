@@ -207,7 +207,7 @@ x = 1/a for a ≠ 0. A result in braces has several cases, each with its conditi
 is {2x, x < 1; 2}, where the last case is for all other x.
 
 A decimal number that is typed is exact: `0.1 x` is x/10. A length that was measured in the drawing is not, so results with it
-carry `≈`. Digits that go on for ever are cut off and end with `…`.
+carry `≈`. Digits that go on for ever are cut off and end with `…`. Whole numbers may have up to 308 digits; beyond that there is no result.
 
 In the list, numbers and points are shown with their exact value, if there is a short one: √2 ≈ 1.41 or (π/6, 1/2) ≈ (0.52, 0.5).
 
