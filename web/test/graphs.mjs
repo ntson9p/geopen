@@ -111,6 +111,7 @@ test("messages about functions", async (t) => {
   eq(await say("Root(x^2 + 1)"), "none: Hiện tại không có: Root(x^2 + 1)");
   // What a proof is missing for is marked, in the list and in the table.
   await t.run("w = Integral(floor(100000 sin(x)), 0, 1)");
+  await t.settle();
   eq(await t.el(".row.undef .val").innerText(), "? (chưa biết)");
 });
 

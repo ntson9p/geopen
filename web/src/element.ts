@@ -962,8 +962,13 @@ export class GeoPen extends Base {
     this.#close();
     // A menu may only hold things to choose. With fields in it, it is a small dialog.
     const form = items.some((i) => i?.more);
-    const leave = (e: FocusEvent) => {
+    const leave = (e: FocusEvent | KeyboardEvent) => {
       // Tab leads out of the menu, also from its button.
+      if ("key" in e) {
+        // From the first button of the page it leads out of the page, and no element gets the focus.
+        if (e.key === "Tab") setTimeout(() => this.#pop?.el === el && !el.contains(this.shadowRoot!.activeElement) && this.#close());
+        return;
+      }
       const to = e.relatedTarget as Node | null;
       if (to && to !== at && !el.contains(to)) this.#close();
     };
@@ -1006,7 +1011,7 @@ export class GeoPen extends Base {
     if (from instanceof HTMLElement && this.shadowRoot!.activeElement !== from) from.focus({ preventScroll: true });
     this.#pop = { el, from, leave };
     from?.setAttribute("aria-expanded", "true");
-    from?.addEventListener("focusout", leave as EventListener);
+    for (const k of ["focusout", "keydown"]) from?.addEventListener(k, leave as EventListener);
     const R = this.#ui.root.getBoundingClientRect();
     const k = R.width / this.#ui.root.offsetWidth || 1; // the page may be scaled
     const r = from?.getBoundingClientRect();
@@ -1028,7 +1033,7 @@ export class GeoPen extends Base {
     if (!p) return false;
     this.#pop = undefined;
     p.from?.setAttribute("aria-expanded", "false");
-    p.from?.removeEventListener("focusout", p.leave as EventListener);
+    for (const k of ["focusout", "keydown"]) p.from?.removeEventListener(k, p.leave as EventListener);
     const inside = p.el.contains(this.shadowRoot!.activeElement);
     p.el.remove();
     if (inside) p.from?.isConnected ? (p.from as HTMLElement).focus({ preventScroll: true }) : this.#focus();

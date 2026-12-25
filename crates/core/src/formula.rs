@@ -1146,8 +1146,10 @@ fn compare(op: &Op, a: &Jet, b: &Jet) -> Tri {
         Op::LessEq => (x.lo <= y.hi, x.hi > y.lo),
         _ => (edge, !(x.lo == x.hi && x == y)),
     };
-    // Where a side jumps, the condition can change without a common value.
-    Tri { t, f, def: a.def && b.def, edge: edge || !a.cont || !b.cont }
+    // Where a side jumps, the condition can change without a common value, also right beside the interval:
+    // `ceil(x) < 1.5` at 1.
+    let jumps = |j: &Jet| !j.cont || j.smooth == 0;
+    Tri { t, f, def: a.def && b.def, edge: edge || jumps(a) || jumps(b) }
 }
 
 /// The value of the first pair whose condition is true

@@ -127,8 +127,12 @@ w(x) = If(x < 1, x^2, 2 - x)    pieces; If(x < 0, -x, x < 2, x, 2) has three
 f'(x) + 1                       derivatives: f', f'', ... are functions, too
 ```
 
+It can also be written as on paper: `sinx`, `x ln x`, `2sin2x`, `sin^2(x)`, `|x|`, `x²`, `√x`, `0,5x`, `y = x^2, 0 <= x < 2`,
+`s(t) = 5t^2`. Where a comma could also separate two things, it does: `(0,5)` is a point.
+
 Here `f` and `g` are functions, `h` a line, `A` a point, and `r` a number. Where the table has `f`, a formula can stand as well:
-`Root(x^2 - 2)`. Lines and parabolas with an equation like `y = 2x + 1` count as functions, too.
+`Root(x^2 - 2)`. Lines and parabolas with an equation like `y = 2x + 1` count as functions, too: with `c: y = x^2` there is `c(3)`
+and `c'(x)`. If an object is called `c'`, the name means this object.
 
 | Command | Result |
 |---|---|

@@ -1774,6 +1774,13 @@ mod tests {
             ("x^2 + y^2 = 2,25", "x² + y² = 2.25"),
             ("A = (1,5)", "(1, 5)"),
             ("f(x) = 0,5x, 0 < x < 2,5;; f(2,4)", "1.2"),
+            ("f(x) = sqrt(0,25) + (0,5x + 1);; f(2)", "2.5"),
+            // Between arguments, a comma is no part of a number: that would be Area(x, 0, -1.1).
+            ("Area(x, 0, -1,1)", "arguments Area(function, number, number, number)"),
+            ("Area(x, 1,5, 2,5)", "arguments Area(function, number, number, number, number)"),
+            ("Circle((0,0), 1,5)", "arguments Circle(point, number, number)"),
+            ("If(1 < 2, 1,5, 2,5, 7, 8)", "arguments If(boolean, number, number, number, number, number, number)"),
+            ("max(1,2,3)", "arguments max"),
             ("f(x) = x^3;; f’(2)", "12"),
             ("f(x) = x^3;; f″(2)", "12"),
             ("“5′ long”", "5′ long"),

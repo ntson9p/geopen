@@ -21,9 +21,10 @@ def both(f, g):
         if x.q is not None and y.q is not None and max(v.bit_length() for q in (x.q, y.q) for v in (q.numerator, q.denominator)) < 20000: return N(f(x.q, y.q))
         return N(None, g(x.b, y.b))
     return h
+class Hole(Unsure): pass
 def divide(x, y):
     if y.q == 0: raise ZeroDivisionError
-    if y.q is None and not (y.b > 0 or y.b < 0): raise Unsure
+    if y.q is None and not (y.b > 0 or y.b < 0): raise Hole
     return N(Q(0)) if x.q == 0 else both(lambda a, b: a / b, lambda a, b: a / b)(x, y)
 def less(x, y, eq=False):
     if x.q is not None and y.q is not None: return x.q <= y.q if eq else x.q < y.q
@@ -71,7 +72,10 @@ def at(q, r, f, ok=lambda x: True):
     def g(x):
         if x.q == q: return N(Q(r))
         if not ok(x): raise ValueError
-        return N(None, f(x.b))
+        y = f(x.b)
+        # tan(x) at π/2 has no value, and so has 0·tan(x).
+        if not y.is_finite(): raise Unsure
+        return N(None, y)
     return g
 plus, minus = both(lambda a, b: a + b, lambda a, b: a + b), both(lambda a, b: a - b, lambda a, b: a - b)
 def mul(x, y): return ZERO if x.q == 0 or y.q == 0 else both(lambda a, b: a * b, lambda a, b: a * b)(x, y)
@@ -116,6 +120,13 @@ def ev(src):
         except (ZeroDivisionError, ValueError): return None
         except (Unsure, OverflowError): return UNKNOWN
         return y.b if y.b.is_finite() else UNKNOWN
+    def hole(a, b):
+        """Is something divided by 0 between two places? 1/(1/x) comes close to 0 at 0, but has no value there."""
+        try: eval(code, ENV, {"x": N(None, (arb(a.numerator) / a.denominator).union(arb(b.numerator) / b.denominator))})
+        except Hole: return True
+        except (ZeroDivisionError, ValueError, Unsure, OverflowError): return False
+        return False
+    f.hole = hole
     return f
 
 class Late(Exception): pass
@@ -166,7 +177,10 @@ class Judge:
         elif v is None:
             if t is not None and abs(t) < 1e300: self.fail(src, "has a value", t)
         elif t is None: self.fail(src, "has no value", v[0])
-        elif not close(arb(v[0]), t): self.fail(src, v[0], t)
+        elif not close(arb(v[0]), t):
+            # So much the engine leaves open if fewer digits are shown.
+            if close(arb(v[0]), t, 1e-9, 1e-9): self.notes.append("rounded")
+            else: self.fail(src, v[0], t)
 
     def place(self, p):
         return eval(compile(ast.fix_missing_locations(Rewrite().visit(ast.parse(p, mode="eval"))), p, "eval"), ENV)
@@ -240,7 +254,10 @@ class Judge:
             e = min(e, Q(near) / 1000) if near else e
             y = self.f(x)
             if k == 0 and y is not None and y is not UNKNOWN and y == 0: continue
-            if k > 0 and y is not None and y is not UNKNOWN and not close(arb(v[1]), y, 1e-8, 1e-8): self.fail(src, "beside the graph", v[0], v[1], y); continue
+            # A cube root is steep where it turns: there the number of the machine is too far away for its value.
+            steep = [w for i in (-1, 1) for w in [self.f(x + i * Q(1, 10 ** 15) * (1 + abs(x)))] if w not in (None, UNKNOWN)]
+            far = max(abs(a - b) for a in steep for b in steep) if steep else 0
+            if k > 0 and y is not None and y is not UNKNOWN and not close(arb(v[1]), y, 1e-8, 1e-8) and not abs(arb(v[1]) - y) <= far: self.fail(src, "beside the graph", v[0], v[1], y); continue
             s = [self.level(x + i * e, k) for i in (-1, 1)]
             # Close to 0, x^16 is too small for its slope to be seen.
             wide = Q(near) / 1000 if near else e
@@ -254,6 +271,10 @@ class Judge:
                 self.notes.append("open"); continue
             if s[0] * s[1] < 0: continue
             if k == 0 and min(abs(w) for w in s) < 1e-9: continue
+            if k == 0:
+                # A steep corner on the axis: a hundred times closer, the values are much smaller, too.
+                t = [self.f(x + i * e / 100) for i in (-1, 1)]
+                if all(w not in (None, UNKNOWN) and abs(w) < 0.1 * abs(v) for w, v in zip(t, s)): continue
             self.fail(src, "is none", v[0], *s)
         if any(d for _, d in listed): return
         if r == "flat": return
@@ -272,6 +293,7 @@ class Judge:
             if any(w in (None, UNKNOWN) for w in v) or abs(v[0] - v[1]) > 1e-9 or abs(v[2] - v[3]) > abs(v[0] - v[1]) / 5 or k == 2 and abs(self.level(a - Q(1, 10 ** 9), 1) - self.level(b + Q(1, 10 ** 9), 1)) > arb(2) ** -200 * arb(1e-5): continue
             y = self.f(a.limit_denominator(10 ** 9))
             if y is None or y is not UNKNOWN and abs(y - v[2]) > 1e-6 or abs(a - a.limit_denominator(1000)) < Q(1, 10 ** 15) and self.f(a.limit_denominator(1000)) in (None, UNKNOWN): continue
+            if self.f0.hole(a, b): self.notes.append("hole"); continue
             if not any(v is not None and abs(v[0] - float(a)) <= 1e-7 * (1 + abs(v[0])) for v, _ in listed): self.fail(src, "lost", float(a))
 
     def far(self, s):
@@ -304,6 +326,8 @@ class Judge:
                     if None in v or UNKNOWN in v: continue
                     a, b, c = (abs(w) for w in v)
                     if a < b < c and c - b > (b - a) * 1.1: return True
+                    # Closer to it, everything can be steep.
+                    break
         # An irrational number: the largest value nearby
         best = max((float(abs(w)) if abs(w) < 1e300 else 1e300 for i in range(-20, 21) for w in [self.f(Q(x) + i * Q(max(abs(x), 1e-3)) / 10 ** 16)] if w not in (None, UNKNOWN)), default=0)
         away = max((float(abs(w)) for s in (-1, 1) for w in [self.f(Q(x) + s * Q(max(abs(x), 1e-3)) / 10 ** 6)] if w not in (None, UNKNOWN) and abs(w) < 1e300), default=0)
@@ -369,9 +393,11 @@ class Judge:
                 else: a = m
             if float(here) ** .5 > low ** .5 + 1e-8 * (1 + low ** .5): self.fail(src, "closer:", low ** .5, "than", here.sqrt())
         # On the graph, or at the end of a piece
-        near = [self.f(Q(v[0]) + i * Q(1, 10 ** 15) * (1 + abs(Q(v[0])))) for i in (-1, 0, 1)]
+        near = [self.f(Q(v[0]) + i * Q(1, 10 ** 15) * (1 + abs(Q(v[0])))) for i in (-8, -1, 0, 1, 8)] + [self.f(Q(repr(v[0])))]
         near = [w for w in near if w not in (None, UNKNOWN)]
-        if near and not min(float(abs(w - v[1])) for w in near) <= 1e-7 * (1 + abs(v[1])) and not min(near, key=float) <= v[1] <= max(near, key=float): self.fail(src, "beside the graph", v[0], v[1], y if y not in (None, UNKNOWN) else None)
+        # A cube root is steep at its end: as far again as the values beside it are apart.
+        far = max(near, key=float) - min(near, key=float) if near else 0
+        if near and not min(float(abs(w - v[1])) for w in near) <= 1e-7 * (1 + abs(v[1])) and not min(near, key=float) - far <= v[1] <= max(near, key=float) + far: self.fail(src, "beside the graph", v[0], v[1], y if y not in (None, UNKNOWN) else None)
         ctx.prec = PREC
 
     def run(self):

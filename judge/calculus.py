@@ -37,6 +37,9 @@ def continuous(t, x, w, closer=arb(1e-6)):
     """No jump or pole between two places that close together"""
     v = [t.raw(x + s * w * e) for e in (arb(1), closer) for s in (-1, 1)]
     if None in v: return False
+    # Values too large for numbers of the machine
+    most = max(abs(w) for w in v)
+    if most > 1e300: v = [w / most for w in v]
     a, b = (abs(float(v[0] - v[1])), abs(float(v[2] - v[3])))
     if not b < float("inf"): return False
     return b <= 1e-3 * (1 + abs(float(v[3]))) and b <= a + 1e-15

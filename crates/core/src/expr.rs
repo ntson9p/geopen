@@ -765,16 +765,29 @@ enum Tok {
 }
 
 /// `0,5x` for people who write 0.5 with a comma. Only for text that cannot be read as it is: `(0,5)` is a point.
+/// Never between the arguments of a command, where `Area(f, 0,5, 2)` could mean two things.
 pub fn with_points(src: &str) -> Option<String> {
     let c: Vec<char> = src.chars().collect();
     let digit = |i: usize| c.get(i).is_some_and(char::is_ascii_digit);
     let mut text = false;
+    // For every open bracket: do commas separate things in it?
+    let mut lists: Vec<bool> = vec![];
     // The dot in `1.5,2` shows that this comma is none.
     let number = |i: usize| c[..i].iter().rev().take_while(|c| c.is_ascii_digit() || **c == '.').any(|c| *c == '.') || c[i + 1..].iter().take_while(|c| c.is_ascii_digit() || **c == '.').any(|c| *c == '.');
     let out: String = (0..c.len())
         .map(|i| {
             text ^= matches!(c[i], '"' | '“' | '”');
-            if c[i] == ',' && !text && i > 0 && digit(i - 1) && digit(i + 1) && !number(i) { '.' } else { c[i] }
+            match c[i] {
+                '(' | '{' | '[' if !text => {
+                    let blank = c[..i].iter().rev().take_while(|c| **c == ' ').count();
+                    let name: Vec<char> = c[..i - blank].iter().rev().take_while(|c| c.is_alphanumeric() || **c == '_').copied().collect();
+                    let name: String = name.into_iter().rev().collect();
+                    lists.push(crate::ops::is_cmd(&name) || FUNCS.iter().any(|f| f.0 == name && f.2 > 1));
+                }
+                ')' | '}' | ']' if !text => drop(lists.pop()),
+                _ => {}
+            }
+            if c[i] == ',' && !text && lists.last() != Some(&true) && i > 0 && digit(i - 1) && digit(i + 1) && !number(i) { '.' } else { c[i] }
         })
         .collect();
     (out != src).then_some(out)

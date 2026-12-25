@@ -713,13 +713,15 @@ pub fn closest(f: &Fun, p: V3) -> Option<V3> {
     doubt(s.all);
     let ends = crate::graph::tears(&f.tape, p.x - r, p.x + r, r / 4096.0);
     doubt(ends.crowds.is_empty() && !ends.list.iter().any(|s| s.doubt));
+    // How close the graph comes to `p` at an end that does not belong to it
+    let open = ends.list.iter().flat_map(|s| s.sides.map(|k| if let Lim::At(y) = k.lim { hypot(s.x() - p.x, y.mid() - p.y) } else { f64::INFINITY })).fold(f64::INFINITY, f64::min);
     let ends = ends.list.iter().map(|s| Spot { p: s.p, sure: s.here.sure });
     let all = s.list.iter().copied().chain(ends).filter_map(|s| on(&f.tape, &s));
     let all = all.filter_map(|(v, sure)| if let Value::Point(p) = v { Some((p, sure)) } else { None });
     // Closer than the best one so far, or that one is all there is.
     let (q, sure) = all.min_by(|a, b| a.0.dist(p).total_cmp(&b.0.dist(p)))?;
     // At an open end the graph comes ever closer, but no point is the closest one.
-    if q.dist(p) > r {
+    if q.dist(p) > r.min(open * (1.0 + 1e-9) + 1e-12) {
         return None;
     }
     doubt(sure);
@@ -964,6 +966,30 @@ mod tests {
             ("f(x) = sqrt(min(x,x)-x)+x^2; f''(1)", "-?"),
             ("f(x) = acos(x)*(x-x); f'(1)", "-"),
             ("f(x) = abs(x)*(x-x); f'(0)", "0"),
+            // A condition that changes right beside the place, though the numbers there are not equal
+            ("f(x) = If(ceil(x)<1.5, x); f'(1)", "-"),
+            ("f(x) = If(ceil(x)^4<=7, 1/x); f'(1)", "-"),
+            ("f(x) = If(floor(x)>0.5, x, 7); f'(1)", "-"),
+            ("f(x) = If(abs(x)<1, x^2); f'(0)", "0"),
+            // |u| where u changes its sign without a zero
+            ("Integral(abs(x^2/x), -1, 1)", "1"),
+            ("Integral(abs(x^4/(x^2+x)), -0.5, 0.55)", "0.042434"),
+            ("Integral(abs((x^2-2)^2/(x^2-2)), 0, 2)", "2.437903"),
+            ("Integral(abs(floor(x)+0.5), -1, 1)", "1"),
+            ("Integral(sqrt((x^2/x)^2), -1, 1)", "1"),
+            ("Area(x^2/x, -1, 1)", "1"),
+            ("Area(sign(x), x/2, -1, 1)", "1.5"),
+            ("Area(floor(x), -2.5, 2.5)", "6.5"),
+            // The graph comes closer at an end that does not belong to it: then there is no closest point.
+            ("ClosestPoint((-3, 0.5), 1/If(2x>0.1, cos(x), 0.1x))", "-"),
+            ("ClosestPoint((-3, 0.5), 1/If(2x>=0.1, cos(x), 0.1x))", "(0.05, 1.001251)"),
+            ("ClosestPoint((-3, 0.5), If(x>=0.05, 1/cos(x), 10/x))", "(0.05, 1.001251)"),
+            ("ClosestPoint((0, 0), If(x>1, x))", "-"),
+            // Values that no number of the machine can hold
+            ("Extremum(exp(exp(10))/(x^4+x), -2, 2)", "-?"),
+            ("Extremum(exp(exp(10))*(x^2-1))", "-?"),
+            ("ClosestPoint((0, -1), (x^2-x)/x)", "-"),
+            ("ClosestPoint((1, -1), (x^2-x)/x)", "(0.5, -0.5)"),
             // Must not crash
             ("Root(ln(x+x^x))", "range Root(ln(x+x^x))"),
             ("a = 0; f(x) = e^(x*(e^x)^(a*x)); Root(f)", "none"),

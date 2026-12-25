@@ -190,7 +190,9 @@ Each step is complete and usable on its own.
 ## How to keep it right
 
 - The judge from this study runs in CI on every change, with chosen and with new random formulas: `judge/run.sh 7` does the same
-  with the random formulas number 7.
+  with the random formulas number 7. It checks the graphs (`graphs.py`), zeros, extrema and integrals in a range (`calculus.py`), and
+  what a command says without one, with asymptotes, tangents, sums and derivatives at special places (`commands.py`). A complaint of
+  the judge can be its own mistake, so every one is looked at before something is changed.
 - Every rule for intervals is checked with exact fractions, every function with Arb.
 - A second look at difficult pictures by eye, as for the geometry.
 - GeoGebra is not used as a judge: its licence restricts commercial use, and Arb gives guaranteed limits.

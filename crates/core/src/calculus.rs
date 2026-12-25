@@ -1017,12 +1017,21 @@ pub fn value(t: &Tape, s: &Spot) -> Option<(I, bool)> {
         let m = I::at(s.p.i.mid());
         v = v.and(t.range(m).add(j.c[1].mul(s.p.i.sub(m))));
     }
-    if v.is_empty() || !v.is_finite() || !j.def {
+    let fine = v.width() <= 1e-9 * (1.0 + v.mag());
+    if v.is_empty() || !v.is_finite() || !j.def || !fine {
+        // Where two pieces meet, `v` contains the values of both.
         let here = look(t, Place::On(s.p));
-        let Lim::At(v) = here.lim else { return None };
-        return Some((v, s.sure && here.sure));
+        if let Lim::At(w) = here.lim
+            && w.is_finite()
+            && (w.width() < v.width() || !v.is_finite() || !j.def)
+        {
+            return Some((w, s.sure && here.sure));
+        }
+        if v.is_empty() || !v.is_finite() || !j.def {
+            return None;
+        }
     }
-    Some((v, s.sure && v.width() <= 1e-9 * (1.0 + v.mag())))
+    Some((v, s.sure && fine))
 }
 
 // ---- Integrals ----
@@ -1056,10 +1065,21 @@ pub fn integral(t: &Tape, a: f64, b: f64, around: (f64, f64)) -> Result<I, bool>
         {
             return Ok(v);
         }
-        if s.all && !s.flat && s.list.len() <= 20 {
+        // It also changes its sign where it jumps, and at a hole: x²/x at 0.
+        let jumps = tears(&u, a, b, (b - a) / 4096.0);
+        if s.all && !s.flat && s.list.len() + jumps.list.len() <= 20 && jumps.crowds.is_empty() {
+            let mut places: Vec<I> = s.list.iter().map(|s| s.p.i).chain(jumps.list.iter().map(|s| s.p.i)).collect();
+            places.sort_by(|p, q| p.lo.total_cmp(&q.lo));
+            places.dedup_by(|q, p| {
+                let same = !p.and(*q).is_empty();
+                if same {
+                    *p = p.or(*q);
+                }
+                same
+            });
             let mut sum = ZERO;
             let mut from = a;
-            for x in s.list.iter().map(|s| s.p.i).filter(|x| x.lo > a && x.hi < b).chain([I::at(b)]) {
+            for x in places.into_iter().filter(|x| x.lo > a && x.hi < b).chain([I::at(b)]) {
                 let to = x.mid();
                 let ends = (if from == a { around.0 } else { from }, if to == b { around.1 } else { to });
                 let v = integral(&u, from, to, ends)?;

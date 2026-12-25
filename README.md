@@ -44,6 +44,8 @@ Copy the files of `web/dist` to your site (see [Build](#build)).
 </geo-pen>
 ```
 
+HTML reads `<x` as the start of an element, so put blanks around the sign: `f(x) = x^2, 0 < x < 2`.
+
 A page can hold as many figures as you like; they share one kernel. There are three ways to deliver it:
 
 | | Files | Use it when |
@@ -127,7 +129,7 @@ cd web && npm ci && npm run build && npm run serve
 crates/core    the kernel: objects, commands, tools, undo, files, cameras, hidden lines. Pure Rust without dependencies
 crates/wasm    a thin layer that makes the kernel callable from JavaScript
 web/src        the element: buttons, forms, keyboard, and a painter that draws the kernel's lists on a canvas
-judge          compares graphs, zeros, extrema and integrals with Arb, a library that shares no code with the kernel
+judge          compares graphs, zeros, extrema, integrals and all commands with Arb, a library that shares no code with the kernel
 ```
 
 The kernel knows no browser. It takes pointer positions and returns a list of lines, areas and texts to draw, for the plane and for
