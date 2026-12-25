@@ -124,6 +124,8 @@ def judge(c):
                 if s[i] is None or s[i + 1] is None or s[i] * s[i + 1] >= 0: continue
                 z = seek(arb(xs[i]), arb(xs[i + 1]))
                 if z is None or not continuous(t, z, arb(1e-12 * min(1, abs(float(z)) + 1e-6))): continue
+                # 1/sin(sinh(x^2)) has more poles there than anybody can tell apart, but its value is never close to 0.
+                if d == 0 and not ((y := t.raw(z)) is not None and abs(float(y)) < 1e-6): continue
                 if d == 2 and not (abs(float(t.at(z - arb(10) ** -15, 1) - t.at(z + arb(10) ** -15, 1))) < 1e-6): continue
                 if missing(z): continue
                 if not any(abs(float(z) - x) <= 1e-7 * (1e-3 * (b - a) + abs(x)) for x in known): bad.append(("lost", NAME[d], float(z)))
