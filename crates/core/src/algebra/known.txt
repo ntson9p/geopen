@@ -868,8 +868,8 @@ Solve(x^x = 1/4)                →  Hard
 Solve(x^x = 4)                  →  x = 2
 Solve(x^x = 27)                 →  x = 3
 Solve(x^a = 8, x)               →  x = 8^(1/a), x > 0 ∧ a ≠ 0
-Solve(K = P (1 + r)^n, r)       →  r = (K/P)^(1/n) − 1, 1 + r > 0 ∧ n ≠ 0 ∧ KP > 0
-Solve(K = P (1 + r)^n, n)       →  n = ln(K/P)/ln(r + 1), r > −1 ∧ r ≠ 0 ∧ KP > 0
+Solve(K = P (1 + r)^n, r)       →  r = (K/P)^(1/n) − 1, P ≠ 0 ∧ 1 + r > 0 ∧ n ≠ 0 ∧ KP > 0
+Solve(K = P (1 + r)^n, n)       →  n = ln(K/P)/ln(r + 1), P ≠ 0 ∧ r > −1 ∧ r ≠ 0 ∧ KP > 0
 Solve(K = P (1 + r)^2, r)       →  r = −1 − √(KP)/P ∨ r = √(KP)/P − 1, P ≠ 0 ∧ KP ≥ 0
 Solve(sin(x) = a)               →  x = arcsin(a) + 2kπ ∨ x = π − arcsin(a) + 2kπ, −1 ≤ a ≤ 1, k ∈ ℤ
 Solve(sin(x) = 2a)              →  x = arcsin(2a) + 2kπ ∨ x = π − arcsin(2a) + 2kπ, −1/2 ≤ a ≤ 1/2, k ∈ ℤ
@@ -1335,3 +1335,10 @@ Solve(sqrt(x) <= x/4 + 1)       →  x ≥ 0
 Solve(sin(x) = 1/2 + sqrt(3)/2 (x - pi/6))  →  x ≈ −1.06 ∨ x = π/6
 Solve(ln(x) <= ln(2) + (x-2)/2)  →  x > 0
 Solve(x e^x = e^(-2) (-4 - x))  →  x = −2
+Solve(sqrt(c x^2 + b x) = b, x)  →  x = (√(4b²c + b²) − b)/(2c) ∨ x = −(b + √(4b²c + b²))/(2c), c ≠ 0 ∧ b ≥ 0 ∧ 4b²c + b² ≥ 0
+Solve(b/x^2 = a, x)             →  x = −√(b/a) ∨ x = √(b/a), a ≠ 0 ∧ ab > 0
+Solve(cos(b/x^2) = 1, x)        →  x = −√(b/(2π·k)) ∨ x = √(b/(2π·k)), b ≠ 0 ∧ bk > 0, k ∈ ℤ
+Solve(sin(b/x) = 1/2, x)        →  x = 6b/(12π·k + π) ∨ x = 6b/(π(12k + 5)), b ≠ 0, k ∈ ℤ
+Solve(c/x^2 = a - b, x)         →  x = −√(c/(a − b)) ∨ x = √(c/(a − b)), c ≠ 0 ∧ ac > bc
+Solve(G m/r^2 = a, r)           →  r = −√(Gm/a) ∨ r = √(Gm/a), a ≠ 0 ∧ Gam > 0
+Simplify(sqrt(b)^2 sqrt(b^2 c))  →  b·√(b²c), b ≥ 0

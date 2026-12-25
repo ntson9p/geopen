@@ -636,7 +636,7 @@ fn plain_root(n: u32, u: &Frac, conds: &[Cond]) -> Option<Frac> {
     out.div(&below)
 }
 /// Is `left` not negative wherever `f` is 0?
-fn fits_at(f: &Sum, left: &Sum) -> bool {
+pub fn fits_at(f: &Sum, left: &Sum) -> bool {
     let (Some((k, p, _, 1)), Some((j, q, c, 1))) = (f.in_one(), left.in_one()) else { return false };
     let q: poly::Poly = if c.sign() < 0 { poly::scale(&q, &Int::of(-1)) } else { q };
     let Some(z) = (if k == j && matches!(&*kernel(k), Kernel::Var(_) | Kernel::Letter(_)) { super::poly_zeros(&p) } else { None }) else { return false };

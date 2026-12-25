@@ -677,7 +677,7 @@ mod tests {
                 continue;
             }
             let at: Vec<Expr> = names.iter().map(|_| {
-                let v = Expr::Num(c.next(9) as f64 - 4.0);
+                let v = Expr::Num(if i % 2 == 1 && c.next(4) == 0 { 0.0 } else { c.next(9) as f64 - 4.0 });
                 if c.next(3) == 0 { Expr::Bin('/', Box::new(v), Box::new(Expr::Num(2.0 + c.next(2) as f64))) } else { v }
             }).collect();
             let put = |e: &Expr| names.iter().zip(&at).fold(e.clone(), |e, (n, v)| check::with(&e, n, v));
@@ -688,7 +688,22 @@ mod tests {
                 None
             });
             let Some(r) = alone(|| simplify::rewrite(&put(&e), simplify::Way::Simple)).filter(|_| !zero) else { continue };
+            // √(b x² + a x) = a: letters on the right side as well, if one of these has the value there
+            let r = if i % 2 == 1 {
+                let sides = ["a", "b", "2a", "-b", "a b", "a^2", "a + b", "abs(a)", "b/a", "a - b", "sqrt(a)", "b^2 + 1"];
+                let first = c.next(sides.len() as u64) as usize;
+                let fits = |s: &Expr| alone(|| simplify::rewrite(&put(s), simplify::Way::Simple)).is_some_and(|v| v == r);
+                (0..sides.len()).filter_map(|j| match parse(sides[(first + j) % sides.len()], &d) { Ok((_, Stmt::Expr(e))) => Some(e), _ => None }).find(fits).unwrap_or(r)
+            } else {
+                r
+            };
             let e = Expr::Bin('≡', Box::new(e), Box::new(r));
+            // aˣ is looked at only for a > 0.
+            let mut powers = false;
+            check::change(&e, &mut |e| {
+                powers |= matches!(e, Expr::Bin('^', _, n) if !check::letters(n).is_empty());
+                None
+            });
             all += 1;
             let line = format!("{i}: {} at {}", show(&e), at.iter().map(&show).collect::<Vec<_>>().join(", "));
             if std::env::var("TRACE").is_ok() {
@@ -712,13 +727,13 @@ mod tests {
                     if let Some(c) = conds.filter(|c| !is_met(c)) {
                         open += 1;
                         // For a = 0, nothing has to be said. But if a ≥ 0 is said, there must be no solution for a < 0.
-                        if roots && !is_open(&c) {
+                        if !powers && !is_open(&c) {
                             bad.push(format!("{line}   →   {}, but there is a solution", show(&s.e)));
                         }
                         continue;
                     }
                     let k = s.k.unwrap_or(Expr::Letter("none".into()));
-                    if !(-300..=300).any(|n| is_met(&check::with(&put(e), &k, &Expr::Num(f64::from(n))))) && !(roots && is_open(&put(e))) {
+                    if !(-300..=300).any(|n| is_met(&check::with(&put(e), &k, &Expr::Num(f64::from(n))))) && !is_open(&put(e)) {
                         bad.push(format!("{line}   →   {}", show(&s.e)));
                     }
                 }

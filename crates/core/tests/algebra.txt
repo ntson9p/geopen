@@ -754,9 +754,9 @@ Solve(S = 2 pi r^2 + 2 pi r h, h)
 Solve(S = 2 pi r^2 + 2 pi r h, r)
     result25: Solve(S = 2 * pi * r^2 + 2 * pi * r * h, r)   →  r = −h/2 − √(π²·h² + 2π·S)/(2π) ∨ r = √(π²·h² + 2π·S)/(2π) − h/2, π·h² + 2S ≥ 0
 Solve(A = P(1+r)^n, n)
-    result26: Solve(A = P * (1 + r)^n, n)   →  n = ln(A/P)/ln(r + 1), r > −1 ∧ r ≠ 0 ∧ AP > 0
+    result26: Solve(A = P * (1 + r)^n, n)   →  n = ln(A/P)/ln(r + 1), P ≠ 0 ∧ r > −1 ∧ r ≠ 0 ∧ AP > 0
 Solve(A = P (1+r)^n, r)
-    result27: Solve(A = P * (1 + r)^n, r)   →  r = (A/P)^(1/n) − 1, 1 + r > 0 ∧ n ≠ 0 ∧ AP > 0
+    result27: Solve(A = P * (1 + r)^n, r)   →  r = (A/P)^(1/n) − 1, P ≠ 0 ∧ 1 + r > 0 ∧ n ≠ 0 ∧ AP > 0
 Solve(1/f = 1/a + 1/b, b)
     result28: Solve(1 / f = 1 / a + 1 / b, b)   →  b = af/(a − f), a ≠ f ∧ f ≠ 0 ∧ a ≠ 0
 Solve(v^2 = u^2 + 2 a s, u)
@@ -764,7 +764,7 @@ Solve(v^2 = u^2 + 2 a s, u)
 Solve(E = 1/2 m v^2, v)
     result30: Solve(E = 1 / 2 * m * v^2, v)   →  v = −√(2E/m) ∨ v = √(2E/m), m ≠ 0 ∧ Em ≥ 0
 Solve(F = G m n/r^2, r)
-    result31: Solve(F = G * m * n / r^2, r)   →  r = −√(Gmn/F) ∨ r = √(Gmn/F), FGmn > 0
+    result31: Solve(F = G * m * n / r^2, r)   →  r = −√(Gmn/F) ∨ r = √(Gmn/F), F ≠ 0 ∧ FGmn > 0
 Solve(sin(x) = sin(a), x)
     result32: Solve(sin(x) = sin(a), x)   →  x = a + 2kπ ∨ x = π − a + 2kπ, k ∈ ℤ
 Simplify(1/(sqrt(a)+sqrt(b)) + 1/(sqrt(a)-sqrt(b)))
@@ -774,9 +774,9 @@ Simplify(ln(2)/ln(1.02))
 Solve(ln(x/a) = b, x)
     result35: Solve(ln(x / a) = b, x)   →  x = a·e^b, a ≠ 0
 Solve(N = N_0 e^(-k t), t)
-    result36: Solve(N = N_0 * e^((-k) * t), t)   →  t = ln(N_0/N)/k, k ≠ 0 ∧ N·N_0 > 0
+    result36: Solve(N = N_0 * e^((-k) * t), t)   →  t = ln(N_0/N)/k, N ≠ 0 ∧ k ≠ 0 ∧ N·N_0 > 0
 Solve(N = N_0 2^(-t/T), t)
-    result37: Solve(N = N_0 * 2^((-t) / T), t)   →  t = T·log(2, N_0/N), N·N_0 > 0 ∧ T ≠ 0
+    result37: Solve(N = N_0 * 2^((-t) / T), t)   →  t = T·log(2, N_0/N), N ≠ 0 ∧ N·N_0 > 0 ∧ T ≠ 0
 Solve(pH = -log(10, H), H)
     error unsolved Solve(pH = -log(10, H), H)
 Solve(V = 4/3 pi r^3, r)
@@ -912,10 +912,10 @@ Solve(S = 2 pi r^2 + 2 pi r h, r)
     result1: Solve(S = 2 * pi * r^2 + 2 * pi * r * h, r)   →  r = −h/2 − √(π²·h² + 2π·S)/(2π) ∨ r = √(π²·h² + 2π·S)/(2π) − h/2, π·h² + 2S ≥ 0
 
 Solve(A = P(1+r)^n, n)
-    result1: Solve(A = P * (1 + r)^n, n)   →  n = ln(A/P)/ln(r + 1), r > −1 ∧ r ≠ 0 ∧ AP > 0
+    result1: Solve(A = P * (1 + r)^n, n)   →  n = ln(A/P)/ln(r + 1), P ≠ 0 ∧ r > −1 ∧ r ≠ 0 ∧ AP > 0
 
 Solve(A = P (1+r)^n, r)
-    result1: Solve(A = P * (1 + r)^n, r)   →  r = (A/P)^(1/n) − 1, 1 + r > 0 ∧ n ≠ 0 ∧ AP > 0
+    result1: Solve(A = P * (1 + r)^n, r)   →  r = (A/P)^(1/n) − 1, P ≠ 0 ∧ 1 + r > 0 ∧ n ≠ 0 ∧ AP > 0
 
 Solve(1/f = 1/a + 1/b, b)
     result1: Solve(1 / f = 1 / a + 1 / b, b)   →  b = af/(a − f), a ≠ f ∧ f ≠ 0 ∧ a ≠ 0
@@ -927,7 +927,7 @@ Solve(E = 1/2 m v^2, v)
     result1: Solve(E = 1 / 2 * m * v^2, v)   →  v = −√(2E/m) ∨ v = √(2E/m), m ≠ 0 ∧ Em ≥ 0
 
 Solve(F = G m n/r^2, r)
-    result1: Solve(F = G * m * n / r^2, r)   →  r = −√(Gmn/F) ∨ r = √(Gmn/F), FGmn > 0
+    result1: Solve(F = G * m * n / r^2, r)   →  r = −√(Gmn/F) ∨ r = √(Gmn/F), F ≠ 0 ∧ FGmn > 0
 
 Solve(sin(x) = sin(a), x)
     result1: Solve(sin(x) = sin(a), x)   →  x = a + 2kπ ∨ x = π − a + 2kπ, k ∈ ℤ
@@ -942,10 +942,10 @@ Solve(ln(x/a) = b, x)
     result1: Solve(ln(x / a) = b, x)   →  x = a·e^b, a ≠ 0
 
 Solve(N = N_0 e^(-k t), t)
-    result1: Solve(N = N_0 * e^((-k) * t), t)   →  t = ln(N_0/N)/k, k ≠ 0 ∧ N·N_0 > 0
+    result1: Solve(N = N_0 * e^((-k) * t), t)   →  t = ln(N_0/N)/k, N ≠ 0 ∧ k ≠ 0 ∧ N·N_0 > 0
 
 Solve(N = N_0 2^(-t/T), t)
-    result1: Solve(N = N_0 * 2^((-t) / T), t)   →  t = T·log(2, N_0/N), N·N_0 > 0 ∧ T ≠ 0
+    result1: Solve(N = N_0 * 2^((-t) / T), t)   →  t = T·log(2, N_0/N), N ≠ 0 ∧ N·N_0 > 0 ∧ T ≠ 0
 
 Solve(pH = -log(10, H), H)
     error unsolved Solve(pH = -log(10, H), H)
@@ -1116,7 +1116,7 @@ Solve(s = v t + 1/2 a t^2, a)
     result1: Solve(s = v * t + 1 / 2 * a * t^2, a)   →  a = 2s/t² − 2v/t, t ≠ 0
 
 Solve(E = m c^2/sqrt(1-v^2/c^2), v)
-    result1: Solve(E = m * c^2 / sqrt(1 - v^2 / c^2), v)   →  v = −|c|·√(E² − c⁴m²)/|E| ∨ v = |c|·√(E² − c⁴m²)/|E|, c⁴m² ≤ E² ∧ Em > 0 ∧ c ≠ 0
+    result1: Solve(E = m * c^2 / sqrt(1 - v^2 / c^2), v)   →  v = −|c|·√(E² − c⁴m²)/|E| ∨ v = |c|·√(E² − c⁴m²)/|E|, E ≠ 0 ∧ c⁴m² ≤ E² ∧ Em > 0 ∧ c ≠ 0
 
 Solve(L = 10 log(10, I/k), I)
     result1: Solve(L = 10 * log(10, I / k), I)   →  I = k·10^(L/10), k ≠ 0
@@ -1125,7 +1125,7 @@ Solve(y = ln(x + sqrt(x^2+1)), x)
     result1: Solve(y = ln(x + sqrt(x^2 + 1)), x)   →  x = (e^y − e^(−y))/2
 
 Solve(K = P(1 + p/100)^n, p)
-    result1: Solve(K = P * (1 + p / 100)^n, p)   →  p = 100((K/P)^(1/n) − 1), 1 + p/100 > 0 ∧ n ≠ 0 ∧ KP > 0
+    result1: Solve(K = P * (1 + p / 100)^n, p)   →  p = 100((K/P)^(1/n) − 1), P ≠ 0 ∧ 1 + p/100 > 0 ∧ n ≠ 0 ∧ KP > 0
 
 Solve(K = P(1 + p/100)^3, p)
     result1: Solve(K = P * (1 + p / 100)^3, p)   →  p = 100(∛(KP²) − P)/P, P ≠ 0
@@ -1305,7 +1305,7 @@ Solve(T = 2pi sqrt(m/k), k)
     result1: Solve(T = 2 * pi * sqrt(m / k), k)   →  k = 4π²·m/T², T > 0 ∧ m ≠ 0
 
 Solve(F = G m M/r^2, r)
-    result1: Solve(F = G * m * M / r^2, r)   →  r = −√(GMm/F) ∨ r = √(GMm/F), FGMm > 0
+    result1: Solve(F = G * m * M / r^2, r)   →  r = −√(GMm/F) ∨ r = √(GMm/F), F ≠ 0 ∧ FGMm > 0
 
 Solve(v = sqrt(2 g h), h)
     result1: Solve(v = sqrt(2 * g * h), h)   →  h = v²/(2g), g ≠ 0 ∧ v ≥ 0
@@ -1329,10 +1329,10 @@ Solve(a = sqrt(1-x^2/b^2), x)
     result1: Solve(a = sqrt(1 - x^2 / b^2), x)   →  x = −√(b² − a²b²) ∨ x = √(b² − a²b²), b ≠ 0 ∧ 0 ≤ a ≤ 1
 
 Solve(t = u/sqrt(1-v^2/c^2), v)
-    result1: Solve(t = u / sqrt(1 - v^2 / c^2), v)   →  v = −|c|·√(t² − u²)/|t| ∨ v = |c|·√(t² − u²)/|t|, t² ≥ u² ∧ tu > 0 ∧ c ≠ 0
+    result1: Solve(t = u / sqrt(1 - v^2 / c^2), v)   →  v = −|c|·√(t² − u²)/|t| ∨ v = |c|·√(t² − u²)/|t|, t ≠ 0 ∧ t² ≥ u² ∧ tu > 0 ∧ c ≠ 0
 
 Solve(t = u/sqrt(1-v^2/c^2), c)
-    result1: Solve(t = u / sqrt(1 - v^2 / c^2), c)   →  c = −√(t²v²/(t² − u²)) ∨ c = √(t²v²/(t² − u²)), tu > 0 ∧ v ≠ 0 ∧ t² > u²
+    result1: Solve(t = u / sqrt(1 - v^2 / c^2), c)   →  c = −√(t²v²/(t² − u²)) ∨ c = √(t²v²/(t² − u²)), t ≠ 0 ∧ tu > 0 ∧ v ≠ 0 ∧ t² > u²
 
 Solve(L = a sqrt(1-v^2/c^2), v)
     result1: Solve(L = a * sqrt(1 - v^2 / c^2), v)   →  v = −|c|·√(a² − L²)/|a| ∨ v = |c|·√(a² − L²)/|a|, a ≠ 0 ∧ c ≠ 0 ∧ La ≥ 0 ∧ L² ≤ a²
@@ -1350,13 +1350,13 @@ Solve(V = pi r^2 h, r)
     result1: Solve(V = pi * r^2 * h, r)   →  r = −√(V/(π·h)) ∨ r = √(V/(π·h)), h ≠ 0 ∧ Vh ≥ 0
 
 Solve(K = P (1 + p/100)^n, p)
-    result1: Solve(K = P * (1 + p / 100)^n, p)   →  p = 100((K/P)^(1/n) − 1), 1 + p/100 > 0 ∧ n ≠ 0 ∧ KP > 0
+    result1: Solve(K = P * (1 + p / 100)^n, p)   →  p = 100((K/P)^(1/n) − 1), P ≠ 0 ∧ 1 + p/100 > 0 ∧ n ≠ 0 ∧ KP > 0
 
 Solve(K = P (1 + p/100)^n, n)
-    result1: Solve(K = P * (1 + p / 100)^n, n)   →  n = ln(K/P)/ln(p/100 + 1), p > −100 ∧ p ≠ 0 ∧ KP > 0
+    result1: Solve(K = P * (1 + p / 100)^n, n)   →  n = ln(K/P)/ln(p/100 + 1), P ≠ 0 ∧ p > −100 ∧ p ≠ 0 ∧ KP > 0
 
 Solve(K = P e^(r t), t)
-    result1: Solve(K = P * e^(r * t), t)   →  t = ln(K/P)/r, r ≠ 0 ∧ KP > 0
+    result1: Solve(K = P * e^(r * t), t)   →  t = ln(K/P)/r, P ≠ 0 ∧ r ≠ 0 ∧ KP > 0
 
 Solve(s = v t + a t^2/2, t)
     result1: Solve(s = v * t + a * t^2 / 2, t)   →  t = −(v + √(2as + v²))/a ∨ t = (√(2as + v²) − v)/a, a ≠ 0 ∧ 2as + v² ≥ 0
@@ -1374,7 +1374,7 @@ Solve(p = m v/sqrt(1-v^2/c^2), v)
     result1: Solve(p = m * v / sqrt(1 - v^2 / c^2), v)   →  v = −√(c²p²/(c²m² + p²)) ∧ mp ≤ 0 ∨ v = √(c²p²/(c²m² + p²)) ∧ mp ≥ 0, c ≠ 0 ∧ m ≠ 0
 
 Solve(p = m v/sqrt(1-v^2/c^2), c)
-    result1: Solve(p = m * v / sqrt(1 - v^2 / c^2), c)   →  c = −|v|·|p|/√(p² − m²v²) ∨ c = |v|·|p|/√(p² − m²v²), mpv > 0 ∧ m²v² < p²
+    result1: Solve(p = m * v / sqrt(1 - v^2 / c^2), c)   →  c = −|v|·|p|/√(p² − m²v²) ∨ c = |v|·|p|/√(p² − m²v²), p ≠ 0 ∧ mpv > 0 ∧ m²v² < p²
 
 Solve(sqrt(x^2+a) = x + b, x)
     result1: Solve(sqrt(x^2 + a) = x + b, x)   →  x = a/(2b) − b/2, b ≠ 0 ∧ b³ + ab ≥ 0

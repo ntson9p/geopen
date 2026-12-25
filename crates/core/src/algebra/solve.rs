@@ -649,6 +649,54 @@ fn left_out(parts: &[(Expr, Vec<Cond>)], must: &[Cond]) -> Option<Vec<(K, Frac)>
     }
     Some(out)
 }
+/// a b > 0 says a ≠ 0 as well. But if nothing was said about a = 0, this must be seen: b/x² = a has the solution √(b/a), and
+/// for a = b = 0 everything but 0 is one. `none` tells when there is surely no solution with something in the place of a letter.
+fn hidden(parts: &[(Expr, Vec<Cond>)], must: &[Cond], turn: Option<K>, none: &dyn Fn(K, &Frac) -> Option<Vec<Expr>>) -> Vec<Expr> {
+    let strong: Vec<Vec<Cond>> = parts.iter().map(|p| stronger([&p.1[..], must].concat(), &[])).collect();
+    let is_swallowed = |u: &Sum| strong.iter().flatten().any(|c| matches!(c, Cond::Pos(q) if letter(std::slice::from_ref(c)).is_none() && q.div_exact(u).is_some()));
+    let mut all: Vec<&Sum> = vec![];
+    for c in must.iter().chain(parts.iter().flat_map(|p| &p.1)) {
+        if let Cond::NonZero(u) = c && !all.contains(&u) && !turn.is_some_and(|t| depends(&Frac::sum(u.clone()), t)) {
+            all.push(u);
+        }
+    }
+    let (mut left, mut seen): (Vec<&Sum>, Vec<&Sum>) = all.into_iter().partition(|u| is_swallowed(u));
+    // Only what is really written
+    seen.retain(|u| strong.iter().all(|s| s.iter().any(|c| matches!(c, Cond::NonZero(q) if q == *u))));
+    left.sort_by_key(|u| u.0.len());
+    let mut out = vec![];
+    for u in left {
+        // The letter that is a number or a formula of the others then
+        let zero = |l: &K| match &u.along(*l)[..] {
+            [(Power::ONE, _)] => Some((*l, Frac::int(0))),
+            [(e, a), (Power::ONE, b)] if e.n == 0 && b.as_rat().is_some() => Some((*l, Frac::sum(a.neg()).div(&Frac::sum(b.clone()))?)),
+            _ => None,
+        };
+        let is_letter = |k: &K| matches!(&*kernel(*k), Kernel::Letter(_));
+        let is_said = |(l, p): (K, Frac)| {
+            // t = u is no case of its own if t ≠ 0 is said and there are only solutions for u = 0.
+            let known: Vec<Sum> = seen.iter().filter_map(|s| Some(put(&Frac::sum((*s).clone()), l, &p).ok()?.n)).filter(|s| !s.is_zero()).collect();
+            none(l, &p)?.iter().all(|w| match w {
+                Expr::Bin('≠', a, b) => {
+                    let mut rd = Reader::default();
+                    let w = rd.read(a).and_then(|a| a.sub(&rd.read(b)?));
+                    w.is_some_and(|w| known.iter().any(|s| s.div_exact(&w.n.primitive()).is_some()))
+                }
+                _ => false,
+            }).then_some(())
+        };
+        if u.kernels().iter().filter(|k| is_letter(k)).find_map(zero).and_then(is_said).is_none() {
+            out.push(cond(&Cond::NonZero(u.clone())));
+            seen.push(u);
+        }
+    }
+    out
+}
+/// k ≠ −5/12 says nothing about a whole number.
+fn is_never_whole(c: &Cond, turn: K) -> bool {
+    let Cond::NonZero(u) = c else { return false };
+    matches!(&u.along(turn)[..], [(e, a), (Power::ONE, b)] if e.n == 0 && Frac::sum(a.clone()).div(&Frac::sum(b.clone())).and_then(|q| q.as_rat()).is_some_and(|q| !q.is_whole()))
+}
 /// Conditions that hold only for one number: −3a² ≥ 0 for a = 0
 fn only_place(conds: &[Cond]) -> Option<(K, Frac)> {
     let l = letter(conds)?;
@@ -876,8 +924,9 @@ fn with_letters(e: &Expr, x: &Expr, v: K, bases: &[Expr], k: &Expr) -> Result<So
             }
         };
         {
-            for Way { at, conds, e: short } in ways {
+            for Way { at, mut conds, e: short } in ways {
                 turns |= turn.is_some_and(|k| depends(&at, k));
+                conds.retain(|c| !turn.is_some_and(|k| is_never_whole(c, k)));
                 extra.extend(conds.iter().filter(|c| matches!(c, Cond::NonZero(_))).cloned());
                 let mut rd = Reader { conds: conds.clone(), nowhere: false };
                 // Everything that must hold for the original, with the solution in it
@@ -907,7 +956,7 @@ fn with_letters(e: &Expr, x: &Expr, v: K, bases: &[Expr], k: &Expr) -> Result<So
                 }
                 let mut all_conds = conds;
                 for c in rd.conds {
-                    if !all_conds.contains(&c) {
+                    if !all_conds.contains(&c) && !turn.is_some_and(|k| is_never_whole(&c, k)) {
                         all_conds.push(c);
                     }
                 }
@@ -1003,7 +1052,24 @@ fn with_letters(e: &Expr, x: &Expr, v: K, bases: &[Expr], k: &Expr) -> Result<So
             parts.iter_mut().for_each(|p| own.iter().for_each(|c| if !p.1.contains(c) { p.1.push(c.clone()) }));
             parts.extend(more);
         }
-        Some(together(parts, must, bases))
+        let none = |l: K, p: &Frac| match solve(&super::check::with(e, &name(l), &Writer(&[]).frac(p)), x).ok()?.e {
+            Expr::Bool(false) => Some(vec![]),
+            Expr::Cmd(_, _, v) if v.last() == Some(&Expr::Bool(false)) => {
+                let (mut out, mut left) = (vec![], vec![v[0].clone()]);
+                while let Some(e) = left.pop() {
+                    if let Expr::Bin('∧', a, b) = e { left.extend([*a, *b]) } else { out.push(e) }
+                }
+                Some(out)
+            }
+            _ => None,
+        };
+        let unseen = hidden(&parts, &must, turn, &none);
+        let e = together(parts, must, bases);
+        let (first, e) = match e {
+            Expr::Cmd(crate::ops::Op::If, _, mut v) if v.len() == 2 => (Some(v.remove(0)), v.remove(0)),
+            e => (None, e),
+        };
+        Some(only(all('∧', unseen.into_iter().chain(first).collect()), e))
     };
     match go() {
         Some(e) => Ok(Solved { e, k: turns.then(|| k.clone()) }),

@@ -265,13 +265,22 @@ fn split_root(n: u32, u: &Frac, conds: &[Cond]) -> Option<Frac> {
     let (c, f) = factors(&top)?;
     let mut rest = Frac::rat(Rat::int(c.sign().into()));
     let mut out = root(n, &Frac::rat(c.abs()), conds)?;
-    for (f, e) in f {
-        let p = Frac::sum(f.clone());
-        if e.d == 1 && (n % 2 == 1 || surely(&f, conds).at_least_0()) {
-            out = out.mul(&root(n, &p, conds)?.pow(e.n.try_into().ok()?)?)?;
-        } else {
-            rest = rest.mul(&if e.d == 1 { p.pow(e.n.try_into().ok()?)? } else { let [(m, _)] = &f.0[..] else { return None }; Frac::power_of(m[0].0, e)? })?;
+    let up = |(f, e): &(Sum, Power)| if e.d == 1 { Frac::sum(f.clone()).pow(e.n.try_into().ok()?) } else { let [(m, _)] = &f.0[..] else { return None }; Frac::power_of(m[0].0, *e) };
+    let (mut alone, others): (Vec<_>, Vec<_>) = f.into_iter().partition(|(f, e)| e.d == 1 && (n % 2 == 1 || surely(f, conds).at_least_0()));
+    for t in &others {
+        rest = rest.mul(&up(t)?)?;
+    }
+    // √(a²b) has a value for a = 0 and b < 0, but a·√b has none.
+    if n % 2 == 0 && !surely(&rest.n, conds).at_least_0() {
+        let left = rest.n.clone();
+        let is_safe = |f: &Sum| surely(f, conds) == Sign::Pos || !u.d.is_fixed() && u.d.div_exact(f).is_some() || fits_at(f, &left)
+            || conds.iter().any(|c| matches!(c, Cond::NonZero(q) if q.primitive() == f.primitive()));
+        for t in alone.extract_if(.., |t| !is_safe(&t.0)) {
+            rest = rest.mul(&up(&t)?)?;
         }
+    }
+    for (f, e) in &alone {
+        out = out.mul(&root(n, &Frac::sum(f.clone()), conds)?.pow(e.n.try_into().ok()?)?)?;
     }
     out.mul(&root(n, &rest, conds)?)?.div(&below)
 }
