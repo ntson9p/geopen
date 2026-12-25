@@ -71,13 +71,15 @@ def judge(c):
                         ctx.prec = 4000
                         l, r = t.sign(X - e, d), t.sign(X + e, d)
                         ctx.prec = 700
+                    # min(x, 0.25) - x is a ball around 0 for x < 0.25.
+                    if UNKNOWN in [t.f(X + s * e * w) for s in (-1, 1) for w in (arb(1), arb(10) ** -60)]: notes.append("open"); continue
                     if l is None or r is None or l * r >= 0 or not continuous(t, X, e, arb(10) ** -60): bad.append(("wrong", NAME[d], x, l, r))
                     continue
                 y = t.raw(X)
                 if y is not None and y == 0: continue
                 # sign(cos(x)) is 0 at pi/2, but that cannot be seen from a number nearby. sqrt(cos(x) - 1) has values only at
                 # 2 pi, 4 pi, ... No number is one of them.
-                if t.f(arb(x, 1e-15 * abs(x))) is UNKNOWN and ("sign" in c["f"] or l is None and r is None): continue
+                if t.f(arb(x, 1e-13 * abs(x))) is UNKNOWN and (any(w in c["f"] for w in ("sign", "ceil", "floor", "round")) or l is None and r is None): continue
                 # At an end of the domain perhaps only one side has values.
                 near = [v for v in (t.raw(X + s * min(abs(X) * arb(2) ** -49, e / 1000)) for s in (-1, 0, 1)) if v is not None]
                 far = [v for v in (t.raw(X - e), t.raw(X + e)) if v is not None]
@@ -133,7 +135,7 @@ def judge(c):
                     y = t.raw(l)
                     # exp(1/x) comes close to 0 on one side only
                     beside = [t.raw(l + s * arb(10) ** -12) for s in (-1, 1)]
-                    if y is not None and None not in beside and max(abs(v) for v in beside) < 1e-3 and abs(float(y)) < 1e-30 and not missing(l) and not any(abs(float(l) - x) <= 1e-7 * (1e-3 * (b - a) + abs(x)) for x in known): bad.append(("lost", "touching zero", float(l)))
+                    if y is not None and None not in beside and max(abs(v) for v in beside) < 1e-3 and abs(float(y)) < min(1e-30, float(max(abs(v) for v in beside))) and not missing(l) and not any(abs(float(l) - x) <= 1e-7 * (1e-3 * (b - a) + abs(x)) for x in known): bad.append(("lost", "touching zero", float(l)))
         ctx.prec = 128
         v, n = c["integral"], 4000
         x = [a + arb(b - a) * (2 * i + 1) / (2 * n) for i in range(n)]

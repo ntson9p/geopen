@@ -92,6 +92,10 @@ impl Special {
         let Lim::At(v) = self.here.lim else { return false };
         self.sides.iter().all(|s| matches!(s.lim, Lim::At(l) if !l.and(v).is_empty()))
     }
+    /// Is there surely nothing, neither at the place nor beside it?
+    fn gap(&self) -> bool {
+        self.sure() && [&self.here, &self.sides[0], &self.sides[1]].iter().all(|s| s.lim == Lim::Undefined)
+    }
     fn sure(&self) -> bool {
         self.here.sure && self.sides.iter().all(|s| s.sure)
     }
@@ -122,6 +126,15 @@ impl Special {
         let p = if other.is_empty() { i } else { I::new(here - w, here + w) };
         Special { p: Point { i: p, q: Q::NONE }, here: at(here), sides, doubt: true }
     }
+}
+
+/// Are there many different values, like those of tan(ln(x)) beside 0, and not only two or three steps?
+fn wild(t: &Tape, i: I) -> bool {
+    let near = (1..200).map(|k| 0.8f64.powi(k)).flat_map(|k| [k, 1.0 - k]);
+    let mut v: Vec<f64> = near.map(|k| t.val(i.lo + i.width() * k)).filter(|y| y.is_finite()).collect();
+    v.sort_by(f64::total_cmp);
+    v.dedup_by(|b, a| *b - *a <= 1e-3 * (1.0 + a.abs()));
+    v.len() > 8
 }
 
 /// Finds all places between `a` and `b` where the function has gaps, jumps, or an end. Places
@@ -189,9 +202,14 @@ pub fn tears(t: &Tape, a: f64, b: f64, px: f64) -> Tears {
             } else {
                 // Rounding makes 1 / cos(sinh(e^x)) unclear in many numbers around a single pole. But where there
                 // is more room than that, there can be two places, like 0 and 10^-7 in sign(log(x) + 7).
-                let one = (hull.width() <= 64.0 * f64::EPSILON * hull.mig()).then(|| Special::new(t, Point { i: hull, q: Q::NONE }, px));
+                let tight = hull.width() <= 64.0 * f64::EPSILON * hull.mig();
+                let one = tight.then(|| Special::new(t, Point { i: hull, q: Q::NONE }, px));
                 r.list.truncate(old);
-                r.list.push(one.filter(|s| s.sure() && !s.joined()).unwrap_or_else(|| Special::guess(t, hull)));
+                if !tight && wild(t, hull) {
+                    r.crowds.push(hull);
+                } else {
+                    r.list.push(one.filter(|s| s.sure() && !s.joined()).unwrap_or_else(|| Special::guess(t, hull)));
+                }
             }
         } else if found.len() > 8 {
             // What was found in a crowd helps nobody.
@@ -249,6 +267,9 @@ fn refine(t: &Tape, g: I, size: f64, budget: &mut usize, list: &mut Vec<Special>
                 }
             };
             seen = Some(s);
+            // In the middle of a gap, nothing happens. The end of the gap can be close to it, like -0.73908513... in
+            // 1 / max(cos(x) + x, 0).
+            let gap = s.gap();
             let p = s.p.i;
             let covers = |s: &Side, d: f64| d <= 0.0 || (s.whole || s.lim == Lim::Undefined && s.sure) && s.reach >= d;
             // An undefined side can also be proven piece by piece.
@@ -258,7 +279,7 @@ fn refine(t: &Tape, g: I, size: f64, budget: &mut usize, list: &mut Vec<Special>
                 && (covers(r, g.hi - p.lo) || far(r, (p.hi + r.reach).next_down().max(p.hi.next_up()), g.hi));
             // Where nothing happens at the fraction itself, the place is another one close to it.
             let tiny = g.width() <= 1e-6 * px && !(s.joined() && s.sure());
-            if fine || tiny || g.width() <= 16.0 * f64::EPSILON * g.mag() {
+            if fine || !gap && (tiny || g.width() <= 16.0 * f64::EPSILON * g.mag()) {
                 s.here.sure &= fine || !tiny;
                 s.doubt = !fine && tiny;
                 list.push(s);
@@ -272,7 +293,7 @@ fn refine(t: &Tape, g: I, size: f64, budget: &mut usize, list: &mut Vec<Special>
             while v <= g.hi {
                 if let Some(q) = [Q::decimal(v), Q::exact(v)].into_iter().find(|q| q.known() && t.exact(*q).1) {
                     let at = Special::new(t, Point::frac(q), size);
-                    let calm = at.joined() && at.sure();
+                    let calm = at.joined() && at.sure() || at.gap();
                     if !calm || !s.sure() {
                         s = Special { doubt: calm, ..at };
                     }
@@ -352,7 +373,7 @@ pub fn plot(t: &Tape, v: &Frame) -> Plot {
         match stop {
             Stop::Crowd(c) => {
                 j.part(a, c.lo.max(a));
-                if c.width() * v.sx > 0.01 {
+                if c.width() * v.sx > 0.01 || wild(t, *c) {
                     j.crowd = true;
                     j.cells(c.lo.max(a), c.hi);
                     j.crowd = false;
@@ -890,6 +911,8 @@ mod tests {
             let p = draw(f, -20.0, 20.0, -3.0, 3.0);
             assert!(p.runs.iter().all(|r| r.iter().all(|p| p.1 == r[0].1)), "{f}: {:?}", p.runs);
         }
+        // Endlessly many branches within a tenth of a pixel
+        assert!(draw("tan(log(3x))", -0.55, 0.55, -2.0, 2.0).bands.iter().any(|b| b.x0 <= 1e-6 && b.x1 >= 1e-6 && !b.sure));
         // What is missing beside 0 is marked, if it is high.
         assert!(!draw("sign(x^4) ln(x)", -1.0, 1.0, -1000.0, 1000.0).bands.is_empty());
         // Jumps are none of that, even many of them.

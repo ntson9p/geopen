@@ -80,7 +80,10 @@ def at(q, r, f, ok=lambda x: True):
 plus, minus = both(lambda a, b: a + b, lambda a, b: a + b), both(lambda a, b: a - b, lambda a, b: a - b)
 def mul(x, y): return ZERO if x.q == 0 or y.q == 0 else both(lambda a, b: a * b, lambda a, b: a * b)(x, y)
 inside = lambda x: less(absolute(x), ONE, True)
-ENV = dict(Q=Q, N=N, plus=plus, minus=minus, mul=mul, divide=divide, power=power, neg=neg, less=less, abs=absolute, sign=sign, floor=whole(False), ceil=whole(True), round=nearest,
+def within(x):
+    if not inside(x): raise ValueError
+    return x
+ENV = dict(Q=Q, N=N, within=within, plus=plus, minus=minus, mul=mul, divide=divide, power=power, neg=neg, less=less, abs=absolute, sign=sign, floor=whole(False), ceil=whole(True), round=nearest,
     sqrt=lambda x: root(x, 2), cbrt=lambda x: root(x, 3), sin=at(0, 0, arb.sin), cos=at(0, 1, arb.cos), tan=at(0, 0, arb.tan), exp=at(0, 1, arb.exp), ln=at(1, 0, arb.log, lambda x: less(ZERO, x)),
     log=at(1, 0, lambda b: b.log() / arb(10).log(), lambda x: less(ZERO, x)), asin=at(0, 0, arb.asin, inside), acos=at(1, 0, arb.acos, inside), atan=at(0, 0, arb.atan),
     sinh=at(0, 0, arb.sinh), cosh=at(0, 1, arb.cosh), tanh=at(0, 0, arb.tanh), pi=lambda: N(None, arb.pi()),
@@ -105,6 +108,9 @@ class Rewrite(ast.NodeTransformer):
         return ast.BoolOp(ast.And(), out) if len(out) > 1 else out[0]
     def visit_Call(self, n):
         a = [self.visit(e) for e in n.args]
+        # sin(asin(1)) is exactly 1, not a ball around it.
+        u = n.args[0]
+        if isinstance(u, ast.Call) and (n.func.id, u.func.id) in (("sin", "asin"), ("cos", "acos")): return self.call("within", self.visit(u.args[0]))
         # The same twice: nobody can tell which of two equal balls is larger.
         if n.func.id in ("min", "max") and len(n.args) == 2 and ast.dump(n.args[0]) == ast.dump(n.args[1]): return a[0]
         if n.func.id != "If": return ast.Call(n.func, a, [])
@@ -227,13 +233,14 @@ class Judge:
             self.fail(src, "has a sum")
             return
         ctx.prec = 500
-        out, open_end = arb(0), False
+        out, open_end, dark = arb(0), False, False
         for k in range(n):
             l = a + k * h
             m = 40
             x = [l] + [l + h * Q(i, m) + s * h for i in range(m + 1) for s in (-Q(1, 2 ** 40), -Q(1, 2 ** 150), 0, Q(1, 2 ** 150), Q(1, 2 ** 40)) if 0 < i < m or (s > 0 if i == 0 else s < 0)] + [l + h]
             y = [self.f(p) for p in x]
             open_end |= y[0] is None or y[-1] is None
+            dark |= UNKNOWN in y
             # Single missing points do not count.
             if any(p is None and q is None for p, q in zip(y, y[5:])): ctx.prec = PREC; return self.fail(src, "gap", v[0]) if not doubt else None
             ok = [(float(side * w), i) for i, w in enumerate(y) if w not in (None, UNKNOWN) and w.rad() < 1e-15 * (1 + abs(w))]
@@ -257,7 +264,8 @@ class Judge:
         rough = (1e-1 if open_end else 2e-2) if doubt or side * (arb(v[0]) - t) > 0 else 1e-8
         if close(arb(v[0]), t, rough, rough): return
         # sign(sin(x^2))^2 is 0 at the root of pi, and no sample is that number.
-        if "sign" in self.c["f"] and side * (arb(v[0]) - t) > 0: self.notes.append("open"); return
+        # Neither is ceil(sqrt(x) x^0.5) known at 1.
+        if ("sign" in self.c["f"] or dark) and side * (arb(v[0]) - t) > 0: self.notes.append("open"); return
         self.fail(src, v[0], t)
 
     def grid(self):

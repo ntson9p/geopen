@@ -133,7 +133,7 @@ g(x) = f'(x)
 Q = (x(P), g(x(P)))
 s = Segment(P, Q)
 "slope {Slope(t)}"`,
-    { P: { at: [-2.4, 0], color: red }, t: { color: orange, label: "none" }, Q: { color: green }, g: { color: green }, s: helper, text1: { at: [-6.5, 4] } },
+    { P: { at: [-2.4, 0], color: red }, t: { color: orange, label: "none" }, Q: { color: green }, g: { color: green }, s: helper, text1: { at: [-9.8, 4] } },
     "Tangent and derivative", "The slope of the tangent at P is the height of Q. Drag P, and Q runs along the graph of the derivative.",
     "Tiếp tuyến và đạo hàm", "Hệ số góc của tiếp tuyến tại P chính là tung độ của Q. Hãy kéo P, điểm Q sẽ chạy trên đồ thị của đạo hàm."],
 

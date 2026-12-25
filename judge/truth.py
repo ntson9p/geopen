@@ -60,9 +60,10 @@ def tangent(v):
     return y
 def inverse(v): return NAN if v == 0 else over(arb(1), v)
 def same(v): return v / v if v == 0 or not v.is_finite() else arb(1)
+def within(v): return v if less(abs(v), arb(1), True) else NAN
 def positive(v, f, eq=False):
     return f(v) if less(arb(0), v, eq) else NAN
-ENV = dict(arb=arb, times=times, inverse=inverse, over=over, same=same, NAN=NAN, less=less, power=power, root=root, sign=sign,
+ENV = dict(arb=arb, times=times, inverse=inverse, over=over, same=same, within=within, NAN=NAN, less=less, power=power, root=root, sign=sign,
     sin=arb.sin, cos=arb.cos, tan=tangent, exp=arb.exp, sinh=arb.sinh, cosh=arb.cosh, tanh=arb.tanh, atan=arb.atan, abs=abs,
     ln=lambda v: positive(v, arb.log), log=lambda v: positive(v, lambda v: v.log() / arb(10).log()), sqrt=lambda v: positive(v, arb.sqrt, True),
     asin=lambda v: v.asin() if less(abs(v), arb(1), True) else NAN, acos=lambda v: v.acos() if less(abs(v), arb(1), True) else NAN,
@@ -98,6 +99,9 @@ class Rewrite(ast.NodeTransformer):
         return ast.BoolOp(ast.And(), out) if len(out) > 1 else out[0]
     def visit_Call(self, n):
         a = [self.visit(e) for e in n.args]
+        # sin(asin(1)) is exactly 1, not a ball around it.
+        u = n.args[0]
+        if isinstance(u, ast.Call) and (n.func.id, u.func.id) in (("sin", "asin"), ("cos", "acos")): return ast.Call(ast.Name("within", ast.Load()), [self.visit(u.args[0])], [])
         if n.func.id in ("min", "max") and ast.dump(n.args[0]) == ast.dump(n.args[1]): return a[0]
         if n.func.id != "If": return ast.Call(n.func, a, [])
         out = a.pop() if len(a) % 2 else ast.Name("NAN", ast.Load())

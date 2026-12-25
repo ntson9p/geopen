@@ -1027,6 +1027,11 @@ mod tests {
             ("f(x) = (x^2)^1.5; Tangent(0, f)", "y=0x+0"),
             ("Extremum((x^2)^1.5)", "(0, 0)"),
             ("Extremum((x^2-x)^1.5)", "none Extremum((x^2-x)^1.5)"),
+            // Nothing on one side of an irrational place: the pole on the other side was overlooked.
+            ("Asymptote(1/max(cos(x)+x, 0))", "x=-0.739085 y=0x+0"),
+            ("Asymptote(1/max(x^2-2, 0))", "x=-1.414214 x=1.414214 y=0x+0"),
+            ("Asymptote(1/max(cos(x)+x, 0), -3, 3)", "x=-0.739085 y=0x+0"),
+            ("UpperSum(1/max(x-pi/7, 0), 0.4, 1, 3)", "-"),
             // The inverse of the inverse
             ("f(x) = cos(acos(x)); f(0)", "0"),
             ("f(x) = cos(acos(x)); f(1)", "1"),

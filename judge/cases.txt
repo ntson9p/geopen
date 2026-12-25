@@ -288,3 +288,13 @@ log(abs(cos(x))) ; -5.3 6.1 -15 15
 1/cos(sinh(exp(x))) ; -2 1 -5 5
 x^2/cos(acos(sin(x))) ; -20 23 0 2
 sqrt(x*x*x*cbrt(x)) ; -3 3 -2 2
+1/max(cos(x)+x, 0) ; -3 3 -5 5
+1/max(x^2-2, 0) ; -3 3 -5 5
+1/min(0, x-1/7) ; -3 3 -5 5
+1/If(cos(x)+x>0, cos(x)+x, 0) ; -3 3 -5 5
+sqrt(max(x^2-2, 0))/max(x^2-2, 0) ; -3 3 -5 5
+ceil((ln(x)-1)^2) ; -3 3 -5 5
+(sqrt(sin(x))*(x+x))^(1/3) ; -3 3 -5 5
+tan(log(3*x)) ; -3 3 -5 5
+ceil(x^(-1)*x) ; -3 3 -5 5
+floor(sin(asin(x))+x) ; -3 3 -5 5

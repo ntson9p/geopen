@@ -184,7 +184,8 @@ def check_marks(c, sx, sy):
             # A value at the place alone, like sign(cos(x)) at pi/2: one that is passed on the way from the left to the right
             step = lambda: None not in v[0] + v[1] and v[0][2] < y < v[1][2] or v[0][2] > y > v[1][2]
             # The same for sign(x^2 - 2)^2: whether the sign is 0 there cannot be seen from nearby.
-            if not open_ and "sign" in c["f"] and g(arb(x, 1e-15 * (1 + abs(x)))) is UNKNOWN: continue
+            # Or for ceil((ln(x) - 1)^2) at e, and for a single point like that of (sqrt(sin(x)) x)^(1/3) at -pi.
+            if not open_ and (any(w in c["f"] for w in ("sign", "ceil", "floor", "round")) or v == [[None] * 3] * 2) and g(arb(x, 1e-15 * (1 + abs(x)))) is UNKNOWN: continue
             if not (any(map(on, v)) or not open_ and (close(value(g(arb(x))), y, 2) or "sign" in c["f"] and step())): bad.append(("wrong", x, y, open_))
             continue
         here, lim = sides(g, q)
@@ -246,10 +247,13 @@ def judge(c):
             p = (x0 + (x1 - x0) * q, y0 + (y1 - y0) * q)
             if 0 <= p[0] <= W and 0 <= p[1] <= H: pts.append(p)
     rnd.shuffle(pts)
-    bad = n = 0
+    bad = n = dark = 0
     for p in pts[:1200]:
-        bad += not near_graph(g, c, sx, sy, *p)
         n += 1
+        if near_graph(g, c, sx, sy, *p): continue
+        # Of ceil(x^(-1) x), Arb knows no value at all.
+        if all(g(arb(X0 + (p[0] + k * LIMIT / 9) / sx)) is UNKNOWN for k in range(-9, 10)): dark += 1
+        else: bad += 1
         if time.time() - start > 5: break
     unsure = sum(b[1] - b[0] for b in c["bands"] if not b[4]) / (X1 - X0) * 100
     return dict(f=c["f"], view=c["view"], ms=c["ms"], evals=c["evals"], missing=round(miss, 3), false=round(100 * bad / max(1, n), 3), broken=broken, drawn=n,
