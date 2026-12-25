@@ -1,0 +1,1191 @@
+//! Zeros, extrema, inflection points, asymptotes and integrals with a proof, or marked as unsure.
+//!
+//! Three ways lead to zeros. Polynomials are split with exact fractions into parts that have only
+//! simple zeros. Products, quotients and powers are 0 where one of their parts is. Everything else
+//! is searched with intervals: a part of the axis is only left out if the function is surely not 0
+//! there, and a zero only counts if the function surely changes its sign and is rising or falling.
+
+use crate::formula::{Jet, Op, Tape};
+use crate::graph::{Special, Tears, tears};
+use crate::interval::*;
+use crate::limits::{Lim, Place, Point, Side, look, look_in, mass};
+use crate::rational::Q;
+
+/// A place that was looked for
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    pub p: Point,
+    /// Proven, or only what the numbers suggest?
+    pub sure: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Spots {
+    /// From left to right
+    pub list: Vec<Spot>,
+    /// Are there surely no others?
+    pub all: bool,
+    /// The function is 0 on whole parts of the axis.
+    pub flat: bool,
+}
+
+impl Spot {
+    fn sure(i: I) -> Spot {
+        Spot { p: Point { i, q: Q::NONE }, sure: true }
+    }
+    /// The number to work with: the shortest one that cannot be told from the place
+    pub fn x(&self) -> f64 {
+        if self.p.q.known() { self.p.q.interval().mid() } else { self.p.i.simplest() }
+    }
+}
+
+/// How exactly a place has to be known to count as proven
+fn close(i: I, size: f64) -> bool {
+    i.width() <= 1e-10 * (i.mag() + size.min(1.0))
+}
+
+/// All places in the interval where the function (`d` = 0) is 0, has an extremum (1) or an
+/// inflection point (2).
+pub fn spots(t: &Tape, d: usize, a: f64, b: f64) -> Spots {
+    let mut r = Spots { all: true, ..Spots::default() };
+    if !(a <= b && a.is_finite() && b.is_finite()) || t.cost > 4000 {
+        r.all = false;
+        return r;
+    }
+    if let Some(c) = polynomial(t) {
+        let mut c = c;
+        for _ in 0..d {
+            c = derived(&c);
+        }
+        if c.is_empty() {
+            r.flat = d == 0;
+            return r;
+        }
+        if let Some(parts) = squarefree(&c) {
+            // Where the derivative keeps its sign is no extremum.
+            for (h, _) in parts.iter().filter(|p| d == 0 || p.1 % 2 == 1) {
+                let t = horner(h);
+                let mut h = Hunt::new(&t, 0, a, b);
+                h.search(a, b);
+                r.join(h.out);
+            }
+            r.tidy(t, d);
+            return r;
+        }
+    }
+    if d == 0
+        && let Some(parts) = split(t)
+    {
+        for (part, others) in parts {
+            let mut s = spots(&part, 0, a, b);
+            s.list = s.list.iter().filter_map(|s| others.iter().try_fold(*s, |s, (o, zero)| there(t, o, *zero, s))).collect();
+            if s.flat && !others.is_empty() {
+                // Is it still 0 there with the other parts?
+                let j = (0..512).map(|i| t.jet(I::at(a + (b - a) * (f64::from(i) + 0.137) / 512.0), 1)).filter(|j| !j.is_none());
+                let (some, zero) = j.fold((false, false), |s, j| (true, s.1 || j.def && j.c[0] == ZERO));
+                (s.flat, s.all) = (zero, s.all && (zero || !some));
+            }
+            r.join(s);
+        }
+        r.tidy(t, d);
+        return r;
+    }
+    let mut h = Hunt::new(t, d, a, b);
+    h.run();
+    r = h.out;
+    r.tidy(t, d);
+    r
+}
+
+/// How far from 0 zeros, extrema or inflection points can be, if there is a bound for that at all
+pub fn bound(t: &Tape, d: usize) -> Option<f64> {
+    if let Some(mut c) = polynomial(t) {
+        for _ in 0..d {
+            c = derived(&c);
+        }
+        let (last, rest) = c.split_last()?;
+        // Cauchy
+        let top = rest.iter().map(|q| q.div(*last).interval().mag()).fold(0.0, f64::max);
+        return (top.is_finite()).then_some((1.0 + top).next_up());
+    }
+    let g = Tape::new(vec![Op::X, Op::Call(std::sync::Arc::new(t.clone()), d as u8)]);
+    let g = if d == 0 { t } else { &g };
+    let mut r = 1.0f64;
+    for dir in [-1, 1] {
+        // ln x − 5 needs a look from further away than x − 5.
+        let s = (0..12).map(|k| look_in(g, Place::Far(dir), 0.5 * 0.0625f64.powi(k), f64::INFINITY)).find(|s| {
+            let quiet = s.sign != 0 || s.lim == Lim::Undefined || d > 0 && s.flat && matches!(s.lim, Lim::At(v) if v == ZERO);
+            s.sure && quiet && s.reach.is_finite() && s.reach > 0.0
+        })?;
+        r = r.max(s.reach);
+    }
+    Some(r)
+}
+
+impl Spots {
+    fn join(&mut self, o: Spots) {
+        self.list.extend(o.list);
+        self.all &= o.all;
+        self.flat |= o.flat;
+    }
+    /// Sorted, each place once, and as fractions where they are some
+    fn tidy(&mut self, t: &Tape, d: usize) {
+        let mut g = Some(t.clone());
+        for _ in 0..d {
+            g = g.and_then(|g| g.derived());
+        }
+        for s in self.list.iter_mut().filter(|s| !s.p.q.known()) {
+            let q = Q::within(s.p.i);
+            if q.known() && g.as_ref().is_some_and(|g| g.exact(q).0.is_zero()) {
+                *s = Spot { p: Point::frac(q), sure: true };
+            }
+        }
+        self.list.sort_by(|p, q| p.p.i.mid().total_cmp(&q.p.i.mid()));
+        let mut list: Vec<Spot> = vec![];
+        for s in std::mem::take(&mut self.list) {
+            match list.last_mut() {
+                Some(p) if p.p.i.hi >= s.p.i.lo && !(p.p.q.known() && s.p.q.known() && p.p.q != s.p.q) => {
+                    if (s.sure, s.p.q.known()) > (p.sure, p.p.q.known()) {
+                        *p = s;
+                    }
+                }
+                _ => list.push(s),
+            }
+        }
+        self.list = list;
+    }
+}
+
+// ---- Polynomials ----
+
+/// The coefficients of a polynomial, from the constant on, if all are fractions
+fn polynomial(t: &Tape) -> Option<Vec<Q>> {
+    fn run(t: &Tape, x: &[Q]) -> Option<Vec<Q>> {
+        let mut st: Vec<Vec<Q>> = vec![];
+        for op in &t.ops {
+            let v = match op {
+                Op::X => x.to_vec(),
+                Op::Con(_, q) => trim(vec![*q])?,
+                Op::Add | Op::Sub | Op::Mul | Op::Div => {
+                    let (b, a) = (st.pop()?, st.pop()?);
+                    match op {
+                        Op::Add => sum(&a, &b, Q::ONE)?,
+                        Op::Sub => sum(&a, &b, Q::ONE.neg())?,
+                        Op::Mul => times(&a, &b)?,
+                        _ if b.len() == 1 => times(&a, &[Q::ONE.div(b[0])])?,
+                        _ => return None,
+                    }
+                }
+                Op::Neg => times(&st.pop()?, &[Q::int(-1)])?,
+                Op::Pow(n) => {
+                    let a = st.pop()?;
+                    if a.len().saturating_mul(*n as usize) > 200 {
+                        return None;
+                    }
+                    (0..*n).try_fold(vec![Q::ONE], |r, _| times(&r, &a))?
+                }
+                Op::Call(f, k) => {
+                    let u = st.pop()?;
+                    let mut c = run(f, &[Q::ZERO, Q::ONE])?;
+                    for _ in 0..*k {
+                        c = derived(&c);
+                    }
+                    c.iter().rev().try_fold(vec![], |r, q| sum(&times(&r, &u)?, &trim(vec![*q])?, Q::ONE))?
+                }
+                _ => return None,
+            };
+            if v.len() > 31 {
+                return None;
+            }
+            st.push(v);
+        }
+        st.pop()
+    }
+    run(t, &[Q::ZERO, Q::ONE])
+}
+/// Without zeros at the end. None if a number is not known
+fn trim(mut c: Vec<Q>) -> Option<Vec<Q>> {
+    while c.last().is_some_and(|q| q.is_zero()) {
+        c.pop();
+    }
+    c.iter().all(|q| q.known()).then_some(c)
+}
+fn sum(a: &[Q], b: &[Q], k: Q) -> Option<Vec<Q>> {
+    let at = |v: &[Q], i: usize| v.get(i).copied().unwrap_or(Q::ZERO);
+    trim((0..a.len().max(b.len())).map(|i| at(a, i).add(at(b, i).mul(k))).collect())
+}
+fn times(a: &[Q], b: &[Q]) -> Option<Vec<Q>> {
+    let mut r = vec![Q::ZERO; (a.len() + b.len()).saturating_sub(1)];
+    for (i, p) in a.iter().enumerate() {
+        for (j, q) in b.iter().enumerate() {
+            r[i + j] = r[i + j].add(p.mul(*q));
+        }
+    }
+    trim(r)
+}
+fn derived(c: &[Q]) -> Vec<Q> {
+    c.iter().enumerate().skip(1).map(|(i, q)| q.mul(Q::int(i as i128))).collect()
+}
+/// Quotient and rest
+fn over(a: &[Q], b: &[Q]) -> Option<(Vec<Q>, Vec<Q>)> {
+    let (last, n) = (*b.last()?, b.len());
+    let mut r = a.to_vec();
+    let mut q = vec![Q::ZERO; (a.len() + 1).saturating_sub(n)];
+    for i in (0..q.len()).rev() {
+        q[i] = r[i + n - 1].div(last);
+        for j in 0..n {
+            r[i + j] = r[i + j].sub(q[i].mul(b[j]));
+        }
+        r[i + n - 1] = Q::ZERO.mul(r[i + n - 1]);
+    }
+    Some((trim(q)?, trim(r)?))
+}
+fn monic(c: Vec<Q>) -> Option<Vec<Q>> {
+    let Some(last) = c.last().copied() else { return Some(c) };
+    trim(c.iter().map(|q| q.div(last)).collect())
+}
+fn common(a: &[Q], b: &[Q]) -> Option<Vec<Q>> {
+    let (mut a, mut b) = (monic(a.to_vec())?, monic(b.to_vec())?);
+    while !b.is_empty() {
+        let r = monic(over(&a, &b)?.1)?;
+        (a, b) = (b, r);
+    }
+    Some(a)
+}
+/// The parts that have each zero once, and how often they are in the polynomial. None if the
+/// fractions become too long
+fn squarefree(c: &[Q]) -> Option<Vec<(Vec<Q>, u32)>> {
+    // Yun
+    let d = derived(c);
+    let mut a = common(c, &d)?;
+    let (mut b, mut out) = (over(c, &a)?.0, vec![]);
+    let mut e = sum(&over(&d, &a)?.0, &derived(&b), Q::int(-1))?;
+    for i in 1..=c.len() as u32 {
+        if b.len() < 2 {
+            break;
+        }
+        a = common(&b, &e)?;
+        if a.len() > 1 {
+            out.push((a.clone(), i));
+        }
+        b = over(&b, &a)?.0;
+        e = sum(&over(&e, &a)?.0, &derived(&b), Q::int(-1))?;
+    }
+    Some(out)
+}
+/// `c₀ + x (c₁ + x (c₂ + …))`
+fn horner(c: &[Q]) -> Tape {
+    let con = |q: &Q| Op::Con(q.interval(), *q);
+    let mut ops: Vec<Op> = c.last().map(con).into_iter().collect();
+    for q in c.iter().rev().skip(1) {
+        ops.extend([Op::X, Op::Mul]);
+        if !q.is_zero() {
+            ops.extend([con(q), Op::Add]);
+        }
+    }
+    Tape::new(ops)
+}
+
+// ---- Parts of a formula ----
+
+/// Formulas that make the whole one 0 where they are 0, if the others have values there. Those
+/// marked with `true` must not be 0 themselves.
+type Parts = Vec<(Tape, Vec<(Tape, bool)>)>;
+
+fn split(t: &Tape) -> Option<Parts> {
+    let (last, rest) = t.ops.split_last()?;
+    let tape = |r: &[Op]| Tape::new(r.to_vec());
+    let con = |t: &Tape| matches!(t.ops[..], [Op::Con(v, _)] if !v.has(0.0));
+    Some(match last {
+        Op::Neg | Op::Abs | Op::Root(_) | Op::Pow(1..) | Op::Sinh | Op::Tanh | Op::Asin | Op::Atan => vec![(tape(rest), vec![])],
+        Op::Real(e, _) if e.lo > 0.0 => vec![(tape(rest), vec![])],
+        Op::Mul | Op::Div => {
+            let k = t.operand()?;
+            let (a, b) = (tape(&rest[..k]), tape(&rest[k..]));
+            if *last == Op::Div {
+                return Some(vec![(a, vec![(b, true)])]);
+            }
+            [(a.clone(), b.clone()), (b, a)].into_iter().filter(|(p, _)| !con(p)).map(|(p, o)| (p, if con(&o) { vec![] } else { vec![(o, false)] })).collect()
+        }
+        Op::Call(f, 0) if rest == [Op::X] => vec![((**f).clone(), vec![])],
+        // A domain
+        Op::If(1, false) => {
+            let k = t.operand()?;
+            vec![(tape(&rest[k..]), vec![(tape(&[&rest[..k], &[Op::at(1.0), last.clone()]].concat()), false)])]
+        }
+        _ => return None,
+    })
+}
+
+/// Has `o` a value at a place (one other than 0, if asked for)? Then the place stays.
+fn there(t: &Tape, o: &Tape, nonzero: bool, s: Spot) -> Option<Spot> {
+    if s.p.q.known() {
+        let v = o.exact(s.p.q).0;
+        if v.known() {
+            return (!nonzero || !v.is_zero()).then_some(s);
+        }
+    }
+    let j = o.jet(s.p.i, 1);
+    if j.is_none() {
+        return None;
+    }
+    if j.def && !(nonzero && j.c[0].has(0.0)) {
+        return Some(s);
+    }
+    let unsure = Some(Spot { sure: false, ..s });
+    let here = look(o, Place::On(s.p));
+    match here.lim {
+        Lim::At(v) if here.sure && !(nonzero && v.has(0.0)) => return Some(s),
+        Lim::At(v) if here.sure && v == ZERO => return None,
+        Lim::Undefined if here.sure => return None,
+        _ => {}
+    }
+    // If the function goes somewhere else there, it cannot be 0 with a denominator that is not.
+    let away = |s: Side| match s.lim {
+        Lim::At(v) => !v.has(0.0) && s.sure,
+        Lim::Pole(_) => true,
+        _ => false,
+    };
+    if nonzero && [-1, 1].into_iter().any(|dir| away(look(t, Place::Beside(s.p, dir)))) {
+        return None;
+    }
+    unsure
+}
+
+// ---- Search with intervals ----
+
+struct Hunt<'a> {
+    t: &'a Tape,
+    d: usize,
+    a: f64,
+    b: f64,
+    /// How many coefficients are used
+    n: usize,
+    evals: usize,
+    rest: Vec<I>,
+    /// Places where a quotient can be 0/0
+    holes: Vec<I>,
+    out: Spots,
+}
+
+const ENOUGH: usize = 20_000;
+/// Nobody reads longer lists.
+const MANY: usize = 100;
+
+impl<'a> Hunt<'a> {
+    fn new(t: &'a Tape, d: usize, a: f64, b: f64) -> Hunt<'a> {
+        Hunt { t, d, a, b, n: d + 5, evals: 0, rest: vec![], holes: vec![], out: Spots { all: true, ..Spots::default() } }
+    }
+    fn jet(&mut self, x: I) -> Jet {
+        self.evals += 1;
+        self.t.jet(x, self.n)
+    }
+    fn size(&self) -> f64 {
+        (self.b - self.a).min(1.0)
+    }
+
+    /// The `k`-th derivative and the one after it in an interval, much narrower than from the
+    /// interval alone: the Taylor polynomial at the middle, and the largest rest
+    fn tight(&self, at: &Jet, j: &Jet, k: usize, h: I) -> (I, I) {
+        let n = self.n;
+        let (g, dg) = (j.der(k), j.der(k + 1));
+        if !(j.def && j.cont && usize::from(j.smooth) >= n) {
+            return (g, dg);
+        }
+        let sum = |k: usize| {
+            let binom = |i: usize| (i - k + 1..=i).map(|v| v as f64).product::<f64>();
+            (k..n).rev().fold(ZERO, |s, i| s.mul(h).add(if i == n - 1 { j.c[i] } else { at.c[i] }.scale(binom(i))))
+        };
+        (g.and(sum(k)), dg.and(sum(k + 1)))
+    }
+    fn both(&mut self, x: I, k: usize) -> (Jet, I, I) {
+        let (j, m) = (self.jet(x), I::at(x.mid()));
+        if j.is_none() {
+            return (j, NONE, NONE);
+        }
+        let at = self.jet(m);
+        let (g, dg) = self.tight(&at, &j, k, x.sub(m));
+        (j, g, dg)
+    }
+    /// Sign of the `k`-th derivative at a number, 0 if it cannot be told
+    fn sign(&mut self, x: f64, k: usize) -> i32 {
+        let v = self.jet(I::at(x));
+        if v.is_none() || usize::from(v.smooth) < k { 0 } else { v.der(k).sign() }
+    }
+
+    /// The `d`-th derivative with a 0/0 nearby taken out: x/tan x right beside 0
+    fn beside(&mut self, x: I) -> I {
+        let k = self.holes.partition_point(|p| p.hi < x.lo);
+        let near = [k.checked_sub(1), Some(k)].into_iter().flatten().filter_map(|k| self.holes.get(k)).copied();
+        match near.min_by(|p, q| (p.mid() - x.mid()).abs().total_cmp(&(q.mid() - x.mid()).abs())) {
+            Some(p) if (p.mid() - x.mid()).abs() < 64.0 * x.width() => {
+                self.evals += 3;
+                let j = self.t.near(x, p, self.d + 6);
+                if usize::from(j.smooth) >= self.d { j.der(self.d) } else { ALL }
+            }
+            _ => ALL,
+        }
+    }
+
+    fn run(&mut self) {
+        // Is it 0 everywhere, as far as the numbers can tell, like the derivative of asin x + acos x?
+        let v: Vec<Jet> = (0..12).map(|i| self.jet(I::at(self.a + (self.b - self.a) * (f64::from(i) + 0.317) / 12.0))).filter(|j| !j.is_none()).collect();
+        let zero = |j: &Jet| usize::from(j.smooth) > self.d && j.der(self.d).has(0.0) && j.der(self.d).mag() < 1e-6;
+        if v.len() > 2 && v.iter().all(zero) && v.iter().any(|j| j.der(self.d) != ZERO) {
+            self.out.flat = self.d == 0;
+            self.out.all = false;
+            return;
+        }
+        let f = tears(self.t, self.a, self.b, (self.b - self.a) / 4096.0);
+        self.out.all &= f.crowds.is_empty();
+        self.holes = f.list.iter().map(|s| s.p.i).collect();
+        let g = Tape::new(vec![Op::X, Op::Call(std::sync::Arc::new(self.t.clone()), self.d as u8)]);
+        let t = self.t;
+        let g = if self.d == 0 { t } else { &g };
+        let (mut a, mut sure) = (self.a, true);
+        for (i, s) in f.list.iter().enumerate() {
+            // The function is surely not 0 beside many of these places.
+            let gap = |o: Option<&Special>, end: f64| (o.map_or(end, |o| o.p.i.mid()) - s.p.i.mid()).abs() * 0.5;
+            let mut skip = |dir: i32, gap: f64| {
+                let size = (0.125 * (1.0 + s.p.i.mag())).min(gap);
+                if size <= 0.0 {
+                    return 0.0;
+                }
+                let s = look_in(g, Place::Beside(s.p, dir), size, f64::INFINITY);
+                if s.sign == 0 && !(s.sure && s.lim == Lim::Undefined) {
+                    return 0.0;
+                }
+                // Rounding can hide whether two poles cancel. Then a closer look shows nothing either.
+                sure &= s.sure;
+                s.reach.min(size)
+            };
+            let end = (s.p.i.lo - skip(-1, gap(i.checked_sub(1).map(|i| &f.list[i]), self.a))).min(s.p.i.lo.next_down());
+            if end > a {
+                self.search(a, end);
+            }
+            self.special(s, g);
+            a = (s.p.i.hi + skip(1, gap(f.list.get(i + 1), self.b))).max(s.p.i.hi.next_up());
+        }
+        self.out.all &= sure;
+        if a < self.b || f.list.is_empty() {
+            self.search(a, self.b);
+        }
+    }
+
+    /// A place where the function has a gap, a jump or changes its formula
+    fn special(&mut self, s: &Special, g: &Tape) {
+        if s.p.i.hi < self.a || s.p.i.lo > self.b {
+            return;
+        }
+        let sure = s.here.sure && s.sides.iter().all(|s| s.sure);
+        if self.d == 0 {
+            let v = if s.p.q.known() { self.t.exact(s.p.q).0 } else { Q::NONE };
+            if v.known() {
+                if v.is_zero() {
+                    self.out.list.push(Spot { p: s.p, sure: true });
+                }
+                return;
+            }
+            if let Lim::At(v) = s.here.lim
+                && v.has(0.0)
+                && v.mag() < 1e-6
+            {
+                self.out.list.push(Spot { p: s.p, sure: s.here.sure && v == ZERO });
+            }
+            return;
+        }
+        if !s.joined() {
+            return;
+        }
+        let side = [-1, 1].map(|dir| look(g, Place::Beside(s.p, dir)));
+        let known = side.iter().all(|s| s.sign != 0 || s.flat);
+        if side[0].sign * side[1].sign < 0 && (self.d == 1 || self.straight(s.p)) {
+            self.out.list.push(Spot { p: s.p, sure: sure && known && side.iter().all(|s| s.sure) });
+        }
+        self.out.all &= known;
+    }
+    /// Has the graph the same direction on both sides? A corner is no inflection point.
+    fn straight(&mut self, p: Point) -> bool {
+        let g = Tape::new(vec![Op::X, Op::Call(std::sync::Arc::new(self.t.clone()), 1)]);
+        match [-1, 1].map(|dir| look(&g, Place::Beside(p, dir)).lim) {
+            [Lim::At(a), Lim::At(b)] => !a.widened(1e-12 * a.mag()).and(b).is_empty(),
+            [Lim::Pole(a), Lim::Pole(b)] => a == b,
+            _ => false,
+        }
+    }
+
+    /// Looks for places between `a` and `b`, where the function has no gaps.
+    fn search(&mut self, a: f64, b: f64) {
+        let d = self.d;
+        let tiny = |x: f64| 4.0 * f64::EPSILON * x.abs() + (b - a) * 1e-16;
+        // Not round numbers, so that places do not sit on the seams
+        let n = (16.0 * (b - a) / (self.b - self.a)).ceil().clamp(1.0, 16.0) as usize;
+        let at = |i: usize| if i == 0 { a } else if i == n { b } else { a + (b - a) * (i as f64 + 0.137) / n as f64 };
+        let mut todo: Vec<(f64, f64)> = (0..n).rev().map(|i| (at(i), at(i + 1))).collect();
+        self.rest.clear();
+        let enough = self.evals + ENOUGH;
+        while let Some((l, r)) = todo.pop() {
+            if self.evals > enough || self.out.list.len() > MANY {
+                self.out.all = false;
+                break;
+            }
+            let x = I::new(l, r);
+            let (j, g, dg) = self.both(x, d);
+            // A corner at the end of the interval belongs to it.
+            let corner = d > 0 && !(j.def && j.cont && usize::from(j.smooth) >= d);
+            if g.is_empty() || !g.has(0.0) && !corner || d == 0 && j.nonzero() {
+                continue;
+            }
+            if g == ZERO && j.def && l < r {
+                self.out.flat |= d == 0;
+                continue;
+            }
+            if j.def && j.cont && usize::from(j.smooth) > d && !dg.has(0.0) && dg.is_finite() {
+                // Rising or falling: one zero at most
+                let (p, q) = (self.sign(l, d), self.sign(r, d));
+                if p * q > 0 {
+                    continue;
+                }
+                if p * q < 0 {
+                    let i = self.newton(x, d);
+                    self.out.list.push(Spot::sure(i));
+                    continue;
+                }
+                // On the seam or within rounding: look a little further on that side.
+                let w = (r - l) * 0.01 + 1e-15 * x.mag();
+                let u = I::new(if p == 0 { l - w } else { l }, if q == 0 { r + w } else { r });
+                let (j, _, dg) = self.both(u, d);
+                if j.def && j.cont && usize::from(j.smooth) > d && !dg.has(0.0) && self.sign(u.lo, d) * self.sign(u.hi, d) < 0 {
+                    let i = self.newton(u, d);
+                    if i.hi >= self.a && i.lo <= self.b {
+                        self.out.list.push(Spot::sure(i));
+                    }
+                    continue;
+                }
+            }
+            if !self.beside(x).has(0.0) {
+                continue;
+            }
+            let m = x.mid();
+            // Below the rounding errors, further steps show nothing new.
+            let noise = self.jet(I::at(m)).der(d);
+            let lost = noise.has(0.0) && noise.width() > 0.0 && g.width() < 4.0 * noise.width();
+            if r - l <= tiny(m) || m <= l || m >= r || lost {
+                match self.rest.last_mut() {
+                    Some(p) if p.hi >= l - tiny(l) => p.hi = r,
+                    _ => self.rest.push(x),
+                }
+                continue;
+            }
+            todo.push((m, r));
+            todo.push((l, m));
+        }
+        for x in std::mem::take(&mut self.rest) {
+            self.cluster(x, b - a);
+        }
+    }
+
+    /// A small part of the axis where nothing could be decided
+    fn cluster(&mut self, x: I, range: f64) {
+        self.n = self.d + 9;
+        self.decide(x, range);
+        self.n = self.d + 5;
+    }
+    fn decide(&mut self, x: I, range: f64) {
+        let d = self.d;
+        let scale = x.mag() + self.size();
+        let (mut signs, mut at): ((i32, i32), Option<(I, usize)>) = ((0, 0), None);
+        for k in [0.0, 1e-15, 1e-14, 1e-12, 1e-10, 1e-8, 1e-6, 1e-4] {
+            let w = x.widened(k * scale);
+            let (j, _, dg) = self.both(w, d);
+            if !(j.def && j.cont) {
+                break;
+            }
+            let s = (self.sign(w.lo, d), self.sign(w.hi, d));
+            if s.0 * s.1 == 0 {
+                continue;
+            }
+            if signs == (0, 0) {
+                signs = s;
+            }
+            if usize::from(j.smooth) <= d {
+                break;
+            }
+            if !dg.has(0.0) && dg.is_finite() {
+                if s.0 * s.1 < 0 {
+                    let i = self.newton(w, d);
+                    self.out.list.push(Spot::sure(i));
+                }
+                return;
+            }
+            // A zero of higher order: then the next derivatives are 0 there, too.
+            for m in d + 1..self.n - 1 {
+                let g = self.both(w, m).2;
+                if !g.has(0.0) && g.is_finite() {
+                    if self.sign(w.lo, m) * self.sign(w.hi, m) < 0 {
+                        at = Some((self.newton(w, m), m));
+                    }
+                    break;
+                }
+            }
+            if at.is_some() {
+                break;
+            }
+        }
+        if let Some((i, m)) = at {
+            let j = self.jet(i);
+            if (d..m).any(|k| !j.der(k).has(0.0)) {
+                at = None;
+                if signs.0 * signs.1 > 0 && !j.der(d).has(0.0) {
+                    // The lowest point is not 0.
+                    return;
+                }
+            }
+        }
+        if signs == (0, 0) && x.width() > 1e-3 * range {
+            // 0 as far as the numbers of the machine can tell, like sin² + cos² − 1
+            self.out.flat |= d == 0;
+            self.out.all = false;
+            return;
+        }
+        // In a wider part, two places close together could hide.
+        self.out.all &= x.width() <= 1e-6 * range;
+        let i = at.map_or(x, |a| a.0);
+        let p = Point { i, q: Q::NONE };
+        if signs.0 * signs.1 < 0 {
+            // It surely changes its sign, between these two.
+            if d == 2 && !self.smooth(x) && !self.straight(self.exact(x)) {
+                return;
+            }
+            self.out.list.push(Spot { p, sure: close(x, self.size()) });
+        } else if d == 0 {
+            let q = self.exact(i);
+            if q.q.known() {
+                self.out.list.push(Spot { p: q, sure: true });
+            } else if self.t.jet(i, 1).c[0].mag() < 1e-6 {
+                self.out.list.push(Spot { p, sure: false });
+            }
+        } else if signs == (0, 0) {
+            // A corner that is a tear in the derivative
+            let p = self.exact(x);
+            let g = Tape::new(vec![Op::X, Op::Call(std::sync::Arc::new(self.t.clone()), d as u8)]);
+            let s = [-1, 1].map(|dir| look(&g, Place::Beside(p, dir)));
+            if s[0].sign * s[1].sign < 0 && (d == 1 || self.straight(p)) {
+                self.out.list.push(Spot { p, sure: s.iter().all(|s| s.sure) && self.t.jet(p.i, 1).cont });
+            }
+            self.out.all &= s.iter().all(|s| s.sign != 0 || s.flat);
+        }
+    }
+    fn smooth(&mut self, x: I) -> bool {
+        self.jet(x).smooth > 0
+    }
+    /// The fraction in the interval where the function is 0, or where its formula changes
+    fn exact(&self, x: I) -> Point {
+        let q = Q::within(x);
+        if q.known() && (self.d > 0 || self.t.exact(q).0.is_zero()) { Point::frac(q) } else { Point { i: x, q: Q::NONE } }
+    }
+
+    /// Narrows down the only zero of the `k`-th derivative in `x`, never losing it: interval Newton
+    /// steps, or halving.
+    fn newton(&mut self, mut x: I, k: usize) -> I {
+        let left = self.sign(x.lo, k);
+        for _ in 0..200 {
+            let m = x.mid();
+            let at = self.jet(I::at(m));
+            let (g, j) = (at.der(k), self.jet(x));
+            let dg = self.tight(&at, &j, k, x.sub(I::at(m))).1;
+            let mut new = I::at(m).sub(g.div(dg)).and(x);
+            if new.is_empty() || new.width() > x.width() * 0.5 {
+                // Its sign in the middle tells the half.
+                new = match g.sign() * left {
+                    1 => I::new(m, x.hi),
+                    -1 => I::new(x.lo, m),
+                    _ => new,
+                };
+            }
+            if new.is_empty() || new.width() >= x.width() * 0.99 {
+                break;
+            }
+            x = new;
+        }
+        x
+    }
+}
+
+// ---- Values ----
+
+/// The value of a function at a place, and whether it is known exactly enough
+pub fn value(t: &Tape, s: &Spot) -> Option<(I, bool)> {
+    if s.p.q.known() {
+        let v = t.exact(s.p.q).0;
+        if v.known() {
+            return Some((v.interval(), s.sure));
+        }
+    }
+    let j = t.jet(s.p.i, 2);
+    if j.is_none() {
+        return None;
+    }
+    let mut v = j.c[0];
+    if j.def && j.cont && j.smooth > 0 {
+        let m = I::at(s.p.i.mid());
+        v = v.and(t.range(m).add(j.c[1].mul(s.p.i.sub(m))));
+    }
+    if v.is_empty() || !v.is_finite() || !j.def {
+        let here = look(t, Place::On(s.p));
+        let Lim::At(v) = here.lim else { return None };
+        return Some((v, s.sure && here.sure));
+    }
+    Some((v, s.sure && v.width() <= 1e-9 * (1.0 + v.mag())))
+}
+
+// ---- Integrals ----
+
+/// The integral as an interval that surely contains it. None if there is no value: the function
+/// has gaps, or grows too fast beyond all bounds.
+pub fn integral(t: &Tape, a: f64, b: f64) -> Option<I> {
+    if !(a.is_finite() && b.is_finite()) || t.cost > 4000 {
+        return None;
+    }
+    if a > b {
+        return integral(t, b, a).map(I::neg);
+    }
+    if a == b {
+        return (!t.jet(I::at(a), 1).is_none()).then_some(ZERO);
+    }
+    let special = tears(t, a, b, (b - a) / 4096.0);
+    // About how large it is
+    let y = (0..64).map(|i| t.val(a + (b - a) * (f64::from(i) + 0.5) / 64.0).abs()).filter(|y| y.is_finite());
+    let size = (y.fold(0.0, |s, y| s + y) / 64.0 * (b - a)).max(f64::MIN_POSITIVE);
+    if size > 1e200 {
+        return None;
+    }
+    // Accuracy, most pieces, terms of the series. If the first try fails, more terms hardly help.
+    let most = (40_000 / t.cost).clamp(1500, 12_000);
+    [(1e-13, most, 14), (1e-8, 3000, 8), (1e-3, 15_000, 5)].iter().find_map(|&(k, enough, n)| match area(t, a, b, &special, size * k, enough, n) {
+        Ok(v) => Some(Some(v)),
+        Err(Stop::Nothing) => Some(None),
+        Err(Stop::Hard) => None,
+    })?
+}
+
+enum Stop {
+    /// There is no value.
+    Nothing,
+    /// Too much work for this accuracy
+    Hard,
+}
+
+fn area(t: &Tape, a: f64, b: f64, f: &Tears, tol: f64, enough: usize, n: usize) -> Result<I, Stop> {
+    let (mut sum, mut evals) = (ZERO, 0);
+    let mut parts = vec![];
+    let mut from = a;
+    for (i, s) in f.list.iter().enumerate() {
+        let near = [i.checked_sub(1).map_or(a, |i| f.list[i].p.i.hi), f.list.get(i + 1).map_or(b, |s| s.p.i.lo)];
+        let mut ends = [s.p.i.lo.next_down(), s.p.i.hi.next_up()];
+        for (k, dir) in [-1, 1].into_iter().enumerate() {
+            let space = (near[k] - s.p.i.mid()).abs() * 0.5;
+            if (near[k] - ends[k]) * f64::from(dir) <= 0.0 {
+                continue;
+            }
+            // Close to the place the function is a series, and that has an integral.
+            match mass(t, s.p, dir, space.min(0.125 * (1.0 + s.p.i.mag())), tol * 0.01) {
+                Some(Ok((v, d))) => {
+                    sum = sum.add(v);
+                    ends[k] = if dir < 0 { s.p.i.lo - d } else { s.p.i.hi + d };
+                }
+                Some(Err(())) => return Err(Stop::Nothing),
+                None => {}
+            }
+        }
+        if ends[0] > from {
+            parts.push((from, ends[0]));
+        }
+        from = ends[1];
+    }
+    if from < b {
+        parts.push((from, b));
+    }
+    let mut todo: Vec<(f64, f64)> = parts.into_iter().rev().collect();
+    // Between the places there are no gaps.
+    let whole = f.crowds.is_empty();
+    // This much may be lost at places that are too wild.
+    let mut spare = tol * 0.5;
+    while let Some((l, r)) = todo.pop() {
+        evals += 1;
+        if evals > enough {
+            return Err(Stop::Hard);
+        }
+        let (m, h) = (l + (r - l) * 0.5, I::at(r).sub(I::at(l)).scale(0.5));
+        let x = t.jet(I::new(l, r), n);
+        if x.is_none() {
+            return Err(Stop::Nothing);
+        }
+        let rough = x.c[0].width() * (r - l);
+        if (x.def || whole) && (rough <= tol * 1e-3 * ((r - l) / (b - a)).max(1e-3) || rough <= spare * 0.25) {
+            // Too narrow to matter, also with a jump inside
+            spare -= rough;
+            sum = sum.add(x.c[0].mul(h).scale(2.0));
+            continue;
+        }
+        if x.def && x.cont && usize::from(x.smooth) >= n {
+            // Taylor polynomial at the middle, whose odd parts cancel, and the largest rest
+            let c = t.jet(I::at(m), n);
+            let mut s = ZERO;
+            let last = (n - 1) / 2 * 2;
+            for k in (0..=last).step_by(2) {
+                let c = if k == last { x.c[k] } else { c.c[k] };
+                s = s.add(c.mul(h.powi(k as u32 + 1)).div(I::at(k as f64 + 1.0)));
+            }
+            let s = s.scale(2.0);
+            if s.width() <= tol * ((r - l) / (b - a)).max(1e-3) {
+                sum = sum.add(s);
+                continue;
+            }
+        }
+        if m <= l || m >= r || r - l < 1e-13 * (b - a) {
+            // As close as numbers get
+            if (x.def || whole) && x.c[0].is_finite() {
+                sum = sum.add(x.c[0].or(ZERO).mul(h).scale(2.0));
+                if sum.width() > tol * 1e3 {
+                    return Err(Stop::Hard);
+                }
+                continue;
+            }
+            return Err(Stop::Hard);
+        }
+        todo.push((m, r));
+        todo.push((l, m));
+    }
+    Ok(sum)
+}
+
+/// The smallest and the largest value (or limit) between two numbers, piece by piece: `n` equal
+/// parts. None if the function has gaps or no bounds, or if that is not known.
+pub fn steps(t: &Tape, a: f64, b: f64, n: usize) -> Option<(Vec<(I, I)>, bool)> {
+    let turns = spots(t, 1, a, b);
+    if !turns.all {
+        return None;
+    }
+    let special = tears(t, a, b, (b - a) / 4096.0);
+    if !special.crowds.is_empty() {
+        return None;
+    }
+    let at = |i: usize| if i == n { b } else { a + (b - a) * i as f64 / n as f64 };
+    let mut sure = true;
+    // All places that matter, with the values around them
+    let mut list: Vec<(f64, Vec<I>)> = vec![];
+    for s in &turns.list {
+        let (v, ok) = value(t, s)?;
+        sure &= ok;
+        list.push((s.x(), vec![v]));
+    }
+    for s in &special.list {
+        let mut v = vec![];
+        for (k, side) in [&s.sides[0], &s.sides[1], &s.here].into_iter().enumerate() {
+            let outside = k == 0 && s.p.i.lo <= a || k == 1 && s.p.i.hi >= b;
+            match side.lim {
+                _ if outside => {}
+                Lim::At(y) => {
+                    sure &= side.sure;
+                    v.push(y);
+                }
+                // A single missing point does not matter.
+                Lim::Undefined if k == 2 => {}
+                _ => return None,
+            }
+        }
+        list.push((s.x(), v));
+    }
+    list.sort_by(|p, q| p.0.total_cmp(&q.0));
+    let ends: Vec<I> = (0..=n).map(|i| t.range(I::at(at(i)))).collect();
+    let mut k = 0;
+    let mut out = vec![];
+    for i in 0..n {
+        let (l, r) = (at(i), at(i + 1));
+        while list.get(k).is_some_and(|p| p.0 < l) {
+            k += 1;
+        }
+        let inside = list[k..].iter().take_while(|p| p.0 <= r).flat_map(|p| p.1.iter().copied());
+        // An end can sit on a place with a value of its own: then the limits are in the list.
+        let v: Vec<I> = [ends[i], ends[i + 1]].into_iter().filter(|v| v.is_finite()).chain(inside).collect();
+        if v.is_empty() || !(v.iter().all(|v| v.is_finite())) {
+            return None;
+        }
+        let min = v.iter().fold(ALL.neg(), |m, v| if m == ALL { *v } else { I::new(m.lo.min(v.lo), m.hi.min(v.hi)) });
+        let max = v.iter().fold(ALL.neg(), |m, v| if m == ALL { *v } else { I::new(m.lo.max(v.lo), m.hi.max(v.hi)) });
+        out.push((min, max));
+    }
+    Some((out, sure))
+}
+
+// ---- Asymptotes ----
+
+/// Vertical ones, from left to right, and the others as slope and height
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Asymptotes {
+    pub vertical: Vec<Spot>,
+    pub others: Vec<(I, I, bool)>,
+    pub all: bool,
+}
+
+pub fn asymptotes(t: &Tape) -> Asymptotes {
+    let mut r = Asymptotes { all: true, ..Asymptotes::default() };
+    let far = [-1, 1].map(|dir| look(t, Place::Far(dir)));
+    for s in &far {
+        if let Some((m, b)) = s.slant {
+            let same = |p: &(I, I, bool)| !p.0.and(m).is_empty() && !p.1.and(b).is_empty();
+            // A line is not its own asymptote.
+            let on = |x: f64| t.range(I::at(x)).sub(m.mul(I::at(x)).add(b)).has(0.0);
+            let itself = [1.7, 3.1, 7.3, 19.9, 101.3].iter().all(|x| on(if std::ptr::eq(s, &far[0]) { -x } else { *x }));
+            if s.flat || itself || r.others.iter().any(same) {
+                continue;
+            }
+            r.others.push((m, b, s.sure));
+        }
+    }
+    if polynomial(t).is_some() {
+        r.others.clear();
+        return r;
+    }
+    // Beyond that, there are no poles.
+    let end = |s: &Side| if s.sure && (s.whole || s.lim == Lim::Undefined) && s.reach.is_finite() && s.reach > 0.0 { Some(s.reach) } else { None };
+    let (a, b) = match (end(&far[0]), end(&far[1])) {
+        (Some(a), Some(b)) => (-a.max(1.0), b.max(1.0)),
+        _ => {
+            r.all = !t.torn;
+            (-10.0, 10.0)
+        }
+    };
+    if !t.torn {
+        return r;
+    }
+    let f = tears(t, a, b, (b - a) / 65536.0);
+    r.all &= f.crowds.is_empty();
+    for s in &f.list {
+        if s.sides.iter().any(|s| matches!(s.lim, Lim::Pole(_))) {
+            r.vertical.push(Spot { p: s.p, sure: s.sides.iter().all(|s| s.sure) });
+        }
+    }
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::doc::Doc;
+    use crate::value::Value;
+    use std::f64::consts::{E, PI, SQRT_2};
+
+    fn tape(f: &str) -> std::sync::Arc<Tape> {
+        let mut d = Doc::new();
+        let id = d.define(&format!("f(x) = {f}")).unwrap_or_else(|e| panic!("{f}: {e:?}"))[0];
+        let Value::Function(g) = d.value(id).clone() else { panic!("{f}") };
+        g.tape.clone()
+    }
+    /// What is wrong, if anything
+    fn check(f: &str, d: usize, a: f64, b: f64, want: &[f64]) -> String {
+        let r = spots(&tape(f), d, a, b);
+        let x: Vec<f64> = r.list.iter().map(Spot::x).collect();
+        if x.len() == want.len() && x.iter().zip(want).all(|(x, w)| (x - w).abs() <= 1e-12 * (1.0 + w.abs())) && r.all && !r.flat && r.list.iter().all(|s| s.sure) {
+            return String::new();
+        }
+        format!("{f}: {x:?}, not {want:?} {r:?}\n")
+    }
+
+    #[test]
+    fn zeros() {
+        let mut wrong = String::new();
+        for (f, want) in [
+            ("x^2 - 2", vec![-SQRT_2, SQRT_2]),
+            ("x^2", vec![0.0]),
+            ("x^2 - 2x + 1", vec![1.0]),
+            ("x^2 + 1", vec![]),
+            ("x^4 - 4x^2 + 4", vec![-SQRT_2, SQRT_2]),
+            ("(x^2 - 2)^2 e^x", vec![-SQRT_2, SQRT_2]),
+            ("x^7-7x^6+21x^5-35x^4+35x^3-21x^2+7x-1", vec![1.0]),
+            ("(x - 0.1)^3", vec![0.1]),
+            ("x^3 - x", vec![-1.0, 0.0, 1.0]),
+            ("sin(x)", vec![-PI, 0.0, PI]),
+            ("cos(x) - 1", vec![0.0]),
+            ("sin(x)/x", vec![-PI, PI]),
+            ("(x^2 - 4)/(x - 2)", vec![-2.0]),
+            ("(x^2 - 2)/(x^4 - 4)", vec![]),
+            ("ln(x)", vec![1.0]),
+            ("ln(x)^2", vec![1.0]),
+            ("e^x", vec![]),
+            ("e^x - 3", vec![3f64.ln()]),
+            ("1/x", vec![]),
+            ("tan(x)", vec![-PI, 0.0, PI]),
+            ("abs(x) - 1", vec![-1.0, 1.0]),
+            ("abs(x - 1)", vec![1.0]),
+            ("abs(x^2 - 2)", vec![-SQRT_2, SQRT_2]),
+            ("sqrt(x)", vec![0.0]),
+            ("sqrt(x) - x", vec![0.0, 1.0]),
+            ("sqrt(x^2 - 2)", vec![-SQRT_2, SQRT_2]),
+            ("cbrt(x)", vec![0.0]),
+            ("x sqrt(x - 1)", vec![1.0]),
+            ("sign(x)", vec![0.0]),
+            ("If(x < 1, x, 2 - x)", vec![0.0, 2.0]),
+            ("If(0 < x <= 2, x^2 - 4)", vec![2.0]),
+            ("If(0 < x < 2, x^2 - 4)", vec![]),
+            ("If(x < 1, x, x > 1, 4 - x, 0)", vec![0.0, 1.0, 4.0]),
+            ("x ln(x)", vec![1.0]),
+            ("x - 0.1", vec![0.1]),
+            ("(x - 1)(x - 1.000001)", vec![1.0, 1.000001]),
+            ("x^2 - 25", vec![-5.0, 5.0]),
+            ("sqrt(3) x - x^2 e", vec![0.0, 3f64.sqrt() / E]),
+            ("(1 - cos(x)) e^x sqrt(2)", vec![0.0]),
+        ] {
+            wrong += &check(f, 0, -5.0, 5.0, &want);
+        }
+        assert!(wrong.is_empty(), "{wrong}");
+        assert!(spots(&tape("floor(x)"), 0, -5.0, 5.0).flat);
+        assert!(spots(&tape("x - x"), 0, -5.0, 5.0).flat);
+        assert!(spots(&tape("sin(x)^2 + cos(x)^2 - 1"), 0, -5.0, 5.0).flat);
+        assert!(!spots(&tape("sin(1/x)"), 0, -5.0, 5.0).all);
+        // Touching at a place that is no fraction, not visible in the formula: found, not proven
+        let r = spots(&tape("e^x - e x"), 0, -5.0, 5.0);
+        assert!(r.list.len() == 1 && (r.list[0].x() - 1.0).abs() < 1e-9 && !r.list[0].sure, "{r:?}");
+    }
+
+    #[test]
+    fn extrema_and_inflection_points() {
+        let mut wrong = String::new();
+        for (f, want) in [
+            ("x^2", vec![0.0]),
+            ("x^3", vec![]),
+            ("x^4", vec![0.0]),
+            ("x^3 - 3x", vec![-1.0, 1.0]),
+            ("(x - 1)^4 e^x", vec![-3.0, 1.0]),
+            ("x^3 - 2x", vec![-(2f64 / 3.0).sqrt(), (2f64 / 3.0).sqrt()]),
+            ("sin(x)", vec![-1.5 * PI, -PI / 2.0, PI / 2.0, 1.5 * PI]),
+            ("abs(x)", vec![0.0]),
+            ("abs(x^2 - 2)", vec![-SQRT_2, 0.0, SQRT_2]),
+            ("cbrt(x^2)", vec![0.0]),
+            ("cbrt(x)", vec![]),
+            ("1/x", vec![]),
+            ("1/x^2", vec![]),
+            ("x + 1/x", vec![-1.0, 1.0]),
+            ("x ln(x)", vec![1.0 / E]),
+            ("x e^(-x)", vec![1.0]),
+            ("sqrt(x)", vec![]),
+            ("2", vec![]),
+            ("floor(x)", vec![]),
+            ("If(x < 1, x, 2 - x)", vec![1.0]),
+            ("If(x < 1, x, 3 - x)", vec![]),
+            ("x^2/(x - 1)", vec![0.0, 2.0]),
+        ] {
+            wrong += &check(f, 1, -5.0, 5.0, &want);
+        }
+        for (f, want) in [
+            ("x^2", vec![]),
+            ("x^3", vec![0.0]),
+            ("x^4", vec![]),
+            ("x^5 - 5x^4", vec![3.0]),
+            ("x^3 - 3x^2 + 1", vec![1.0]),
+            ("sin(x)", vec![-PI, 0.0, PI]),
+            ("e^(-x^2)", vec![-SQRT_2 / 2.0, SQRT_2 / 2.0]),
+            ("cbrt(x)", vec![0.0]),
+            ("x abs(x)", vec![0.0]),
+            ("abs(x^2 - 1)", vec![]),
+            ("1/x", vec![]),
+            ("atan(x)", vec![0.0]),
+        ] {
+            wrong += &check(f, 2, -5.0, 5.0, &want);
+        }
+        assert!(wrong.is_empty(), "{wrong}");
+    }
+
+    #[test]
+    fn integrals() {
+        let mut wrong = String::new();
+        for (f, a, b, want) in [
+            ("x^2", 0.0, 3.0, 9.0),
+            ("x^2", 3.0, 0.0, -9.0),
+            ("sin(x)", 0.0, PI, 2.0),
+            ("sin(x)", -1.0, 1.0, 0.0),
+            ("1/x", 1.0, 2.0, 2f64.ln()),
+            ("1/x", -2.0, -1.0, -(2f64.ln())),
+            ("e^(-x^2)", -1.0, 1.0, 1.493648265624854),
+            ("sqrt(x)", 0.0, 1.0, 2.0 / 3.0),
+            ("sqrt(1 - x^2)", -1.0, 1.0, PI / 2.0),
+            ("1/sqrt(x)", 0.0, 1.0, 2.0),
+            ("abs(x - 0.3)", 0.0, 1.0, 0.29),
+            ("floor(x)", 0.0, 3.5, 4.5),
+            ("sin(x)/x", 0.0, 1.0, 0.946083070367183),
+            ("(x^2 - 4)/(x - 2)", 0.0, 4.0, 16.0),
+            ("x ln(x)", 0.0, 1.0, -0.25),
+            ("If(x < 1, x, 3)", 0.0, 2.0, 3.5),
+            ("cbrt(x)", -1.0, 8.0, 11.25),
+            ("x^2", 2.0, 2.0, 0.0),
+            ("sin(200x)^2", 0.0, PI, PI / 2.0),
+        ] {
+            let v = integral(&tape(f), a, b);
+            if !v.is_some_and(|v| (v.widened(1e-15).has(want) || (v.mid() - want).abs() < 1e-14) && v.width() < 1e-10) {
+                wrong += &format!("{f}: {v:?}, not {want}\n");
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong}");
+        for (f, a, b) in [("1/x", -1.0, 1.0), ("1/x", 0.0, 1.0), ("1/x^2", 0.0, 1.0), ("tan(x)", 0.0, 2.0), ("sqrt(x)", -1.0, 1.0), ("ln(x)", -1.0, 1.0), ("If(x < 1, x, x > 2, x)", 0.0, 3.0)] {
+            assert_eq!(integral(&tape(f), a, b), None, "{f}");
+        }
+        // Endless waves: less exact, but right
+        let v = integral(&tape("sin(1/x)"), 0.0, 1.0).unwrap();
+        assert!(v.has(0.5040670619069284) && v.width() < 1e-3, "{v:?}");
+    }
+
+    #[test]
+    fn asymptotes_and_bounds() {
+        let show = |f: &str| {
+            let r = asymptotes(&tape(f));
+            let sure = r.all && r.vertical.iter().all(|s| s.sure) && r.others.iter().all(|s| s.2);
+            let v: Vec<String> = r.vertical.iter().map(|s| format!("x={}", s.x())).collect();
+            let o = r.others.iter().map(|(m, b, _)| format!("{},{}", m.simplest(), b.simplest()));
+            v.into_iter().chain(o).chain((!sure).then(|| format!("{r:?}"))).collect::<Vec<_>>().join(" ")
+        };
+        let mut wrong = String::new();
+        for (f, want) in [
+            ("1/x", "x=0 0,0"),
+            ("(2x + 1)/(x - 1)", "x=1 0,2"),
+            ("(x^2 + 1)/(x - 1)", "x=1 1,1"),
+            ("x^2", ""),
+            ("2x + 1", ""),
+            ("1/(x^2 - 1)", "x=-1 x=1 0,0"),
+            ("e^x", "0,0"),
+            ("ln(x)", "x=0"),
+            ("sqrt(x^2 + 1)", "-1,0 1,0"),
+            ("(x^2 - 4)/(x - 2)", ""),
+            ("sin(x)/x", "0,0"),
+            ("x + 1/x", "x=0 1,0"),
+        ] {
+            if show(f) != want {
+                wrong += &format!("{f}: {}, not {want}\n", show(f));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong}");
+        assert!(!asymptotes(&tape("tan(x)")).all);
+        for (f, d, want) in [("x^2 - 100", 0, true), ("sin(x)", 0, false), ("ln(x) - 5", 0, true), ("e^x - 1", 0, true), ("sqrt(9 - x^2)", 1, true), ("x^3 - 300x", 1, true)] {
+            let r = bound(&tape(f), d);
+            assert_eq!(r.is_some(), want, "{f}: {r:?}");
+        }
+        assert!(bound(&tape("ln(x) - 5"), 0).is_some_and(|r| r > 149.0));
+    }
+
+    #[test]
+    fn sums() {
+        let sum = |f: &str, a: f64, b: f64, n: usize| {
+            let (v, sure) = steps(&tape(f), a, b, n).unwrap_or_else(|| panic!("{f}"));
+            assert!(sure, "{f}");
+            let h = (b - a) / n as f64;
+            let s = v.iter().fold((0.0, 0.0), |s, v| (s.0 + v.0.mid() * h, s.1 + v.1.mid() * h));
+            format!("{:.6} {:.6}", s.0, s.1)
+        };
+        assert_eq!(sum("x^2", 0.0, 2.0, 4), "1.750000 3.750000");
+        assert_eq!(sum("x^2", -1.0, 2.0, 2), "0.375000 7.500000");
+        assert_eq!(sum("sin(x)", 0.0, PI, 1), "0.000000 3.141593");
+        assert_eq!(sum("floor(x)", 0.0, 2.0, 1), "0.000000 4.000000");
+        assert_eq!(sum("floor(x)", 0.0, 2.0, 2), "0.000000 3.000000");
+        assert!(steps(&tape("1/x"), 0.0, 1.0, 4).is_none() && steps(&tape("sqrt(x)"), -1.0, 1.0, 4).is_none());
+    }
+}

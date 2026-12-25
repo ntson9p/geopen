@@ -305,6 +305,9 @@ impl Code<'_> {
             Func::Exp => Op::Exp,
             Func::Min | Func::Max => {
                 let Some(b) = b else { return self.undef() };
+                if a == b {
+                    return self.num(a);
+                }
                 return self.two(a, b, if f == Func::Min { Op::Min } else { Op::Max });
             }
             Func::Root => {

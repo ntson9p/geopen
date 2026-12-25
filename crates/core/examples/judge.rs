@@ -1,9 +1,11 @@
 //! Prints what the engine makes of formulas, for the independent checks in `judge/`.
 //!
-//! `cargo run --release --example judge -- plot < cases`: one case per line, `formula ; x0 x1 y0 y1`
+//! `cargo run --release --example judge -- plot < cases`, or `calculus` instead of `plot`: one case
+//! per line, `formula ; x0 x1 y0 y1`
 
 use std::io::Read;
 
+use geopen_core::calculus;
 use geopen_core::doc::Doc;
 use geopen_core::graph::Frame;
 use geopen_core::value::Value;
@@ -32,6 +34,22 @@ fn main() {
                     "{{\"f\":{:?},\"view\":{n:?},\"ms\":{ms:.3},\"evals\":{},\"coarse\":{},\"runs\":{runs:?},\"bands\":{bands:?},\"marks\":{marks:?}}}",
                     f.trim(), p.evals, p.coarse
                 ));
+            }
+            "calculus" => {
+                let start = std::time::Instant::now();
+                let time = || (start.elapsed().as_secs_f64() * 1e4).round() / 10.0;
+                let mut each = vec![];
+                let mut spots = vec![];
+                for k in 0..3 {
+                    spots.push(calculus::spots(&fun.tape, k, n[0], n[1]));
+                    each.push(time());
+                }
+                let v = calculus::integral(&fun.tape, n[0], n[1]);
+                let ms = time();
+                let list = |s: &calculus::Spots| s.list.iter().map(|s| format!("[{:?},{}]", s.x(), u8::from(s.sure))).collect::<Vec<_>>().join(",");
+                let spots: Vec<_> = spots.iter().map(|s| format!("[[{}],{},{}]", list(s), s.all, s.flat)).collect();
+                let v = v.map_or("null".into(), |v| format!("[{:?},{:?}]", v.lo, v.hi));
+                out.push(format!("{{\"f\":{:?},\"view\":{n:?},\"ms\":{ms:.3},\"each\":{each:?},\"spots\":[{}],\"integral\":{v}}}", f.trim(), spots.join(",")));
             }
             _ => panic!("{mode}?"),
         }

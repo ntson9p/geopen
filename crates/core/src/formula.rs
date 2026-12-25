@@ -180,6 +180,9 @@ impl Jet {
         if self.is_none() || o.is_none() {
             return self.none();
         }
+        if self.con && self.c[0] == ZERO && o.def || o.con && o.c[0] == ZERO && self.def {
+            return Jet::num(ZERO, self.n);
+        }
         if self.con && !o.con {
             return o.mul(self);
         }
@@ -203,7 +206,7 @@ impl Jet {
             c[k] = s.div(o.c[0]);
         }
         let r = Jet { nz: self.nonzero(), ..self.with(o, c) };
-        if o.c[0].has(0.0) { Jet { def: false, cont: false, smooth: 0, ..r }.unknown(1) } else { r }
+        if o.nonzero() { r } else { Jet { def: false, cont: false, smooth: 0, ..r }.unknown(1) }
     }
     /// `g` contains the coefficients of a function at the values of this one. The result has
     /// those of both, one after the other.
@@ -619,12 +622,19 @@ impl Tape {
     /// that can tear the graph: a division by 0, a condition that changes, the end of a domain.
     pub fn exact(&self, x: Q) -> (Q, bool) {
         let (mut st, mut tr, mut torn): (Vec<Q>, Vec<Option<bool>>, bool) = (vec![], vec![], false);
+        // Of numbers that are no fractions like √3: does it surely exist (1), and is it not 0 (2)?
+        let mut is: Vec<u8> = vec![];
         for op in &self.ops {
+            let mut some = 0;
             let v = match op {
                 Op::X => x,
-                Op::Con(_, q) => *q,
+                Op::Con(v, q) => {
+                    some = if v.is_empty() { 0 } else if v.has(0.0) { 1 } else { 2 };
+                    *q
+                }
                 Op::Less | Op::LessEq | Op::Equal => {
                     let (Some(b), Some(a)) = (st.pop(), st.pop()) else { break };
+                    is.truncate(st.len());
                     let c = a.cmp(b);
                     torn |= c == Some(Ordering::Equal);
                     tr.push(c.map(|c| match op { Op::Less => c.is_lt(), Op::LessEq => c.is_le(), _ => c.is_eq() }));
@@ -645,20 +655,32 @@ impl Tape {
                     let k = usize::from(*k);
                     let (Some(s0), Some(t0)) = (st.len().checked_sub(k + usize::from(*rest)), tr.len().checked_sub(k)) else { break };
                     let v = match tr[t0..].iter().position(|t| *t != Some(false)) {
-                        Some(i) if tr[t0 + i].is_some() => st[s0 + i],
-                        None if *rest => st[s0 + k],
-                        _ => Q::NONE,
+                        Some(i) if tr[t0 + i].is_some() => Some(s0 + i),
+                        None if *rest => Some(s0 + k),
+                        _ => None,
                     };
+                    some = v.map_or(0, |i| is[i]);
+                    let v = v.map_or(Q::NONE, |i| st[i]);
                     st.truncate(s0);
+                    is.truncate(s0);
                     tr.truncate(t0);
                     v
                 }
                 Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Power | Op::Min | Op::Max => {
                     let (Some(b), Some(a)) = (st.pop(), st.pop()) else { break };
+                    let (Some(n), Some(m)) = (is.pop(), is.pop()) else { break };
+                    match op {
+                        Op::Mul | Op::Div => some = if *op == Op::Mul || n == 2 { m.min(n) } else { 0 },
+                        Op::Power => {}
+                        _ => some = m.min(n).min(1),
+                    }
                     match op {
                         Op::Add => a.add(b),
                         Op::Sub => a.sub(b),
+                        // 0 times √3
+                        Op::Mul if some > 0 && (a.is_zero() || b.is_zero()) => Q::ZERO,
                         Op::Mul => a.mul(b),
+                        Op::Div if some > 0 && a.is_zero() => a,
                         Op::Div => {
                             torn |= b.is_zero();
                             a.div(b)
@@ -678,7 +700,13 @@ impl Tape {
                     }
                 }
                 _ => {
-                    let Some(a) = st.pop() else { break };
+                    let (Some(a), Some(m)) = (st.pop(), is.pop()) else { break };
+                    some = match op {
+                        Op::Exp | Op::Cosh => 2 * m.min(1),
+                        Op::Neg | Op::Pow(_) | Op::Abs | Op::Sinh | Op::Tanh | Op::Atan => m,
+                        Op::Sin | Op::Cos | Op::Floor | Op::Ceil | Op::Round | Op::Sign => m.min(1),
+                        _ => 0,
+                    };
                     let (zero, one) = (a.is_zero(), a == Q::ONE);
                     // Only at 0 and 1 do these have values that are fractions.
                     let only = |at: bool, v: Q| if at { v } else { Q::NONE };
@@ -727,6 +755,7 @@ impl Tape {
                 }
             };
             st.push(v);
+            is.push(if v.known() { if v.is_zero() { 1 } else { 2 } } else { some });
         }
         (st.pop().unwrap_or(Q::NONE), torn)
     }
@@ -767,6 +796,32 @@ impl Tape {
             }
         }
         false
+    }
+
+    /// Where the last value starts that the last step works on: `b` in `a b ÷`
+    pub fn operand(&self) -> Option<usize> {
+        let (_, rest) = self.ops.split_last()?;
+        let (mut st, mut tr): (Vec<usize>, Vec<usize>) = (vec![], vec![]);
+        for (i, op) in rest.iter().enumerate() {
+            match op {
+                Op::X | Op::Con(..) => st.push(i),
+                Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Power | Op::Min | Op::Max => drop(st.pop()),
+                Op::Less | Op::LessEq | Op::Equal => {
+                    st.pop();
+                    tr.push(st.pop()?);
+                }
+                Op::And | Op::Or => drop(tr.pop()),
+                Op::If(k, more) => {
+                    let k = usize::from(*k);
+                    st.truncate(st.len().checked_sub(k + usize::from(*more))?);
+                    let t = tr.len().checked_sub(k)?;
+                    st.push(tr[t]);
+                    tr.truncate(t);
+                }
+                _ => {}
+            }
+        }
+        st.last().copied()
     }
 
     /// The derivative as a formula. It can have values where the function has none: 1/x for ln x.
@@ -1065,6 +1120,11 @@ fn power(a: &Jet, b: &Jet) -> Jet {
 }
 
 pub fn unary(op: &Op, a: &Jet) -> Jet {
+    let r = step(op, a);
+    // A number stays a number, also where the function itself has a corner, an end or a jump.
+    if a.con && a.def && a.cont && a.smooth == FREE && r.def { Jet { nz: r.nz, ..Jet::num(r.c[0], a.n) } } else { r }
+}
+fn step(op: &Op, a: &Jet) -> Jet {
     let whole = |v: f64| v.fract() == 0.0;
     match op {
         Op::Neg => a.neg(),

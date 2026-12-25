@@ -71,7 +71,11 @@ fn mul(a: f64, b: f64, low: bool) -> f64 {
         return if a.is_finite() && b.is_finite() { large(p, low) } else { p };
     }
     let e = if safe(a, b, p) { mul_err(a, b, p) } else { f64::NAN };
-    if low { dn(p, e) } else { up(p, e) }
+    signed(a, b, if low { dn(p, e) } else { up(p, e) })
+}
+/// Rounding never takes a product or quotient to the other side of 0.
+fn signed(a: f64, b: f64, v: f64) -> f64 {
+    if (a > 0.0) == (b > 0.0) { v.max(0.0) } else { v.min(0.0) }
 }
 /// Widens by `n` units in the last place.
 fn wide(lo: f64, hi: f64, n: u32) -> I {
@@ -217,10 +221,8 @@ impl I {
             // Exact if multiplying gives the dividend back
             if safe(v, b, a) && v * b == a && mul_err(v, b, a) == 0.0 {
                 v
-            } else if low {
-                v.next_down()
             } else {
-                v.next_up()
+                signed(a, b, if low { v.next_down() } else { v.next_up() })
             }
         };
         let c = [(self.lo, o.lo), (self.lo, o.hi), (self.hi, o.lo), (self.hi, o.hi)];

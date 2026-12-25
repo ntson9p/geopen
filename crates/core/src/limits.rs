@@ -1155,6 +1155,56 @@ pub fn look_in(t: &Tape, at: Place, size: f64, tol: f64) -> Side {
     guess()
 }
 
+/// The integral from a place to the right (1) or left (−1) of it, and how far that goes: `size`
+/// at most, and shorter if the result would be less exact than `tol`. The function may grow beyond
+/// all bounds there, like 1/√x. An error if there is no such integral, None if that is not known.
+pub fn mass(t: &Tape, p: Point, dir: i32, size: f64, tol: f64) -> Option<Result<(I, f64), ()>> {
+    let (mut k, mut m) = (0, 1);
+    while k <= LAST && m <= 12 {
+        let eps = (size * 0.0625f64.powi(k)).powf(1.0 / f64::from(m));
+        let mut c = vec![ZERO; m as usize + 1];
+        (c[0], c[m as usize]) = (p.i, I::at(f64::from(dir)));
+        let q = Exact { lo: 0, c: vec![p.q, Q::int(dir.into())], end: i32::MAX };
+        let x = Near { q: q.tidy().filter(|_| p.q.known()), ..Near::series(0, c, i32::MAX) }.tidy(eps);
+        let mut w = Walk { eps, m, p: Some(p), pin: None, inner: None, sure: true, rough: false, last: k == LAST };
+        let r = match w.run(t, &x).and_then(|r| if r.lo < 0 && r.fixed() { w.lead(r) } else { Ok(r) }) {
+            Err(Fail::Closer) => {
+                k += 1;
+                continue;
+            }
+            Err(Fail::Finer(q)) => {
+                m *= q.max(2);
+                continue;
+            }
+            Err(Fail::Undefined) if w.sure => return Some(Err(())),
+            Err(_) => return None,
+            Ok(r) => r,
+        };
+        if !w.sure || w.rough || r.u.is_some() {
+            return None;
+        }
+        // x = p ± sᵐ, so the integral of s^e over x is m / (e + m) · s^(e + m).
+        if r.lo + m <= 0 && !r.is_zero() {
+            return (r.fixed() && !r.c[0].has(0.0)).then_some(Err(()));
+        }
+        let d = eps.powi(m) * (1.0 - 1e-12);
+        let mut s = ZERO;
+        for (i, c) in r.c.iter().enumerate() {
+            let e = r.lo + i as i32 + m;
+            let part = if e % m == 0 { I::at(d).powi((e / m) as u32) } else { I::at(d).powf(I::at(f64::from(e)).div(I::at(f64::from(m)))) };
+            s = s.add(c.mul(part).mul(I::at(f64::from(m)).div(I::at(f64::from(e)))));
+        }
+        if !s.is_finite() {
+            return None;
+        }
+        if s.width() <= tol || k == LAST {
+            return Some(Ok((s, d)));
+        }
+        k += 1;
+    }
+    None
+}
+
 /// What the values nearby suggest
 fn guess(t: &Tape, at: Place) -> Option<Side> {
     let x: Vec<f64> = match at {

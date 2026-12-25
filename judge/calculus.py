@@ -1,0 +1,144 @@
+"""Judges zeros, extrema, inflection points and integrals against Arb.
+
+wrong: called certain, but not one
+lost:  there is one, but it is missing in a list that was called complete
+usage: cargo run --release --example judge -- calculus < judge/cases.txt | python judge/calculus.py"""
+import json, multiprocessing, random, sys, time
+from flint import arb, ctx
+import truth
+from truth import ev, UNKNOWN
+NAME = ["zero", "extremum", "inflection point"]
+
+class Late(Exception): pass
+
+class Truth:
+    def __init__(self, src, end):
+        self.f, self.end, self.memo = ev(src), end, {}
+    def raw(self, x):
+        if time.time() > self.end: raise Late
+        y = self.f(x)
+        return None if y is None or y is UNKNOWN else y
+    def at(self, x, d):
+        """The function or a derivative of it, as a difference with a very small step"""
+        if d == 0: return self.raw(x)
+        h = arb(2) ** -160
+        p, m = self.raw(x + h), self.raw(x - h)
+        if p is None or m is None: return None
+        if d == 1: return (p - m) / (2 * h)
+        y = self.raw(x)
+        return None if y is None else (p - 2 * y + m) / (h * h)
+    def sign(self, x, d):
+        y = self.at(x, d)
+        # Beside a corner the difference is not a derivative.
+        least = arb(0) if d == 0 else arb(2) ** -300
+        return None if y is None else 1 if y > least else -1 if y < -least else 0
+
+def continuous(t, x, w):
+    """No jump or pole between two places that close together"""
+    v = [t.raw(x + s * w * e) for e in (arb(1), arb(1e-6)) for s in (-1, 1)]
+    if None in v: return False
+    a, b = (abs(float(v[0] - v[1])), abs(float(v[2] - v[3])))
+    return b <= 1e-3 * (1 + abs(float(v[3]))) and b <= a + 1e-15
+
+def judge(c):
+    ctx.prec = 700
+    a, b = c["view"][:2]
+    t, bad, notes = Truth(c["f"], time.time() + 9), [], []
+    rnd = random.Random(3)
+    try:
+        xs = sorted(a + (b - a) * (i + rnd.random()) / 800 for i in range(800))
+        for d, (spots, all_, flat) in enumerate(c["spots"]):
+            for x, sure in spots:
+                if not sure: notes.append("unsure"); continue
+                near = min((abs(x - y) for y, _ in spots if y != x), default=1)
+                e = arb(min(1e-9 * (1e-3 * (b - a) + abs(x)), 1e-3 * near))
+                X = arb(str(x)) if len(repr(x)) < 16 else arb(x)
+                l, r = t.sign(X - e, d), t.sign(X + e, d)
+                if d > 0:
+                    if l is None or r is None or l * r >= 0 or not continuous(t, X, e): bad.append(("wrong", NAME[d], x, l, r))
+                    continue
+                y = t.raw(X)
+                if y is not None and y == 0: continue
+                # At an end of the domain perhaps only one side has values.
+                near = [v for v in (t.raw(X + s * min(abs(X) * arb(2) ** -49, e / 1000)) for s in (-1, 0, 1)) if v is not None]
+                far = [v for v in (t.raw(X - e), t.raw(X + e)) if v is not None]
+                if not near or not any(v == 0 for v in near) and (not far or min(abs(float(v)) for v in near) > .5 * max(abs(float(v)) for v in far)): bad.append(("wrong", NAME[d], x, near and float(near[0]), far and float(far[0])))
+            if flat:
+                v = [t.raw(arb(x)) for x in xs]
+                if not any(p is not None and q is not None and abs(p) < 1e-12 and abs(q) < 1e-12 for p, q in zip(v, v[1:])): bad.append(("wrong", "flat"))
+                continue
+            if not all_: notes.append("incomplete"); continue
+            s = [t.sign(arb(x), d) for x in xs]
+            known = [x for x, _ in spots]
+            def seek(l, r):
+                """The place between l and r where the sign changes"""
+                p = t.sign(l, d)
+                for _ in range(90):
+                    m = arb(((l + r) / 2).mid())
+                    q = t.sign(m, d)
+                    if q is None: return None
+                    if q == p: l = m
+                    else: r = m
+                return r
+            def missing(z):
+                """1/tan(x) is no zero where tan(x) has no value, and a missing point is no extremum."""
+                truth.HUGE = False
+                return t.raw(z) is None or truth.HUGE or t.raw(arb(str(round(float(z), 9)))) is None
+            for i in range(len(xs) - 1):
+                if s[i] is None or s[i + 1] is None or s[i] * s[i + 1] >= 0: continue
+                z = seek(arb(xs[i]), arb(xs[i + 1]))
+                if z is None or not continuous(t, z, arb(1e-12 * min(1, abs(float(z)) + 1e-6))): continue
+                if d == 2 and not (abs(float(t.at(z - arb(10) ** -15, 1) - t.at(z + arb(10) ** -15, 1))) < 1e-6): continue
+                if missing(z): continue
+                if not any(abs(float(z) - x) <= 1e-7 * (1e-3 * (b - a) + abs(x)) for x in known): bad.append(("lost", NAME[d], float(z)))
+            if d == 0:
+                # Zeros where the graph only touches the axis
+                v = [None if (y := t.raw(arb(x))) is None else abs(float(y)) for x in xs]
+                for i in range(1, len(xs) - 1):
+                    if None in v[i - 1:i + 2] or not (0 < v[i] <= v[i - 1] and v[i] <= v[i + 1]) or s[i - 1] * s[i + 1] < 0 or v[i] > 1e-2: continue
+                    l, r = arb(xs[i - 1]), arb(xs[i + 1])
+                    for _ in range(120):
+                        p, q = l + (r - l) / 3, r - (r - l) / 3
+                        p, q = arb(p.mid()), arb(q.mid())
+                        u, w = t.raw(p), t.raw(q)
+                        if u is None or w is None: break
+                        if abs(u) < abs(w): r = q
+                        else: l = p
+                    y = t.raw(l)
+                    if y is not None and abs(float(y)) < 1e-30 and not missing(l) and not any(abs(float(l) - x) <= 1e-7 * (1e-3 * (b - a) + abs(x)) for x in known): bad.append(("lost", "touching zero", float(l)))
+        ctx.prec = 128
+        v, n = c["integral"], 4000
+        y = [t.raw(a + arb(b - a) * (2 * i + 1) / (2 * n)) for i in range(n)]
+        if v is None: notes.append("no integral" + (" ?" if None not in y and abs(sum(map(float, y)) / n - sum(map(float, y[1::3])) / len(y[1::3])) < 1e-3 * sum(abs(float(p)) for p in y) / n else ""))
+        elif None in y and sum(p is None for p in y) > 1: bad.append(("wrong", "integral over a gap", v))
+        else:
+            y = [0.0 if p is None else float(p) for p in y]
+            s, h = sum(y) * (b - a) / n, (b - a) / n
+            rough = h * sum(abs(p - q) for p, q in zip(y, y[1:])) + 1e-12
+            if max(map(abs, y)) < 1e4 and not v[0] - 2 * rough <= s <= v[1] + 2 * rough: bad.append(("wrong", "integral", v, s, rough))
+            # More exactly where the function is smooth: three rules that agree
+            def gauss(m):
+                w = [(-0.9061798459386640, 0.2369268850561891), (-0.5384693101056831, 0.4786286704993665), (0.0, 0.5688888888888889), (0.5384693101056831, 0.4786286704993665), (0.9061798459386640, 0.2369268850561891)]
+                k = (b - a) / m / 2
+                z = [(w1, t.raw(arb(a + (2 * i + 1) * k + k * x1))) for i in range(m) for x1, w1 in w]
+                return None if any(p is None for _, p in z) else sum(w1 * float(p) for w1, p in z) * k
+            p, q, r = gauss(100), gauss(170), gauss(233)
+            if None not in (p, q, r) and max(abs(p - q), abs(q - r)) < 1e-13 * (1 + abs(p)):
+                notes.append("exact")
+                if not v[0] - 1e-11 * (1 + abs(p)) <= q <= v[1] + 1e-11 * (1 + abs(p)): bad.append(("wrong", "integral", v, q))
+    except Late: notes.append("late")
+    return c, bad, notes
+
+if __name__ == "__main__":
+    cases = json.loads(sys.stdin.read().replace("inf", "1e300").replace("NaN", "1e301"))
+    with multiprocessing.Pool() as pool: results = pool.map(judge, cases, chunksize=2)
+    count = {}
+    for c, bad, notes in results:
+        for n in notes: count[n] = count.get(n, 0) + 1
+        if bad: print("WRONG ", c["f"], "on", c["view"][:2], bad[:4])
+        if any("?" in n for n in notes): print("no integral?", c["f"], "on", c["view"][:2])
+    ms = sorted((c["ms"], c["f"]) for c in cases)
+    n = sum(len(s[0]) for c in cases for s in c["spots"])
+    wrong = sum(bool(b) for _, b, _ in results)
+    print(f"{len(cases)} functions, {wrong} wrong, {n} places; {count}; median {ms[len(ms) // 2][0]} ms, slowest {ms[-1][0]} ms: {ms[-1][1]}")
+    sys.exit(wrong > 0)
