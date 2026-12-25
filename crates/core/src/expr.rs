@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::algebra::int::Rat;
 use crate::function::{Fun, check};
 use crate::math::*;
 use crate::ops::{Kind, Op, Out, cmd_name, eval, find_cmd, out_kind, wants_index};
@@ -83,6 +84,12 @@ pub enum Expr {
     Call(Id, u8, Box<Expr>),
     /// An expression in x that stands for a function, as in `Root(x^2 - 2)`
     Lambda(Box<Expr>),
+    /// A letter without a value, as in `Expand((a + b)^2)`
+    Letter(Arc<str>),
+    /// A number with more digits than those of the machine have
+    Big(Arc<Rat>),
+    /// A number that is known only as one of the machine, like a measured length
+    Near(f64),
 }
 
 /// A message for the user: a key for translation and a detail.
@@ -264,7 +271,7 @@ impl Expr {
         let vecs = |k: K| matches!(k, K::Point | K::Vector);
         let nums = |k: K| matches!(k, K::Num | K::Angle);
         Ok(match self {
-            Expr::Num(_) | Expr::Pi | Expr::E | Expr::Var(_) => K::Num,
+            Expr::Num(_) | Expr::Pi | Expr::E | Expr::Var(_) | Expr::Letter(_) | Expr::Big(_) | Expr::Near(_) => K::Num,
             Expr::Deg(_) => K::Angle,
             Expr::Bool(_) => K::Bool,
             Expr::Not(a) => match a.kind(s)? {
@@ -361,6 +368,9 @@ impl Expr {
             Expr::Pi => n(PI),
             Expr::E => n(std::f64::consts::E),
             Expr::Var(i) => n([at.x, at.y, at.z][*i as usize]),
+            Expr::Letter(_) => None,
+            Expr::Big(r) => n(r.interval().mid()),
+            Expr::Near(v) => n(*v),
             Expr::Bool(b) => Some(Value::Bool(*b)),
             Expr::Not(a) => match a.calc(s, at)? {
                 Value::Bool(b) => Some(Value::Bool(!b)),
@@ -643,6 +653,10 @@ impl Expr {
             Expr::Var(i) => (["x", "y", "z"][*i as usize].into(), 9),
             Expr::Ref(i) => (s.name(*i).into(), 9),
             Expr::Lambda(e) => (e.show(s), 0),
+            Expr::Letter(c) => (c.to_string(), 9),
+            Expr::Big(r) if r.is_whole() => (r.to_string(), if r.sign() < 0 { 4 } else { 9 }),
+            Expr::Big(r) => (format!("{} / {}", r.n, r.d), 5),
+            Expr::Near(v) => (show_num(*v), if *v < 0.0 { 4 } else { 9 }),
             Expr::Call(i, d, e) => (format!("{}{}({})", s.name(*i), "'".repeat(*d as usize), e.show(s)), 9),
             Expr::Neg(e) => (format!("-{}", wrap(e, 6)), 4),
             Expr::Bool(b) => (b.to_string(), 9),

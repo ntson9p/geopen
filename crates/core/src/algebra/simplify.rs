@@ -1,0 +1,516 @@
+//! The commands that write a formula in another way. What they give has a value for the same numbers as before, or says
+//! where it has none: `(x² − 1)/(x − 1)` is `x + 1, x ≠ 1`.
+
+use super::deep::{deep, pythagoras};
+use super::form::*;
+use super::int::{Int, Rat};
+use super::read::*;
+use super::write::{Writer, cost, int, rat, shortest};
+use super::zeros::{Set, is_rough, region};
+use super::{attempt, poly, spend};
+use crate::expr::{Expr, Func};
+use crate::ops::{Kind, Op};
+
+/// What is wanted
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Way {
+    Simple,
+    Expand,
+    Factor,
+}
+
+fn bx(e: Expr) -> Box<Expr> {
+    Box::new(e)
+}
+pub fn bin(op: char, a: Expr, b: Expr) -> Expr {
+    Expr::Bin(op, bx(a), bx(b))
+}
+pub fn all(op: char, v: Vec<Expr>) -> Option<Expr> {
+    v.into_iter().reduce(|a, b| bin(op, a, b))
+}
+/// The formula where a condition holds
+pub fn only(c: Option<Expr>, e: Expr) -> Expr {
+    match c {
+        Some(c) => Expr::Cmd(Op::If, Kind::Num, vec![c, e]),
+        None => e,
+    }
+}
+
+/// `a > b` for the condition a − b > 0
+pub fn compared(p: &Sum, op: char) -> Expr {
+    let w = Writer(&[]);
+    // With a plus in front of the first letter, and numbers on the right
+    let flip = |op: char| match op {
+        '>' => '<',
+        '<' => '>',
+        '≥' => '≤',
+        '≤' => '≥',
+        o => o,
+    };
+    let first = super::write::first(&Sum(p.0.iter().filter(|t| t.0.iter().any(|k| !is_fixed(k.0))).cloned().collect()));
+    let (p, op) = if first.is_some_and(|c| c.sign() < 0) { (p.neg(), flip(op)) } else { (p.clone(), op) };
+    let (mut l, mut r): (Vec<_>, Vec<_>) = p.0.iter().cloned().partition(|t| t.1.sign() > 0 && t.0.iter().any(|k| !is_fixed(k.0)));
+    if l.is_empty() {
+        std::mem::swap(&mut l, &mut r);
+    }
+    bin(op, w.sum(&Sum(l)), w.sum(&Sum(r).neg()))
+}
+pub fn cond(c: &Cond) -> Expr {
+    match c {
+        Cond::NonZero(p) => compared(p, '≠'),
+        Cond::NonNeg(p) => compared(p, '≥'),
+        Cond::Pos(p) => compared(p, '>'),
+        Cond::Power(u, v) => {
+            let w = Writer(&[]);
+            let zero = |op, u: &Frac| bin(op, w.frac(u), Expr::Num(0.0));
+            bin('∨', zero('>', u), bin('∧', zero('≡', u), zero('>', v)))
+        }
+    }
+}
+
+/// The only letter of some conditions
+fn letter(conds: &[Cond]) -> Option<K> {
+    let mut out = vec![];
+    fn look(u: &[&Sum], out: &mut Vec<K>) {
+        for k in u.iter().flat_map(|s| s.kernels()) {
+            match &*kernel(k) {
+                Kernel::Var(_) | Kernel::Letter(_) => out.push(k),
+                Kernel::Exp(u) => look(&[&u.n, &u.d], out),
+                Kernel::Root(_, s) | Kernel::Abs(s) => look(&[s], out),
+                Kernel::Fn(_, v) => v.iter().for_each(|u| look(&[&u.n, &u.d], out)),
+                _ => {}
+            }
+        }
+    }
+    for c in conds {
+        match c {
+            Cond::NonZero(s) | Cond::NonNeg(s) | Cond::Pos(s) => look(&[s], &mut out),
+            Cond::Power(u, v) => look(&[&u.n, &u.d, &v.n, &v.d], &mut out),
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    if let [k] = out[..] { Some(k) } else { None }
+}
+/// A letter or variable as an expression
+pub fn name(k: K) -> Expr {
+    match &*kernel(k) {
+        Kernel::Var(i) => Expr::Var(*i),
+        Kernel::Letter(c) => Expr::Letter((**c).into()),
+        _ => Expr::Num(0.0),
+    }
+}
+
+/// A number in its shortest form
+pub fn neat(p: &Frac) -> Expr {
+    forms(p, &[]).into_iter().min_by_key(cost).unwrap_or(Expr::Num(0.0))
+}
+/// Steps of a length: 2kπ, kπ/2
+pub fn turns(t: &Frac, k: &Expr) -> Expr {
+    let part = |r: &Rat, p: Option<Expr>| {
+        let mut v = vec![];
+        if !r.n.is_one() {
+            v.push(int(&r.n));
+        }
+        v.push(k.clone());
+        v.extend(p);
+        let e = all('*', v).unwrap_or(Expr::Num(0.0));
+        if r.is_whole() { e } else { bin('/', e, int(&r.d)) }
+    };
+    if let Some(r) = t.as_rat() {
+        return part(&r, None);
+    }
+    match (pi().n.0.first(), &t.n.0[..], t.d.as_rat()) {
+        (Some(p), [(m, c)], Some(d)) if *m == p.0 && d.is_one() => part(c, Some(Expr::Pi)),
+        _ => bin('*', k.clone(), neat(t)),
+    }
+}
+
+impl Set {
+    /// As conditions: x < −1 ∨ x > 3. None if it is everything. With `n`, all of its parts are named; without it, there must
+    /// not be any steps.
+    pub fn write(&self, x: &Expr, n: Option<&Expr>) -> Option<Option<Expr>> {
+        if self.is_all() {
+            return Some(None);
+        }
+        if self.is_empty() {
+            return Some(Some(Expr::Bool(false)));
+        }
+        let step = match (&self.step, n) {
+            (None, _) => None,
+            (Some(s), Some(n)) => Some(turns(s, n)),
+            _ => return None,
+        };
+        let turn = |e: Expr| match &step {
+            None => e,
+            Some(s) if e == Expr::Num(0.0) => s.clone(),
+            Some(s) => bin('+', e, s.clone()),
+        };
+        let number = |p: &Frac| turn(neat(p));
+        let len = self.at.len();
+        let mut parts: Vec<Expr> = vec![];
+        if self.step.is_some() {
+            // Only places are missing: x ≠ π/2 + πk
+            if !self.open.contains(&false) {
+                let v = self.at.iter().zip(&self.on).filter(|(_, on)| !**on).map(|(p, _)| bin('≠', x.clone(), number(p))).collect();
+                return Some(all('∧', v));
+            }
+            for i in 0..len {
+                let next = (i + 1) % len;
+                let after = self.open[next];
+                if self.on[i] && !self.open[i] && !after {
+                    parts.push(bin('≡', x.clone(), number(&self.at[i])));
+                }
+                if !after || self.open[i] && self.on[i] {
+                    continue;
+                }
+                // From here to the next edge; what is in the middle and does not belong to it, too
+                let mut j = next;
+                while self.on[j] && self.open[(j + 1) % len] && j != i {
+                    j = (j + 1) % len;
+                }
+                let (a, mut b) = (&self.at[i], self.at[j].clone());
+                if j <= i {
+                    b = b.add(self.step.as_ref()?)?;
+                }
+                let (l, r) = (if self.on[i] { '≤' } else { '<' }, if self.on[j] { '≤' } else { '<' });
+                parts.push(bin('∧', bin(l, number(a), x.clone()), bin(r, x.clone(), number(&b))));
+            }
+            return Some(all('∨', parts));
+        }
+        let mut i = 0;
+        while i <= len {
+            if !self.open[i] {
+                if i < len && self.on[i] && !self.open[i + 1] {
+                    parts.push(bin('≡', x.clone(), number(&self.at[i])));
+                }
+                i += 1;
+                continue;
+            }
+            // The part begins before place i and goes on while only places are missing.
+            let low = if i > 0 { Some(i - 1) } else { None };
+            let mut holes = vec![];
+            while i < len && self.open[i + 1] {
+                if !self.on[i] {
+                    holes.push(bin('≠', x.clone(), number(&self.at[i])));
+                }
+                i += 1;
+            }
+            let high = if i < len { Some(i) } else { None };
+            let mut v: Vec<Expr> = match (low, high) {
+                (None, None) => vec![],
+                (None, Some(h)) => vec![bin(if self.on[h] { '≤' } else { '<' }, x.clone(), number(&self.at[h]))],
+                (Some(l), None) => vec![bin(if self.on[l] { '≥' } else { '>' }, x.clone(), number(&self.at[l]))],
+                (Some(l), Some(h)) => {
+                    let (a, b) = (number(&self.at[l]), number(&self.at[h]));
+                    vec![bin('∧', bin(if self.on[l] { '≤' } else { '<' }, a, x.clone()), bin(if self.on[h] { '≤' } else { '<' }, x.clone(), b))]
+                }
+            };
+            v.extend(holes);
+            parts.push(all('∧', v)?);
+            i += 1;
+        }
+        Some(all('∨', parts))
+    }
+    pub fn is_exact(&self) -> bool {
+        !self.at.iter().any(is_rough)
+    }
+}
+
+/// What must be written behind a formula, if it has values where it should have none. `wanted` are the conditions of
+/// the original; `inner` takes only what is inside of them, seen along this letter. None if the formula has no value
+/// somewhere where the original has one.
+pub fn missing(e: &Expr, wanted: &[Cond], inner: Option<K>) -> Option<Option<Expr>> {
+    let mut r = Reader::default();
+    r.read(e)?;
+    let have = r.conds;
+    let mut both = wanted.to_vec();
+    both.extend(have.iter().cloned());
+    if both.is_empty() {
+        return Some(None);
+    }
+    if let Some(v) = letter(&both)
+        && let (Some(a), Some(b)) = (region(v, wanted, None), region(v, &have, None))
+        && let Some(a) = if inner.is_some() { a.interior().with(&b, |a, b| a && b) } else { Some(a) }
+    {
+        if a.same(&b)? {
+            return Some(None);
+        }
+        // The formula must have a value wherever there was one before.
+        if inner.is_none() && !a.with(&b, |a, b| a && !b)?.is_empty() {
+            return None;
+        }
+        if a.is_exact() && a.step.is_none() {
+            let gone = b.with(&a, |b, a| b && !a)?;
+            if gone.is_thin() && gone.step.is_none() {
+                return Some(all('∧', gone.at.iter().zip(&gone.on).filter(|g| *g.1).map(|(p, _)| bin('≠', name(v), neat(p))).collect()));
+            }
+            return a.write(&name(v), None);
+        }
+    }
+    // All conditions that are not said by the formula itself
+    let product = |u: &Frac| u.n.mul(&u.d);
+    // Does c hold wherever d holds?
+    let follows = |c: &Cond, d: &Cond| match (c, d) {
+        (Cond::NonZero(a), Cond::NonZero(b) | Cond::Pos(b)) => a.primitive() == b.primitive(),
+        (Cond::NonNeg(a), Cond::Pos(b)) => a == b,
+        (Cond::Power(u, _) | Cond::Power(_, u), Cond::Pos(b)) if matches!(c, Cond::Power(v, _) if v == u) => product(u).as_ref() == Some(b),
+        (Cond::Power(u, a), Cond::Power(v, b)) => u == v && a.div(b).and_then(|r| r.as_rat()).is_some_and(|r| r.sign() > 0),
+        (a, b) => a == b,
+    };
+    // Only what depends on the variable has edges.
+    let wanted: Vec<Cond> = wanted.iter().map(|c| Some(match (c, inner) {
+        (Cond::NonNeg(p), Some(v)) if super::zeros::depends(&Frac::sum(p.clone()), v) => Cond::Pos(p.clone()),
+        (Cond::Power(u, _), Some(v)) if super::zeros::depends(u, v) => Cond::Pos(product(u)?),
+        (c, _) => c.clone(),
+    })).collect::<Option<_>>()?;
+    if inner.is_none() && !have.iter().all(|c| wanted.iter().any(|d| follows(c, d))) {
+        return None;
+    }
+    let list: Vec<Expr> = wanted.iter().filter(|c| !have.iter().any(|d| follows(c, d))).map(cond).collect();
+    Some(all('∧', list))
+}
+
+/// Products of sines and cosines as sums of them: 2 sin(x) cos(x) = sin(2x)
+pub fn multiples(u: &Frac) -> Option<Frac> {
+    let half = Rat::frac(1, 2);
+    let one = |s: &Sum| -> Option<Frac> {
+        let mut out = Frac::int(0);
+        for (m, c) in &s.0 {
+            // Σ cᵢ cos(aᵢ) or cᵢ sin(aᵢ)
+            let mut list: Vec<(Rat, bool, Frac)> = vec![(c.clone(), true, Frac::int(0))];
+            let mut rest: Mono = vec![];
+            for (k, e) in m {
+                let x = kernel(*k);
+                let (f, a) = match &*x {
+                    Kernel::Fn(f @ (Func::Sin | Func::Cos), a) if e.n <= 12 => (*f, &a[0]),
+                    _ => {
+                        rest.push((*k, *e));
+                        continue;
+                    }
+                };
+                for _ in 0..e.n {
+                    let mut next: Vec<(Rat, bool, Frac)> = vec![];
+                    for (c, cos, b) in &list {
+                        let c = c.mul(&half);
+                        let (p, m) = (b.add(a)?, b.sub(a)?);
+                        let (kind, x, y) = match (cos, f) {
+                            (true, Func::Cos) => (true, c.clone(), c),
+                            (true, _) => (false, c.clone(), c.neg()),
+                            (false, Func::Cos) => (false, c.clone(), c),
+                            (false, _) => (true, c.neg(), c),
+                        };
+                        for (c, a) in [(x, p), (y, m)] {
+                            match next.iter_mut().find(|n| n.1 == kind && n.2 == a) {
+                                Some(n) => n.0 = n.0.add(&c),
+                                None => next.push((c, kind, a)),
+                            }
+                        }
+                    }
+                    spend(20 * next.len())?;
+                    list = next;
+                }
+            }
+            let rest = Frac::sum(Sum(vec![(rest, Rat::ONE)]));
+            for (c, cos, a) in list {
+                out = out.add(&rest.mul(&sine(&a, cos)?.scale(&c))?)?;
+            }
+        }
+        Some(out)
+    };
+    one(&u.n)?.div(&one(&u.d)?)
+}
+/// Logarithms of numbers as one: 2 ln(2) + ln(3) = ln(12)
+fn one_log(u: &Frac) -> Option<Frac> {
+    if !u.d.as_rat()?.is_one() {
+        return None;
+    }
+    let mut rest = Sum::zero();
+    let mut list: Vec<(Rat, Frac)> = vec![];
+    for (m, c) in &u.n.0 {
+        match &m[..] {
+            [(k, Power::ONE)] if let Kernel::Fn(Func::Ln, a) = &*kernel(*k) && a[0].is_fixed() => list.push((c.clone(), a[0].clone())),
+            _ => rest = rest.add(&Sum(vec![(m.clone(), c.clone())])),
+        }
+    }
+    if list.is_empty() {
+        return None;
+    }
+    let d = list.iter().fold(Int::ONE, |l, t| l.mul(&t.0.d.div_rem(&l.gcd(&t.0.d)).0));
+    let n = list.iter().fold(Int::ZERO, |g, t| g.gcd(&t.0.mul(&Rat::whole(d.clone())).n));
+    let c = Rat::new(n, d);
+    let mut r = Frac::int(1);
+    for (a, b) in &list {
+        let k = a.div(&c).small().filter(|k| k.abs() < 60)?;
+        r = r.mul(&b.pow(k as i32)?)?;
+    }
+    // ln(1/2) = −ln(2), but ln(2/3) stays
+    let (c, r) = if r.n.is_one() { (c.neg(), Frac::int(1).div(&r)?) } else { (c, r) };
+    if r.n.0.iter().any(|t| t.1.bits() > 60) {
+        return None;
+    }
+    let l = if r.as_rat().is_some_and(|r| r.is_one()) { Frac::int(0) } else { Frac::of(Kernel::Fn(Func::Ln, vec![r])) };
+    Frac::sum(rest).add(&l.scale(&c))
+}
+
+/// Steps for each way to write something
+const MOST: usize = 150_000;
+
+/// Different ways to write the same
+pub fn forms(u: &Frac, conds: &[Cond]) -> Vec<Expr> {
+    let w = Writer(conds);
+    let mut us = vec![u.clone()];
+    let plain = |k: &K| matches!(&*kernel(*k), Kernel::Var(_) | Kernel::Letter(_) | Kernel::Pi | Kernel::Base(_) | Kernel::Real(_) | Kernel::Zero(..));
+    let mut push = |v: Option<Frac>| if let Some(v) = v && !us.contains(&v) { us.push(v) };
+    if !u.kernels().iter().all(plain) {
+        let d = attempt(MOST, || deep(u, conds));
+        push(attempt(MOST, || multiples(u)));
+        if let Some(d) = d {
+            push(attempt(MOST, || pythagoras(&d, Func::Cos)));
+            push(attempt(MOST, || pythagoras(&d, Func::Sin)));
+            push(attempt(MOST, || multiples(&d)));
+            push(attempt(MOST, || one_log(&d)));
+            push(Some(d));
+        }
+        push(attempt(MOST, || one_log(u)));
+    }
+    for u in us.clone() {
+        if let Some(v) = attempt(MOST, || no_roots_below(&u)) && !us.contains(&v) {
+            us.push(v);
+        }
+    }
+    let mut out = vec![];
+    for u in &us {
+        out.extend(attempt(MOST, || w.factored(u, false)));
+        out.extend(w.expanded(u));
+        out.extend(attempt(MOST, || w.factored(u, true)));
+        out.extend(attempt(MOST, || w.grouped(u)));
+    }
+    out
+}
+/// Makes the denominator free of square roots: (x − 1)/(√x − 1) = √x + 1
+fn no_roots_below(u: &Frac) -> Option<Frac> {
+    let mut u = u.clone();
+    let mut done = false;
+    for _ in 0..4 {
+        let root = |k: &K| match &*kernel(*k) {
+            Kernel::Root(2, _) => u.d.along(*k).len() == 2,
+            Kernel::Base(_) => u.d.0.iter().flat_map(|t| &t.0).all(|p| p.0 != *k || p.1.d == 2),
+            _ => false,
+        };
+        let Some(k) = u.d.kernels().into_iter().find(root) else { break };
+        let other = Sum(u.d.0.iter().map(|(m, c)| (m.clone(), if m.iter().any(|p| p.0 == k) { c.neg() } else { c.clone() })).collect());
+        u = Frac::new(u.n.mul(&other)?, u.d.mul(&other)?)?;
+        done = true;
+    }
+    done.then_some(u)
+}
+
+/// Applies something to every piece of a function with several.
+pub fn pieces(e: &Expr, f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Option<Expr> {
+    let Expr::Cmd(Op::If, k, v) = e else { return f(e) };
+    let n = v.len();
+    let v = v.iter().enumerate().map(|(i, a)| if i % 2 == 1 || i + 1 == n { pieces(a, f) } else { Some(a.clone()) }).collect::<Option<_>>()?;
+    Some(Expr::Cmd(Op::If, *k, v))
+}
+
+pub fn rewrite(e: &Expr, way: Way) -> Option<Expr> {
+    pieces(e, &mut |e| one(e, way))
+}
+fn one(e: &Expr, way: Way) -> Option<Expr> {
+    let mut r = Reader::default();
+    let u = r.read(e)?;
+    let w = Writer(&r.conds);
+    let w2 = match way {
+        Way::Factor if let Some(n) = u.as_rat() => prime_factors(&n)?,
+        Way::Expand => shortest(w.expanded(&u))?,
+        Way::Factor if u.is_fixed() => w.frac(&u),
+        Way::Factor => w.factored(&u, true)?,
+        Way::Simple => {
+            let mut v = forms(&u, &r.conds);
+            // Nothing is simpler than what is as short.
+            v.sort_by_key(cost);
+            v.into_iter().next()?
+        }
+    };
+    if way == Way::Simple && cost(&w2) > cost(e) {
+        return Some(e.clone());
+    }
+    // Rather nothing new than something with other gaps
+    Some(match missing(&w2, &r.conds, None) {
+        Some(c) => only(c, w2),
+        None => e.clone(),
+    })
+}
+/// 360 = 2³ · 3² · 5
+fn prime_factors(r: &Rat) -> Option<Expr> {
+    if r.is_zero() || r.is_one() {
+        return Some(rat(r));
+    }
+    let list = |n: &Int| -> Option<Vec<Expr>> {
+        let mut v = vec![];
+        for (p, k) in primes(n)? {
+            // A large rest without small factors can be a product.
+            if p.bits() > 31 && !is_prime(&p)? {
+                return None;
+            }
+            v.push(if k == 1 { int(&p) } else { bin('^', int(&p), Expr::Num(k as f64)) });
+        }
+        Some(v)
+    };
+    let (n, d) = (list(&r.n)?, list(&r.d)?);
+    let top = all('*', n).unwrap_or(Expr::Num(1.0));
+    let e = match all('*', d) {
+        None => top,
+        Some(d) => bin('/', top, d),
+    };
+    Some(if r.sign() < 0 { Expr::Neg(bx(e)) } else { e })
+}
+/// Is a number without factors below 60 000 a prime number? This is certain up to 3 · 10²⁴.
+fn is_prime(n: &Int) -> Option<bool> {
+    if n.bits() > 81 {
+        return None;
+    }
+    let one = Int::ONE;
+    let m = n.sub(&one);
+    let mut s = 0;
+    let mut d = m.clone();
+    while d.is_even() {
+        d = d.div_rem(&Int::of(2)).0;
+        s += 1;
+    }
+    'next: for a in [2i64, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41] {
+        spend(5000)?;
+        let mut x = one.clone();
+        for i in (0..d.bits()).rev() {
+            x = x.mul(&x).modulo(n);
+            if d.div_rem(&Int::ONE.shl(i)).0.mod_small(2) == 1 {
+                x = x.mul(&Int::of(a)).modulo(n);
+            }
+        }
+        if x == one || x == m {
+            continue;
+        }
+        for _ in 1..s {
+            x = x.mul(&x).modulo(n);
+            if x == m {
+                continue 'next;
+            }
+        }
+        return Some(false);
+    }
+    Some(true)
+}
+/// Is it a polynomial in this letter with numbers in front of its powers?
+pub fn polynomial(u: &Frac, v: K) -> Option<poly::Poly> {
+    if !u.d.as_rat()?.is_one() {
+        return None;
+    }
+    if let Some(r) = u.n.as_rat() {
+        return Some(vec![r.n]);
+    }
+    match u.n.in_one()? {
+        (k, p, _, 1) if k == v => Some(p),
+        _ => None,
+    }
+}

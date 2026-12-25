@@ -211,7 +211,7 @@ impl Part {
 /// Has it a value for every x?
 fn everywhere(e: &Expr, s: &dyn Scope) -> bool {
     match e {
-        Expr::Num(_) | Expr::Pi | Expr::E | Expr::Var(_) => true,
+        Expr::Num(_) | Expr::Pi | Expr::E | Expr::Var(_) | Expr::Letter(_) | Expr::Big(_) | Expr::Near(_) => true,
         Expr::Ref(i) => s.value(*i).number().is_some(),
         Expr::Neg(a) | Expr::Deg(a) => everywhere(a, s),
         Expr::Bin('+' | '-' | '*', a, b) => everywhere(a, s) && everywhere(b, s),
@@ -231,6 +231,10 @@ fn write(e: &Expr, s: &dyn Scope) -> Part {
     let slider = |v: f64| Part { slider: true, ..Part::number(v, short(v, s.digits())) };
     match e {
         Expr::Num(v) => Part::number(*v, show_num(*v).replace('-', "−")),
+        Expr::Near(v) => slider(*v),
+        Expr::Letter(c) => Part::new(&**c, 6),
+        Expr::Big(r) if r.is_whole() => Part::number(r.interval().mid(), r.to_string().replace('-', "−")),
+        Expr::Big(r) => Part { minus: r.sign() < 0, ..Part::new(format!("{}/{}", r.n.abs(), r.d), 3) },
         Expr::Pi => Part::new("π", 6),
         Expr::E => Part::new("e", 6),
         Expr::Var(_) => Part::new(s.var(), 6),
@@ -283,11 +287,18 @@ fn write(e: &Expr, s: &dyn Scope) -> Part {
             let l = if l.k < 3 { format!("({})", l.t) } else { l.t };
             let r = r.at(3);
             // `ax²`, but `a·sin(x)`
-            let short = matches!(last(a), Expr::Ref(i) if l.ends_with(s.name(*i)) && s.name(*i).chars().count() == 1)
+            let letter = |e: &Expr| match e {
+                Expr::Var(_) => true,
+                Expr::Letter(c) => c.chars().count() == 1,
+                _ => false,
+            };
+            let power = |e: &Expr| if let Expr::Bin('^', x, n) = e { letter(x) && matches!(**n, Expr::Num(n) if n.fract() == 0.0 && n >= 0.0) } else { letter(e) };
+            let short = (matches!(last(a), Expr::Ref(i) if l.ends_with(s.name(*i)) && s.name(*i).chars().count() == 1) || power(last(a)))
                 && match &**b {
-                    Expr::Var(_) => true,
-                    Expr::Bin('^', x, _) => matches!(**x, Expr::Var(_)),
-                    _ => false,
+                    Expr::Bin('^', x, _) => letter(x),
+                    // 2kπ
+                    Expr::Pi => letter(last(a)),
+                    e => letter(e),
                 };
             // Everybody reads `x/2(x + 1)` in another way.
             let joined = number && !digit(&r) || r.starts_with('(') && !l.contains(['/', '√', '∛', '^']) || short;
@@ -324,14 +335,20 @@ fn write(e: &Expr, s: &dyn Scope) -> Part {
             Part::new(format!("{}{up}", at(a, 6)), 5)
         }
         Expr::Bin('≡', a, b) => Part::new(format!("{} = {}", at(a, 2), at(b, 2)), 1),
-        Expr::Bin(op @ ('<' | '>' | '≤' | '≥' | '≠'), a, b) => Part::new(format!("{} {op} {}", at(a, 2), at(b, 2)), 1),
+        Expr::Bin('≈', a, b) => Part::new(format!("{} ≈ {}", at(a, 2), at(b, 2)), 1),
+        Expr::Bin(op @ ('<' | '>' | '≤' | '≥' | '≠'), a, b) => {
+            // x > 1.32…: this number has no end.
+            let more = |e: &Expr| if matches!(e, Expr::Near(_)) { "…" } else { "" };
+            Part::new(format!("{}{} {op} {}{}", at(a, 2), more(a), at(b, 2), more(b)), 1)
+        }
         Expr::Bin('∧', a, b) => match (&**a, &**b) {
             (Expr::Bin(o @ ('<' | '≤' | '>' | '≥'), x, m), Expr::Bin(p @ ('<' | '≤' | '>' | '≥'), n, y)) if m == n && matches!(o, '<' | '≤') == matches!(p, '<' | '≤') => {
-                Part::new(format!("{} {o} {} {p} {}", at(x, 2), at(m, 2), at(y, 2)), 1)
+                let more = |e: &Expr| if matches!(e, Expr::Near(_)) { "…" } else { "" };
+                Part::new(format!("{}{} {o} {} {p} {}{}", at(x, 2), more(x), at(m, 2), at(y, 2), more(y)), 1)
             }
             _ => Part::new(format!("{} ∧ {}", at(a, 1), at(b, 1)), 1),
         },
-        Expr::Bin('∨', a, b) => Part::new(format!("{} ∨ {}", at(a, 1), at(b, 1)), 0),
+        Expr::Bin('∨', a, b) => Part::new(format!("{} ∨ {}", all(a), at(b, 1)), 0),
         Expr::Bin(op, a, b) => Part::new(format!("{} {op} {}", at(a, 6), at(b, 6)), 0),
         Expr::Bool(b) => Part::new(b.to_string(), 6),
         Expr::Not(a) => Part::new(format!("¬{}", at(a, 6)), 5),

@@ -176,6 +176,7 @@ pub fn check(e: &Expr, s: &dyn Scope) -> Result<(), Error> {
         Expr::Fn(_, v) => all(v),
         Expr::Cmd(ops::Op::If, _, v) => all(v),
         Expr::Cmd(..) if e.has_vars() => err("infunction", e.show(s)),
+        Expr::Letter(c) => err("unknown", &**c),
         _ => Ok(()),
     }
 }
@@ -353,6 +354,8 @@ impl Code<'_> {
         let from = self.ops.len();
         match e {
             Expr::Num(v) => self.ops.push(Op::num(*v)),
+            Expr::Big(r) => self.ops.push(Op::Con(r.interval(), r.q())),
+            Expr::Near(v) => self.number(Some(*v)),
             Expr::Deg(a) => {
                 self.num(a);
                 self.ops.push(Op::Con(PI_I.div(I::at(180.0)), Q::NONE));

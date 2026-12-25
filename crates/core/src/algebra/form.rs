@@ -23,6 +23,9 @@ pub enum Kernel {
     Pi,
     /// A number that is known only as one of the machine: its bits
     Real(u64),
+    /// A zero of a polynomial that has no short formula: the polynomial, which zero it is from the left, and the bits of
+    /// its limits
+    Zero(Poly, u32, [u64; 2]),
     /// A whole number that stands under a root: √2 is its power 1/2. In a product, the power is always between 0 and 1.
     Base(Int),
     /// e to the power of this. All of its powers are used.
@@ -58,7 +61,7 @@ pub fn number_of(kernel: Kernel) -> K {
     }
     let fixed = match &kernel {
         Kernel::Var(_) | Kernel::Letter(_) => false,
-        Kernel::Pi | Kernel::Real(_) | Kernel::Base(_) => true,
+        Kernel::Pi | Kernel::Real(_) | Kernel::Zero(..) | Kernel::Base(_) => true,
         Kernel::Exp(u) => u.is_fixed(),
         Kernel::Root(_, u) | Kernel::Abs(u) => u.is_fixed(),
         Kernel::Fn(_, v) => v.iter().all(Frac::is_fixed),
@@ -473,6 +476,7 @@ pub fn value(k: K, e: Power) -> Option<I> {
     let v = match &*kernel(k) {
         Kernel::Pi => whole(PI_I),
         Kernel::Real(b) => whole(I::at(f64::from_bits(*b))),
+        Kernel::Zero(_, _, [a, b]) => whole(I::new(f64::from_bits(*a), f64::from_bits(*b))),
         Kernel::Base(b) => {
             let i = b.interval();
             if e == Rat::frac(1, 2) { Some(i.sqrt()) } else { Some(i.powf(e.interval())) }
