@@ -1148,14 +1148,19 @@ fn seam(f: &Tape, d: usize, p: Point) -> (Res, bool) {
     for k in 0..d {
         let t = Tape::new(vec![Op::X, Op::Call(f.clone(), k as u8), Op::Con(y, q), Op::Sub, Op::X, Op::Con(p.i, p.q), Op::Sub, Op::Div]);
         let [l, r] = [-1, 1].map(|dir| look(&t, Place::Beside(p, dir)));
+        if [l, r].iter().any(|s| s.lim == Lim::Undefined && s.sure) {
+            // The end of the domain
+            return (Err(Fail::Undefined), here.sure);
+        }
         sure &= l.sure && r.sure;
         let (a, b) = match (l.lim, r.lim) {
             (Lim::At(a), Lim::At(b)) => (a, b),
             (Lim::Unknown, _) | (_, Lim::Unknown) => return (Err(Fail::Unknown), false),
             _ => return (Err(Fail::Undefined), sure),
         };
-        let known = l.q.known() && r.q.known();
-        if a.and(b).is_empty() || known && l.q != r.q {
+        // Two numbers that are surely the same: fractions, or the same number of the machine without any rounding
+        let known = l.q.known() && r.q.known() || a == b && a.lo == a.hi;
+        if a.and(b).is_empty() || known && l.q.known() && r.q.known() && l.q != r.q {
             return (Err(Fail::Undefined), sure);
         }
         sure &= known;
@@ -1183,22 +1188,93 @@ pub fn look(t: &Tape, at: Place) -> Side {
 /// The same, but not further away than `size` (or, far out, not closer than 1 / `size`). If there
 /// is a limit, all values up to the distance `reach` differ by `tol` at most, if that is possible.
 pub fn look_in(t: &Tape, at: Place, size: f64, tol: f64) -> Side {
-    let mut tries = 0;
-    let r = closer(t, at, size, tol, &mut tries);
+    let (mut tries, mut slow) = (0, false);
+    let r = closer(t, at, size, tol, false, &mut tries, &mut slow);
+    let r = if slow && !(r.sure && (r.sign != 0 || r.flat || r.lim == Lim::Undefined)) {
+        slower(t, at, size, tol, &r, &mut tries).unwrap_or(r)
+    } else {
+        r
+    };
     Side { tries, ..r }
 }
-fn closer(t: &Tape, at: Place, size: f64, tol: f64, tries: &mut usize) -> Side {
+
+/// The same for formulas with a logarithm that grows beyond all bounds. No series in powers of x shows whether
+/// (1 − ln x) / x² is above or below 0. With x = e^(1/s), ln x is 1/s, and the powers of x are factors in front.
+fn slower(t: &Tape, at: Place, size: f64, tol: f64, r: &Side, tries: &mut usize) -> Option<Side> {
+    let (moved, at) = match at {
+        Place::Far(_) => (None, at),
+        Place::Beside(p, dir) if p.q.known() => {
+            let to = Place::Beside(Point::frac(Q::ZERO), dir);
+            (if p.q.is_zero() { None } else { Some(Tape::new(moved(&t.ops, p.q)?)) }, to)
+        }
+        _ => return None,
+    };
+    let s = closer(moved.as_ref().unwrap_or(t), at, size, tol, true, tries, &mut false);
+    if !s.sure || s.lim == Lim::Unknown {
+        return None;
+    }
+    if !r.sure || r.lim == Lim::Unknown {
+        return Some(s);
+    }
+    // Both are right: what they say together, up to the distance that is good for both
+    let reach = if matches!(at, Place::Far(_)) { r.reach.max(s.reach) } else { r.reach.min(s.reach) };
+    Some(Side { sign: s.sign, rise: if r.rise == 0 { s.rise } else { r.rise }, reach, ..*r })
+}
+/// A formula seen from another place: `p + x` stands for x. ln(x − 2) at 2 becomes ln x at 0.
+fn moved(ops: &[Op], p: Q) -> Option<Vec<Op>> {
+    if !ops.contains(&Op::X) {
+        return Some(ops.to_vec());
+    }
+    let t = Tape::new(ops.to_vec());
+    if let Some(c) = crate::calculus::polynomial(&t) {
+        // c(p + x), step by step from the highest power
+        let mut r: Vec<Q> = vec![];
+        for q in c.iter().rev() {
+            let low = r.iter().map(|q| q.mul(p)).chain([Q::ZERO]);
+            r = low.zip([Q::ZERO].into_iter().chain(r.iter().copied())).map(|(a, b)| a.add(b)).collect();
+            r[0] = r[0].add(*q);
+        }
+        while r.last().is_some_and(|q| q.is_zero()) {
+            r.pop();
+        }
+        if r.iter().all(|q| q.known()) {
+            return Some(if r.is_empty() { vec![Op::Con(ZERO, Q::ZERO)] } else { crate::calculus::horner(&r).ops.clone() });
+        }
+    }
+    let (last, rest) = ops.split_last()?;
+    match last {
+        Op::X => Some(vec![Op::X, Op::Con(p.interval(), p), Op::Add]),
+        Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Power | Op::Min | Op::Max => {
+            let (a, b) = rest.split_at(t.operand()?);
+            Some([moved(a, p)?, moved(b, p)?, vec![last.clone()]].concat())
+        }
+        Op::Call(f, d) if rest == [Op::X] => Some(vec![Op::X, Op::Call(Arc::new(Tape::new(moved(&f.ops, p)?)), *d)]),
+        Op::If(..) | Op::Less | Op::LessEq | Op::Equal | Op::And | Op::Or | Op::Not => None,
+        _ => Some([moved(rest, p)?, vec![last.clone()]].concat()),
+    }
+}
+
+fn closer(t: &Tape, at: Place, size: f64, tol: f64, log: bool, tries: &mut usize, slow: &mut bool) -> Side {
     let nothing = Side { lim: Lim::Unknown, sure: false, rise: 0, flat: false, sign: 0, reach: 0.0, whole: false, all: ALL, slant: None, q: Q::NONE, tries: 0 };
     let guess = || guess(t, at).unwrap_or(nothing);
     let mut m = 1;
     let far = matches!(at, Place::Far(_));
     let mut k = 0;
-    while k <= LAST && m <= 12 {
+    let last = if log { 3 * LAST } else { LAST };
+    while k <= last && m <= 12 {
         *tries += 1;
         // Distance, or 1/x far out
         let d = size * 0.0625f64.powi(k);
-        let eps = d.powf(1.0 / f64::from(m));
+        // The largest 1 / |ln d|, if that is what s stands for
+        let near = if log { -1.0 / d.min(0.5).ln() } else { d };
+        let eps = near.powf(1.0 / f64::from(m));
         let (x, p) = match at {
+            Place::Far(dir) | Place::Beside(_, dir) if log => {
+                let u = f64::from(if far { 1 } else { -1 });
+                let q = Exact { lo: -1, c: vec![Q::int(u as i128)], end: i32::MAX };
+                let u = Near { q: Some(q), ..Near::series(-m, vec![I::at(u)], i32::MAX) };
+                (Near { u: Some(Box::new(u)), q: Exact::num(Q::int(dir.into())), ..Near::num(I::at(f64::from(dir))) }, None)
+            }
             Place::On(p) => (Near { q: Exact::num(p.q), ..Near::num(p.i) }, Some(p)),
             Place::Beside(p, dir) => {
                 let mut c = vec![ZERO; m as usize + 1];
@@ -1211,11 +1287,17 @@ fn closer(t: &Tape, at: Place, size: f64, tol: f64, tries: &mut usize) -> Side {
                 (Near { q: Some(q), ..Near::series(-m, vec![I::at(f64::from(dir))], i32::MAX) }, None)
             }
         };
-        let mut w = Walk { eps, m, p, pin: None, inner: None, sure: true, rough: false, slow: false, last: k == LAST };
+        let mut w = Walk { eps, m, p, pin: None, inner: None, sure: true, rough: false, slow: false, last: k == last };
         let r = w.run(t, &x).and_then(|r| if r.lo < 0 && r.fixed() { w.lead(r) } else { Ok(r) });
+        *slow |= w.slow;
         let sure = w.sure;
         // The bound that was used, rounded to the safe side
-        let reach = if far { eps.powi(-m) * (1.0 + 1e-12) } else { eps.powi(m) * (1.0 - 1e-12) };
+        let reach = match (log, far) {
+            (false, true) => eps.powi(-m) * (1.0 + 1e-12),
+            (false, false) => eps.powi(m) * (1.0 - 1e-12),
+            (true, true) => (1.0 / eps.powi(m)).exp() * (1.0 + 1e-9),
+            (true, false) => (-1.0 / eps.powi(m)).exp() * (1.0 - 1e-9),
+        };
         let r = match r {
             Err(Fail::Closer) => {
                 k += 1;
@@ -1234,6 +1316,10 @@ fn closer(t: &Tape, at: Place, size: f64, tol: f64, tries: &mut usize) -> Side {
         let side = Side { sure, sign, reach, whole: !w.rough, all, ..nothing };
         if r.u.is_some() {
             let lim = w.limit(&r);
+            if k == last && lim == Lim::At(ZERO) && r.range(eps).is_finite() {
+                // e^(−x) sin x goes to 0, but its sign goes on changing.
+                return Side { lim, slant: far.then_some((ZERO, ZERO)), ..side };
+            }
             if lim == Lim::Unknown || r.c.first().is_some_and(|c| c.has(0.0)) {
                 k += 1;
                 continue;
@@ -1246,6 +1332,9 @@ fn closer(t: &Tape, at: Place, size: f64, tol: f64, tries: &mut usize) -> Side {
         if r.lo < 0 && !r.is_zero() && r.fixed() {
             let slant = (|| {
                 let Place::Far(dir) = at else { return None };
+                if log {
+                    return None;
+                }
                 let (a, b) = (r.at(-m).scale(f64::from(dir)), r.at(0));
                 let gap = (1..m).any(|i| r.at(-i) != ZERO);
                 (r.lo == -m && !gap && r.end > 0 && fine(a) && fine(b)).then_some((a, b))
@@ -1257,7 +1346,7 @@ fn closer(t: &Tape, at: Place, size: f64, tol: f64, tries: &mut usize) -> Side {
             return match r.lim {
                 Lim::Unknown | Lim::Undefined => {
                     k += 1;
-                    if k > LAST && w.slow {
+                    if k > last && w.slow {
                         // √x ln x: with x = s⁴ in place of s², the logarithm loses against the root.
                         (k, m) = (0, m * 2);
                     }
@@ -1268,7 +1357,7 @@ fn closer(t: &Tape, at: Place, size: f64, tol: f64, tries: &mut usize) -> Side {
                 l => Side { lim: l, ..side },
             };
         }
-        if all.width() > tol && k < LAST && !matches!(at, Place::On(_)) {
+        if all.width() > tol && k < last && !matches!(at, Place::On(_)) {
             k += 1;
             continue;
         }
@@ -1441,12 +1530,23 @@ mod tests {
         pole(right(&tape(&[&[X, Op::Ln, Op::Root(3)]]), 0.0), -1);
         is(right(&tape(&[&[n(1.0), X, Op::Ln, Op::Root(3), Op::Div]]), 0.0), 0.0);
         is(right(&tape(&[&[n(1.0), X, Op::Ln, Op::Neg, Op::Root(2), Op::Div]]), 0.0), 0.0);
-        // x e^(−ln x) = 1, x cosh(ln x) = (x² + 1)/2, 1 + x e^(−2 ln x): never surely something else
-        let far = [&[X, X, Op::Ln, Op::Neg, Op::Exp, Op::Mul][..], &[X, X, Op::Ln, Op::Cosh, Op::Mul], &[n(1.0), X, X, Op::Ln, n(-2.0), Op::Mul, Op::Exp, Op::Mul, Op::Add]];
-        for (ops, v) in far.into_iter().zip([1.0, 0.5, f64::NAN]) {
-            let s = right(&tape(&[ops]), 0.0);
-            assert!(!s.sure || matches!(s.lim, Lim::At(y) if y.has(v)), "{ops:?} {s:?}");
-        }
+        // x e^(−ln x) = 1, x cosh(ln x) = (x² + 1)/2, 1 + x e^(−2 ln x) = 1 + 1/x
+        is(right(&tape(&[&[X, X, Op::Ln, Op::Neg, Op::Exp, Op::Mul]]), 0.0), 1.0);
+        is(right(&tape(&[&[X, X, Op::Ln, Op::Cosh, Op::Mul]]), 0.0), 0.5);
+        pole(right(&tape(&[&[n(1.0), X, X, Op::Ln, n(-2.0), Op::Mul, Op::Exp, Op::Mul, Op::Add]]), 0.0), 1);
+        // The signs of (1 − ln x)/x² far out and of 2x ln x + x at 0, and up to where they are right
+        let t = tape(&[&[n(1.0), X, Op::Ln, Op::Sub, X, Op::Pow(2), Op::Div]]);
+        let s = look(&t, Place::Far(1));
+        assert!(s.sure && s.lim == Lim::At(ZERO) && s.sign == -1 && s.reach > 2.8, "{s:?}");
+        let t = tape(&[&[X, Op::Ln, X, Op::Mul, n(2.0), Op::Mul, X, Op::Add]]);
+        let s = right(&t, 0.0);
+        assert!(s.sure && s.lim == Lim::At(ZERO) && s.sign == -1 && s.reach < 0.6 && s.reach > 1e-3, "{s:?}");
+        // The same beside 2, and left of it
+        let t = tape(&[&[X, n(2.0), Op::Sub, Op::Ln, X, n(2.0), Op::Sub, Op::Mul]]);
+        assert!(right(&t, 2.0).sure && right(&t, 2.0).sign == -1 && left(&t, 2.0).lim == Lim::Undefined);
+        let t = tape(&[&[n(2.0), X, Op::Sub, Op::Ln, X, Op::Pow(2), n(4.0), Op::Sub, Op::Mul]]);
+        assert!(left(&t, 2.0).sure && left(&t, 2.0).sign == 1 && left(&t, 2.0).lim == Lim::At(ZERO), "{:?}", left(&t, 2.0));
+        assert_eq!(moved(&[X, Op::Pow(2), n(4.0), Op::Sub], Q::int(2)).map(|m| Tape::new(m).val(3.0)), Some(21.0));
         // sin(1/x) has no limit, x sin(1/x) has one.
         let s = tape(&[&[n(1.0), X, Op::Div, Op::Sin]]);
         assert!(!right(&s, 0.0).sure && !matches!(right(&s, 0.0).lim, Lim::At(_)));

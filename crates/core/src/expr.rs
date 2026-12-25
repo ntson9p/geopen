@@ -195,6 +195,10 @@ impl Expr {
         }
     }
 
+    /// Is this `|u|`?
+    pub fn is_abs_of(&self, u: &Expr) -> bool {
+        matches!(self, Expr::Fn(Func::Abs, v) if v.first() == Some(u))
+    }
     pub fn has_vars(&self) -> bool {
         match self {
             Expr::Var(_) => true,

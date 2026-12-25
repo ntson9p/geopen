@@ -293,8 +293,8 @@ impl Jet {
         if self.c[0].lo > 0.0 {
             return r;
         }
-        let smooth = if e.lo > 1.0 { e.lo.min(200.0) as u8 } else { 0 }.min(self.smooth);
-        Jet { def: self.def && self.c[0].lo >= 0.0 && e.lo > 0.0, smooth, ..r }
+        // Below 0 there is nothing: at the end of the domain, there is no derivative.
+        Jet { def: self.def && self.c[0].lo >= 0.0 && e.lo > 0.0, smooth: 0, ..r }
     }
     fn root(&self, n: u32) -> Jet {
         let x = self.c[0];

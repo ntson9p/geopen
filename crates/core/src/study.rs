@@ -845,9 +845,12 @@ pub fn sum(op: Op, a: &[Value]) -> Option<Value> {
     let mut bars = vec![];
     match op {
         Op::LowerSum | Op::UpperSum => {
-            let Some((v, sure)) = steps(&f.tape, &ends) else {
-                doubt(false);
-                return None;
+            let (v, sure) = match steps(&f.tape, &ends) {
+                Ok(r) => r,
+                Err(sure) => {
+                    doubt(sure);
+                    return None;
+                }
             };
             doubt(sure);
             for (e, (min, max)) in ends.windows(2).zip(v) {
@@ -990,6 +993,65 @@ mod tests {
             ("f(x) = If(ceil(x)^4<=7, 1/x); f'(1)", "-"),
             ("f(x) = If(floor(x)>0.5, x, 7); f'(1)", "-"),
             ("f(x) = If(abs(x)<1, x^2); f'(0)", "0"),
+            // Logarithms that grow beyond all bounds
+            ("Extremum(ln(x)/x)", "(2.718282, 0.367879)"),
+            ("InflectionPoint(ln(x)/x)", "(4.481689, 0.334695)"),
+            ("Extremum(ln(x)^2)", "(1, 0)"),
+            ("InflectionPoint(ln(x)^2)", "(2.718282, 1)"),
+            ("Extremum(x^2 ln(x))", "(0.606531, -0.18394)"),
+            ("InflectionPoint(x^2 ln(x))", "(0.22313, -0.074681)"),
+            ("Extremum(sqrt(x) ln(x))", "(0.135335, -0.735759)"),
+            ("Extremum(x/ln(x))", "(2.718282, 2.718282)"),
+            ("Extremum(ln(x+2)/(x+2))", "(0.718282, 0.367879)"),
+            ("Extremum(sqrt(3-x) ln(3-x))", "(2.864665, -0.735759)"),
+            ("Extremum((x+2) ln(x+2)^2)", "(-1.864665, 0.541341) (-1, 0)"),
+            ("Extremum(ln(x)/(x-1))", "none Extremum(ln(x)/(x-1))"),
+            ("Asymptote(ln(x)/x)", "x=0 y=0x+0"),
+            ("Asymptote(x^2 ln(x))", "none Asymptote(x^2 ln(x))"),
+            ("LowerSum(x^2 ln(x), 0, 2, 2)", "-0.18394"),
+            ("ClosestPoint((0, 0), x ln(x))", "-"),
+            ("ClosestPoint((1, 2), sqrt(x) ln(x))", "(1.985266, 0.966223)"),
+            ("Asymptote(sin(x) exp(-x))", "y=0x+0"),
+            // Surely nothing
+            ("LowerSum(1/x, -1, 1, 5)", "-"),
+            ("UpperSum(ln(x), 0, 2, 2)", "-"),
+            ("LowerSum(sqrt(x), -1, 1, 5)", "-"),
+            ("f(x) = asin(x); f'(1)", "-"),
+            ("f(x) = acos(x); f'(-1)", "-"),
+            ("f(x) = asin(x); Tangent(-1, f)", "-"),
+            ("f(x) = x^1.5; f'(0)", "-"),
+            ("f(x) = (1-x^2)^1.5; f'(1)", "-"),
+            ("f(x) = x^2.5; Tangent(0, f)", "-"),
+            ("f(x) = (x^2)^1.5; f'(0)", "0"),
+            ("f(x) = abs(x)^1.5; f'(0)", "0"),
+            ("f(x) = (x^2)^1.5; Tangent(0, f)", "y=0x+0"),
+            ("Extremum((x^2)^1.5)", "(0, 0)"),
+            ("Extremum((x^2-x)^1.5)", "none Extremum((x^2-x)^1.5)"),
+            ("InflectionPoint(2x+1)", "none InflectionPoint(2x+1)"),
+            ("Extremum(x-x+3)", "none Extremum(x-x+3)"),
+            // |x| / x is the sign of x.
+            ("LowerSum(abs(x)/x, 1, 2, 2)", "1"),
+            ("UpperSum(abs(x-2)/(x-2), 0, 4, 4)", "0"),
+            ("Extremum(abs(x)/x)", "none Extremum(abs(x)/x)"),
+            ("Asymptote(x/abs(x))", "none Asymptote(x/abs(x))"),
+            ("f(x) = (x+1)/abs(x+1); f(-1)", "-"),
+            ("f(x) = abs(x)/x; f'(3)", "0"),
+            // The range ends where the domain does.
+            ("Extremum(sqrt(x)-x, 0, 2)", "(0.25, 0.25)"),
+            ("Extremum(x^(1/3)-x, 0, 2)", "(0.19245, 0.3849)"),
+            ("Extremum(sqrt(abs(x)), 0, 2)", "(0, 0)"),
+            ("Extremum(abs(x), 0, 2)", "(0, 0)"),
+            ("LowerSum(sqrt(x)-x, 0, 2, 1)", "-1.171573"),
+            ("LowerSum(sqrt(4-x^2)-x, -2, 2, 2)", "0"),
+            // The lowest part is flat.
+            ("LowerSum(max(-0.1, x+x^2), -1, 0, 1)", "-0.1"),
+            ("LowerSum(max(x-x-0.1, cbrt(x)+x^2), -3, 4, 7)", "20.34225"),
+            ("LowerSum(max(-1, 2cos(x)), 0, 6, 1)", "-6"),
+            ("UpperSum(min(0.1, x-x^2), -1, 2, 3)", "0.1"),
+            ("LowerSum(max(-1, 2cos(x)), 0, 6, 6)", "-2.184365"),
+            ("UpperSum(min(1, max(x, 0)), -2, 3, 5)", "3"),
+            ("LowerSum(If(x<1, max(x, 0.5), 7), 0, 2, 2)", "7.5"),
+            ("LowerSum(If(x<1/3, 0, 1), 0, 1, 3)", "0.666667"),
             // |u| where u changes its sign without a zero
             ("Integral(abs(x^2/x), -1, 1)", "1"),
             ("Integral(abs(x^4/(x^2+x)), -0.5, 0.55)", "0.042434"),

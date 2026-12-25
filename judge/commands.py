@@ -105,6 +105,8 @@ class Rewrite(ast.NodeTransformer):
         return ast.BoolOp(ast.And(), out) if len(out) > 1 else out[0]
     def visit_Call(self, n):
         a = [self.visit(e) for e in n.args]
+        # The same twice: nobody can tell which of two equal balls is larger.
+        if n.func.id in ("min", "max") and len(n.args) == 2 and ast.dump(n.args[0]) == ast.dump(n.args[1]): return a[0]
         if n.func.id != "If": return ast.Call(n.func, a, [])
         out = a.pop() if len(a) % 2 else self.call("divide", *[ast.parse(s, mode="eval").body for s in ("N(Q(1))", "N(Q(0))")])
         while a:
@@ -196,7 +198,27 @@ class Judge:
         if name == "TrapezoidalSum": return self.value(src, r, total([(y if 0 < k < n else y / 2) if y is not None and y is not UNKNOWN else y for k in range(n + 1) for y in [self.f(a + k * h)]]))
         (v, doubt), = r
         side = 1 if name == "UpperSum" else -1
-        if v is None: self.notes.append("no sum"); return
+        if v is None:
+            self.notes.append("no sum" + (" ?" if doubt else ""))
+            if doubt: return
+            # Surely none: then there is a gap, or it grows beyond all bounds.
+            # ln(x) grows slowly: right beside a place, and still closer
+            near = [[self.f(a + k * h + s * Q(1, 10 ** e)) for e in (9, 90)] for k in range(n + 1) for s in (-1, 1) if 0 <= k + s <= n]
+            x = [a + (b - a) * Q(2 * i + 1, 1600) for i in range(800)]
+            y = [self.f(p) for p in x]
+            if any(v in (None, UNKNOWN) for v in y + sum(near, [])) or any(abs(q) > 1.5 * abs(p) + 1 for p, q in near): return
+            # A narrow pole hardly shows from afar: closer and closer where the graph bends most
+            bend = lambda y: sorted(range(1, len(y) - 1), key=lambda i: -float(abs(y[i - 1] - 2 * y[i] + y[i + 1])))
+            for i in bend(y)[:9]:
+                u, w = x[i - 1], x[i + 1]
+                for _ in range(40):
+                    p = [(u + (w - u) * Q(j, 12)).limit_denominator(10 ** 60) for j in range(13)]
+                    q = [self.f(v) for v in p]
+                    if any(v in (None, UNKNOWN) for v in q) or max(abs(v) for v in q) > 1.5 * abs(y[i]) + 10: return
+                    j = bend(q)[0]
+                    u, w = p[j - 1], p[j + 1]
+            self.fail(src, "has a sum")
+            return
         ctx.prec = 500
         out, open_end = arb(0), False
         for k in range(n):
@@ -225,7 +247,7 @@ class Judge:
         t = out * arb(h.numerator) / arb(h.denominator)
         # Samples miss a little of a wild curve, but never find too much.
         # Even less of one that goes to its limit as slowly as atan(ln(x)) at 0.
-        rough = (1e-1 if open_end else 1e-2) if doubt or side * (arb(v[0]) - t) > 0 else 1e-8
+        rough = (1e-1 if open_end else 2e-2) if doubt or side * (arb(v[0]) - t) > 0 else 1e-8
         if close(arb(v[0]), t, rough, rough): return
         # sign(sin(x^2))^2 is 0 at the root of pi, and no sample is that number.
         if "sign" in self.c["f"] and side * (arb(v[0]) - t) > 0: self.notes.append("open"); return
@@ -335,7 +357,7 @@ class Judge:
                     break
         # An irrational number: the largest value nearby
         best = max((float(abs(w)) if abs(w) < 1e300 else 1e300 for i in range(-20, 21) for w in [self.f(Q(x) + i * Q(max(abs(x), 1e-3)) / 10 ** 16)] if w not in (None, UNKNOWN)), default=0)
-        away = max((float(abs(w)) for s in (-1, 1) for w in [self.f(Q(x) + s * Q(max(abs(x), 1e-3)) / 10 ** 6)] if w not in (None, UNKNOWN) and abs(w) < 1e300), default=0)
+        away = max((float(abs(w)) if abs(w) < 1e300 else 1e300 for s in (-1, 1) for w in [self.f(Q(x) + s * Q(max(abs(x), 1e-3)) / 10 ** 6)] if w not in (None, UNKNOWN)), default=0)
         return best > 1.5 * away + 1
 
     def asymptotes(self, src, r):

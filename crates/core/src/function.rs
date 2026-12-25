@@ -289,6 +289,14 @@ impl Code<'_> {
                 self.num(a);
                 self.ops.extend([Op::num(0.0), Op::Equal, Op::Not, Op::num(1.0), Op::If(1, false)]);
             }
+            // |u| / u and u / |u| are the sign of u, but have no value at 0.
+            Expr::Bin('/', a, b) if a.has_vars() && (a.is_abs_of(b) || b.is_abs_of(a)) => {
+                let u = if a.is_abs_of(b) { b } else { a };
+                self.num(u);
+                self.ops.extend([Op::num(0.0), Op::Equal, Op::Not]);
+                self.one(u, Op::Sign);
+                self.ops.push(Op::If(1, false));
+            }
             Expr::Bin('/', a, b) => self.two(a, b, Op::Div),
             Expr::Bin('^', a, b) => self.power(a, b),
             Expr::Fn(f, v) => self.func(*f, v, e),
