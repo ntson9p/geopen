@@ -10,6 +10,7 @@ pub mod derive;
 pub mod form;
 pub mod int;
 pub mod integrate;
+pub mod letters;
 pub mod poly;
 pub mod read;
 pub mod simplify;

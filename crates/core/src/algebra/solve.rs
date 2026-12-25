@@ -124,6 +124,9 @@ fn solve_it(e: &Expr, x: &Expr, bases: &[Expr]) -> Result<Solved, Why> {
     let names = super::check::letters(e);
     let k = ["k", "n", "m", "j", "p", "q", "t"].iter().map(|c| Expr::Letter((*c).into())).find(|c| !names.contains(c)).ok_or(Why::Hard)?;
     if names.iter().any(|n| n != x) {
+        if super::letters::is_inequality(e) {
+            return super::letters::inequality(e, x, v);
+        }
         return with_letters(e, x, v, bases, &k);
     }
     if let Expr::Bin('≡', l, r) = e {
@@ -557,8 +560,13 @@ pub fn together(mut parts: Vec<(Expr, Vec<Cond>)>, must: Vec<Cond>, assumed: Vec
         let more: Vec<Cond> = p.1.iter().filter(|c| !shared.contains(c) && parts.iter().all(|p| p.1.contains(c))).cloned().collect();
         shared.extend(more);
     }
-    let mut own: Vec<(Expr, Vec<Expr>)> = parts.into_iter().map(|(e, c)| (e, said(c.into_iter().filter(|c| !shared.contains(c)).collect(), &shared))).collect();
-    let mut last = said(shared.clone(), &[]);
+    let singly: Vec<(Expr, Vec<Cond>)> = parts.into_iter().map(|(e, c)| (e, c.into_iter().filter(|c| !shared.contains(c)).collect())).collect();
+    // 0 ≤ a ≤ 2 behind one of them and a ≥ 5 behind the other: a ≥ 0 behind both is not said again.
+    let of = |c: &Cond| letter(std::slice::from_ref(c));
+    let mut twice: Vec<K> = shared.iter().filter_map(of).collect();
+    twice.retain(|l| !singly.is_empty() && singly.iter().all(|p| p.1.iter().any(|c| of(c) == Some(*l)) && ranged(*l, &p.1, &shared).is_some()));
+    let mut own: Vec<(Expr, Vec<Expr>)> = singly.into_iter().map(|(e, c)| (e, said(c, &shared))).collect();
+    let mut last = said(shared.iter().filter(|c| of(c).is_none_or(|l| !twice.contains(&l))).cloned().collect(), &[]);
     // x = −√(a − 1) ∧ a ≥ 1 ∨ x = √(a − 1) ∧ a ≥ 1
     if let Some(c) = own.first().map(|p| p.1.clone())
         && !c.is_empty()
@@ -576,9 +584,18 @@ pub fn together(mut parts: Vec<(Expr, Vec<Cond>)>, must: Vec<Cond>, assumed: Vec
     let e = all('∨', own).unwrap_or(Expr::Bool(false));
     only(all('∧', assumed.into_iter().chain(last).collect()), e)
 }
+/// Conditions that hold only for one number: −3a² ≥ 0 for a = 0
+fn only_place(conds: &[Cond]) -> Option<(K, Frac)> {
+    let l = letter(conds)?;
+    let s = region(l, conds, None)?;
+    if s.step.is_none() && s.at.len() == 1 && s.is_thin() { Some((l, s.at[0].clone())) } else { None }
+}
 /// Is there surely no number for one of the letters?
 fn is_impossible(conds: &[Cond]) -> bool {
     let of = |c: &Cond| letter(std::slice::from_ref(c));
+    if conds.iter().any(|c| matches!(c, Cond::Pos(p) if p.as_rat().is_some_and(|r| r.sign() <= 0))) {
+        return true;
+    }
     let mut done = vec![];
     conds.iter().filter_map(of).any(|l| {
         let first = !done.contains(&l);
@@ -587,10 +604,32 @@ fn is_impossible(conds: &[Cond]) -> bool {
         first && region(l, &own, None).is_some_and(|s| s.is_empty())
     })
 }
+/// The range of a letter from some conditions and what else is said about it
+fn ranged(l: K, conds: &[Cond], others: &[Cond]) -> Option<Option<Expr>> {
+    let full: Vec<Cond> = conds.iter().chain(others).filter(|c| letter(std::slice::from_ref(c)) == Some(l)).cloned().collect();
+    region(l, &full, None).filter(|s| s.step.is_none() && s.is_exact()).and_then(|s| s.write(&name(l), None))
+}
+/// a b ≥ 0, a ≠ 0 and b ≠ 0 is a b > 0, and a² b > 0 with a ≠ 0 is b > 0.
+fn stronger(conds: Vec<Cond>) -> Vec<Cond> {
+    let mut conds = conds;
+    let alike = |p: &Sum, q: &Sum| p.primitive() == q.primitive();
+    for i in 0..conds.len() {
+        let (Cond::NonNeg(p) | Cond::Pos(p)) = &conds[i] else { continue };
+        let Some((_, f)) = factors(p) else { continue };
+        let zero = |f: &Sum| conds.iter().any(|c| matches!(c, Cond::NonZero(q) if alike(q, f)));
+        if f.iter().all(|f| zero(&f.0)) {
+            conds[i] = Cond::Pos(p.clone());
+        }
+    }
+    let above: Vec<Sum> = conds.iter().filter_map(|c| if let Cond::Pos(p) = c { Some(factors(p)?.1) } else { None }).flatten().map(|f| f.0).collect();
+    conds.retain(|c| !matches!(c, Cond::NonZero(q) if above.iter().any(|f| alike(f, q))));
+    conds
+}
 /// Conditions for one letter as its range: −1 ≤ a ≤ 1 for a² ≤ 1. The others hold as well: without a > 0, nothing can
 /// be said about ln(a) ≠ 0.
-fn said(mut conds: Vec<Cond>, others: &[Cond]) -> Vec<Expr> {
+pub(super) fn said(mut conds: Vec<Cond>, others: &[Cond]) -> Vec<Expr> {
     let mut out = vec![];
+    conds = stronger(conds);
     while !conds.is_empty() {
         let l = letter(&conds[..1]);
         let (same, rest): (Vec<Cond>, Vec<Cond>) = conds.into_iter().partition(|c| l.is_some() && letter(std::slice::from_ref(c)) == l);
@@ -599,10 +638,7 @@ fn said(mut conds: Vec<Cond>, others: &[Cond]) -> Vec<Expr> {
             out.push(cond(&conds.remove(0)));
             continue;
         };
-        let mut full = same.clone();
-        full.extend(others.iter().filter(|c| letter(std::slice::from_ref(c)) == Some(l)).cloned());
-        let range = region(l, &full, None).filter(|s| s.step.is_none() && s.is_exact()).and_then(|s| s.write(&name(l), None));
-        match range {
+        match ranged(l, &same, others) {
             Some(r) => out.extend(r),
             None => out.extend(same.iter().map(cond)),
         }
@@ -621,23 +657,43 @@ fn with_letters(e: &Expr, x: &Expr, v: K, bases: &[Expr], k: &Expr) -> Result<So
         let mut parts: Vec<(Expr, Vec<Cond>)> = vec![];
         let mut places: Vec<Frac> = vec![];
         let base = rd.conds.clone();
+        // 0 · a · x = 0
+        if super::deep::vanishes(&u) {
+            return (base.is_empty() && bases.is_empty()).then_some(Expr::Bool(true));
+        }
         let mut extra = vec![];
-        for (f, _) in factors(&u.n)?.1 {
-            if !depends(&Frac::sum(f.clone()), v) {
-                // a·x = 0 says nothing about x if a = 0.
-                rd.nonzero(&Frac::sum(f))?;
-                extra.extend(rd.conds.iter().filter(|c| !base.contains(c)).cloned());
-                continue;
+        // The factors of the difference, or one step after the other until x is alone
+        let mut all_ways = || -> Option<Vec<Way>> {
+            let mut out = vec![];
+            for (f, _) in factors(&u.n)?.1 {
+                if depends(&Frac::sum(f.clone()), v) {
+                    out.extend(formulas(&f, v, turn, 0)?);
+                } else {
+                    // a·x = 0 says nothing about x if a = 0.
+                    rd.nonzero(&Frac::sum(f))?;
+                    extra.extend(rd.conds.iter().filter(|c| !base.contains(c)).cloned());
+                }
             }
-            for Way { at, conds, e: short } in formulas(&f, v, turn, 0)? {
+            Some(out)
+        };
+        let ways = match all_ways() {
+            Some(w) => w,
+            None if rd.nowhere => return None,
+            None => {
+                extra.clear();
+                super::letters::rearranged(l, r, x)?
+            }
+        };
+        {
+            for Way { at, conds, e: short } in ways {
                 turns |= turn.is_some_and(|k| depends(&at, k));
                 extra.extend(conds.iter().filter(|c| matches!(c, Cond::NonZero(_))).cloned());
-                let mut rd = Reader { conds: vec![], nowhere: false };
+                let mut rd = Reader { conds: conds.clone(), nowhere: false };
                 // Everything that must hold for the original, with the solution in it
                 let mut keep = true;
                 for c in &base {
                     let ok = match c {
-                        Cond::NonZero(s) => into_sum(s, v, &at, &mut rd).and_then(|u| if turn.is_some_and(|t| in_front(&u, t)) { Some(()) } else { rd.nonzero(&u) }),
+                        Cond::NonZero(s) => into_sum(s, v, &at, &mut rd).map(|u| turn.and_then(|t| unturned(&u, t)).unwrap_or(u)).and_then(|u| if turn.is_some_and(|t| in_front(&u, t)) { Some(()) } else { rd.nonzero(&u) }),
                         Cond::NonNeg(s) => into_sum(s, v, &at, &mut rd).and_then(|u| rd.not_negative(&u)),
                         Cond::Pos(s) => into_sum(s, v, &at, &mut rd).and_then(|u| rd.positive(&u)),
                         // aˣ = 8 needs a > 0.
@@ -671,6 +727,17 @@ fn with_letters(e: &Expr, x: &Expr, v: K, bases: &[Expr], k: &Expr) -> Result<So
                 let e = turn.and_then(|t| in_turns(&at, t, k, &all_conds)).unwrap_or_else(|| short_form(&at, &all_conds));
                 let e = short.filter(|s| cost(s) < cost(&e)).unwrap_or(e);
                 parts.push((bin('≡', x.clone(), e), all_conds));
+            }
+        }
+        // x = −a/2, but only for a = 0: then x = a says it already.
+        for i in (0..parts.len()).rev() {
+            let Some((l, p)) = only_place(&parts[i].1) else { continue };
+            let here = |at: &Frac| put(at, l, &p).ok();
+            let Some(z) = here(&places[i]) else { continue };
+            let again = |j: usize| j != i && here(&places[j]).is_some_and(|w| w == z) && region(l, &parts[j].1, None).is_some_and(|s| s.has(&p) == Some(true));
+            if (0..parts.len()).any(again) {
+                parts.remove(i);
+                places.remove(i);
             }
         }
         // a is one of a + kπ.
@@ -707,6 +774,28 @@ fn with_letters(e: &Expr, x: &Expr, v: K, bases: &[Expr], k: &Expr) -> Result<So
         None => Err(Why::Hard),
     }
 }
+/// sin(2kπ + a) is sin(a), and sin(kπ + a) is sin(a) or −sin(a).
+fn unturned(u: &Frac, turn: K) -> Option<Frac> {
+    let one = u.n.0.len() == 1;
+    u.map(&mut |k, e| match &*kernel(k) {
+        Kernel::Fn(f @ (Func::Sin | Func::Cos), w) if has(k, turn) => {
+            let c = w[0].n.along(turn);
+            let (rest, b) = match &c[..] {
+                [(z, a), (Power::ONE, b)] if z.n == 0 => (a.clone(), b),
+                [(Power::ONE, b)] => (Sum::zero(), b),
+                _ => return None,
+            };
+            let d = Frac::sum(w[0].d.clone());
+            let n = Frac::sum(b.clone()).div(&d)?.div(&pi())?.as_rat().filter(|r| r.is_whole())?;
+            if !one && !n.mul(&Rat::frac(1, 2)).is_whole() {
+                return None;
+            }
+            let mut rd = Reader::default();
+            super::deep::deep(&rd.apply(*f, &[Frac::sum(rest).div(&d)?])?, &[])?.pow(e.n.try_into().ok()?)
+        }
+        _ => Frac::power_of(k, e),
+    })
+}
 /// cos(arctan(a) + kπ) is never 0.
 fn in_front(u: &Frac, turn: K) -> bool {
     let [(m, _)] = &u.n.0[..] else { return false };
@@ -719,7 +808,7 @@ fn in_front(u: &Frac, turn: K) -> bool {
     let half = Frac::sum(b.clone()).div(&Frac::rat(d)).and_then(|b| b.div(&pi())).and_then(|r| r.as_rat()).is_some_and(|r| r.is_whole());
     e0.n == 0 && arc && half
 }
-fn short_form(u: &Frac, conds: &[Cond]) -> Expr {
+pub(super) fn short_form(u: &Frac, conds: &[Cond]) -> Expr {
     let mut v = forms(u, conds);
     v.insert(0, Writer(conds).frac(u));
     v.into_iter().min_by_key(cost).unwrap_or(Expr::Num(0.0))
@@ -767,9 +856,14 @@ fn of_powers(c: &[(Power, Frac)]) -> Option<Powers> {
             let a = at(2);
             rd.nonzero(&a)?;
             let d = at(1).pow(2)?.sub(&a.mul(&at(0))?.scale(&Rat::int(4)))?;
-            rd.not_negative(&d)?;
-            let r = root(2, &d, &rd.conds)?;
             let two = a.scale(&Rat::int(2));
+            // x² + ax + a² = 0 has a solution only if −3a² is 0.
+            let one = surely(&d.n.mul(&d.d)?, &rd.conds) == Sign::NonPos;
+            rd.not_negative(&d)?;
+            if one {
+                return Some((g, vec![(at(1).neg().div(&two)?, rd.conds)]));
+            }
+            let r = root(2, &d, &rd.conds)?;
             vec![at(1).neg().sub(&r)?.div(&two)?, at(1).neg().add(&r)?.div(&two)?]
         }
         _ => return None,
@@ -786,11 +880,17 @@ fn of_roots((g, list): Powers) -> Option<Vec<Way>> {
             continue;
         }
         let mut rd = Reader { conds, nowhere: false };
+        // x² = −a² has a solution only for a = 0.
+        let none = g % 2 == 0 && surely(&u.n.mul(&u.d)?, &rd.conds) == Sign::NonPos;
         if g % 2 == 0 && rd.not_negative(&u).is_none() {
             if rd.nowhere {
                 continue;
             }
             return None;
+        }
+        if none {
+            out.push(Way { at: Frac::int(0), conds: rd.conds, e: None });
+            continue;
         }
         let r = root(g as u32, &u, &rd.conds)?;
         // √(E/m) is shorter than √(Em)/|m|.
@@ -830,6 +930,93 @@ fn tangent(f: &Sum, a: K, b: K) -> Option<(K, Sum)> {
     }
     Some((t, out))
 }
+/// |x − a| = |x − b|, aˣ = bˣ and √(x + a) = x
+fn two_kinds(f: &Sum, a: K, b: K, v: K, turn: Option<K>, depth: u32) -> Option<Vec<Way>> {
+    let mut out: Vec<Way> = vec![];
+    // All solutions of u = 0, or a condition that there are none
+    let mut add = |u: &Frac, conds: &[Cond]| -> Option<()> {
+        let mut rd = Reader { conds: conds.to_vec(), nowhere: false };
+        let (with, without): (Vec<_>, Vec<_>) = factors(&u.n)?.1.into_iter().partition(|f| depends(&Frac::sum(f.0.clone()), v));
+        for (f, _) in &without {
+            rd.nonzero(&Frac::sum(f.clone()))?;
+        }
+        // If nothing of the unknown is left, this is 0 for some letters and all numbers. So this is no solution, but it says
+        // for which letters there are others.
+        if with.is_empty() && !without.iter().all(|f| f.0.is_fixed()) {
+            out.push(Way { at: Frac::int(0), conds: rd.conds.iter().cloned().chain([Cond::Pos(Sum::rat(Rat::int(-1)))]).collect(), e: None });
+        }
+        for (f, _) in &with {
+            for mut w in formulas(f, v, turn, depth + 1)? {
+                let more = std::mem::replace(&mut w.conds, rd.conds.clone());
+                w.conds.extend(more.into_iter().filter(|c| !rd.conds.contains(c)));
+                out.push(w);
+            }
+        }
+        Some(())
+    };
+    let coef = |k: K| {
+        let p = f.along(k);
+        match &p[..] {
+            [(z, _), (Power::ONE, c)] if z.n == 0 => Some(Frac::sum(c.clone())),
+            [(Power::ONE, c)] => Some(Frac::sum(c.clone())),
+            _ => None,
+        }
+    };
+    match (&*kernel(a), &*kernel(b)) {
+        (Kernel::Abs(p), Kernel::Abs(q)) if f.0.len() == 2 => {
+            let r = coef(b)?.div(&coef(a)?)?.neg();
+            if surely(&r.n.mul(&r.d)?, &[]) != Sign::Pos {
+                return None;
+            }
+            let (p, q) = (Frac::sum(p.clone()), Frac::sum(q.clone()).mul(&r)?);
+            add(&p.sub(&q)?, &[])?;
+            add(&p.add(&q)?, &[])?;
+        }
+        (Kernel::Exp(p), Kernel::Exp(q)) if f.0.len() == 2 && base_of(&Sum::kernel(a)).is_none_or(|b| !depends(&b, v)) && base_of(&Sum::kernel(b)).is_none_or(|b| !depends(&b, v)) => {
+            let r = coef(b)?.div(&coef(a)?)?.neg();
+            if surely(&r.n.mul(&r.d)?, &[]) != Sign::Pos {
+                return None;
+            }
+            add(&p.sub(q)?.sub(&ln(&r)?)?, &[])?;
+        }
+        (Kernel::Root(n, s), _) if b == v => return with_root(f, a, *n, s, v, turn, depth),
+        (_, Kernel::Root(n, s)) if a == v => return with_root(f, b, *n, s, v, turn, depth),
+        _ => return None,
+    }
+    Some(out)
+}
+/// √(x + a) = x with t for the root: t = t² − a
+fn with_root(f: &Sum, k: K, n: u32, s: &Sum, v: K, turn: Option<K>, depth: u32) -> Option<Vec<Way>> {
+    let (b, a) = match &s.along(v)[..] {
+        [(z, b), (Power::ONE, a)] if z.n == 0 => (Frac::sum(b.clone()), Frac::sum(a.clone())),
+        [(Power::ONE, a)] => (Frac::int(0), Frac::sum(a.clone())),
+        _ => return None,
+    };
+    if depends(&a, v) || depends(&b, v) {
+        return None;
+    }
+    let mut rd = Reader::default();
+    rd.nonzero(&a)?;
+    let t = number_of(Kernel::Letter(format!("\u{3}{depth}").into()));
+    let back = Frac::of(kernel(t).as_ref().clone()).pow(n as i32)?.sub(&b)?.div(&a)?;
+    let g = Frac::sum(f.clone()).map(&mut |j, e| if j == k { Frac::power_of(t, e) } else { Frac::power_of(j, e) })?;
+    let g = put(&g, v, &back).ok()?;
+    let mut out = vec![];
+    for (f, _) in factors(&g.n)?.1.into_iter().filter(|f| depends(&Frac::sum(f.0.clone()), t)) {
+        for w in formulas(&f, t, turn, depth + 1)? {
+            let mut r = Reader { conds: rd.conds.clone(), nowhere: false };
+            w.conds.iter().for_each(|c| if !r.conds.contains(c) { r.conds.push(c.clone()) });
+            if n % 2 == 0 && r.not_negative(&w.at).is_none() {
+                if r.nowhere {
+                    continue;
+                }
+                return None;
+            }
+            out.push(Way { at: put(&back, t, &w.at).ok()?, conds: r.conds, e: None });
+        }
+    }
+    Some(out)
+}
 /// The solutions of f = 0 as formulas with other letters, and when they are some. `turn` stands for whole numbers.
 pub fn formulas(f: &Sum, v: K, turn: Option<K>, depth: u32) -> Option<Vec<Way>> {
     spend(100)?;
@@ -839,7 +1026,10 @@ pub fn formulas(f: &Sum, v: K, turn: Option<K>, depth: u32) -> Option<Vec<Way>> 
     let ks: Vec<K> = f.kernels().into_iter().filter(|k| has(*k, v)).collect();
     let (k, f) = match ks[..] {
         [k] => (k, f.clone()),
-        [a, b] => tangent(f, a, b)?,
+        [a, b] => match tangent(f, a, b) {
+            Some(t) => t,
+            None => return two_kinds(f, a, b, v, turn, depth),
+        },
         _ => return None,
     };
     let c: Vec<(Power, Frac)> = f.along(k).into_iter().map(|(e, c)| (e, Frac::sum(c))).collect();
@@ -859,6 +1049,24 @@ pub fn formulas(f: &Sum, v: K, turn: Option<K>, depth: u32) -> Option<Vec<Way>> 
         // What is inside, and what it has to be
         let mut left = turn;
         let mut inner = || -> Option<(Frac, Vec<Frac>)> {
+            // sin(x) = sin(a) is x = a + 2kπ or x = π − a + 2kπ.
+            let of = |s: &Sum, g: Func| match &s.0[..] {
+                [(m, r)] if r.is_one() && let [(j, Power::ONE)] = m[..] && let Kernel::Fn(h, w) = &*kernel(j) && *h == g => Some(w.clone()),
+                _ => None,
+            };
+            if let Kernel::Fn(g @ (Func::Sin | Func::Cos | Func::Tan), u) = &*kernel(k)
+                && !squared
+                && let Some(w) = if *g == Func::Tan { of(&c.n, Func::Sin).filter(|w| of(&c.d, Func::Cos).as_ref() == Some(w)) } else { of(&c.n, *g).filter(|_| c.d.is_one()) }
+            {
+                let n = Frac::of(kernel(turn?).as_ref().clone()).mul(&pi())?;
+                left = None;
+                let (a, two) = (&w[0], n.scale(&Rat::int(2)));
+                return Some((u[0].clone(), match g {
+                    Func::Sin => vec![a.add(&two)?, pi().sub(a)?.add(&two)?],
+                    Func::Cos => vec![a.neg().add(&two)?, a.add(&two)?],
+                    _ => vec![a.add(&n)?],
+                }));
+            }
             Some(match &*kernel(k) {
                 // x² to the power of a is 0 for x = 0 and a > 0.
                 Kernel::Exp(_) if c.is_zero() && base_of(&Sum::kernel(k)).is_some() => return None,

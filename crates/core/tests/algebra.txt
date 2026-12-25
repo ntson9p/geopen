@@ -460,11 +460,11 @@ Integral(1/sqrt(x))
 Integral((x^2-1)/(x-1))
     f_3: Integral((x^2 - 1) / (x - 1))   →  x²/2 + x
 Integral(If(x<1,0,1))
-    error nointegral Integral(If(x<1,0,1))
+    error nointegral Integral(If(x<1,0,1)), as in Integral(If(x<1,0,1), 0, 1)
 Integral(If(x<1,x,1))
     f_4: Integral(If(x < 1, x, 1))   →  {x²/2, x < 1; x − 1/2, x ≥ 1}
 Integral(If(x<1,0,If(x<2,1,3)))
-    error nointegral Integral(If(x<1,0,If(x<2,1,3)))
+    error nointegral Integral(If(x<1,0,If(x<2,1,3))), as in Integral(If(x<1,0,If(x<2,1,3)), 0, 1)
 f(x)=x^2, x>0
     f: If(x > 0, x^2)   →  x², x > 0
 Integral(f)
@@ -611,7 +611,7 @@ Integral(x^n, x)
 Integral((x^2-1)/(x-1))
     f_3: Integral((x^2 - 1) / (x - 1))   →  x²/2 + x
 Integral(If(x<1,0,1))
-    error nointegral Integral(If(x<1,0,1))
+    error nointegral Integral(If(x<1,0,1)), as in Integral(If(x<1,0,1), 0, 1)
 Integral(If(x<1,x,1))
     f_4: Integral(If(x < 1, x, 1))   →  {x²/2, x < 1; x − 1/2, x ≥ 1}
 Integral(If(x<1,0,If(x<2,x-1,x^2-3)))
@@ -637,11 +637,11 @@ Integral(max(x,2))
 Integral(min(x,x^2))
     f_12: Integral(min(x, x^2))   →  {x²/2, x ≤ 0; x³/3, 0 < x < 1; x²/2 − 1/6, x ≥ 1}
 Integral(max(sin(x),0))
-    error nointegral Integral(max(sin(x),0))
+    error nointegral Integral(max(sin(x),0)), as in Integral(max(sin(x),0), 0, 1)
 Integral(abs(x^2-1))
     f_13: Integral(abs(x^2 - 1))   →  {x³/3 − x, x ≤ −1; x − x³/3 + 4/3, −1 < x < 1; x³/3 − x + 8/3, x ≥ 1}
 Integral(abs(sin(x)))
-    error nointegral Integral(abs(sin(x)))
+    error nointegral Integral(abs(sin(x))), as in Integral(abs(sin(x)), 0, 1)
 Integral(x abs(x-1))
     f_14: Integral(x * abs(x - 1))   →  |x − 1|(2x² − x − 1)/6
 Integral(If(x>0,1/x))
@@ -655,7 +655,7 @@ Integral(If(b>0,x,1),x)
 Integral(If(x>b,x^2),x)
     result7: Integral(If(x > b, x^2), x)   →  x³/3, x > b
 Integral(If(x<0,1/x,x))
-    error nointegral Integral(If(x<0,1/x,x))
+    error nointegral Integral(If(x<0,1/x,x)), as in Integral(If(x<0,1/x,x), 0, 1)
 Integral(If(x<1,x,2-x))
     f_18: Integral(If(x < 1, x, 2 - x))   →  {x²/2, x < 1; 2x − x²/2 − 1, x ≥ 1}
 Integral(ln(x)*x)
@@ -678,3 +678,616 @@ Derivative(If(x < 7, x, 9) + If(x < 8, x, 9))
     f_26: Derivative(If(x < 7, x, 9) + If(x < 8, x, 9))   →  {2, x < 7; 1, 7 < x < 8; 0, x > 8}
 Solve(1/(2 sqrt(x) (sqrt(x) + 2)) + x = 65/16)
     result9: Solve(1 / (2 * sqrt(x) * (sqrt(x) + 2)) + x = 65 / 16)   →  x ≈ 0.0036 ∨ x = 4
+
+Solve(x + a < 5, x)
+    result1: Solve(x + a < 5, x)   →  x < 5 − a
+Solve(a x > 6, x)
+    result2: Solve(a * x > 6, x)   →  {x > 6/a, a > 0; x < 6/a, a < 0}
+Solve(x^2 < a, x)
+    result3: Solve(x^2 < a, x)   →  −√a < x < √a, a > 0
+Solve(abs(x) < a, x)
+    result4: Solve(abs(x) < a, x)   →  −a < x < a, a > 0
+Solve(T = 2 pi sqrt(L/g), g)
+    result5: Solve(T = 2 * pi * sqrt(L / g), g)   →  g = 4π²·L/T², T > 0 ∧ L ≠ 0
+Solve(T = 2 pi sqrt(L/g), L)
+    result6: Solve(T = 2 * pi * sqrt(L / g), L)   →  L = T²g/(4π²), g ≠ 0 ∧ T ≥ 0
+Solve(x^3 = a^3, x)
+    result7: Solve(x^3 = a^3, x)   →  x = a
+Solve(x^2 + a^2 = 0, x)
+    result8: Solve(x^2 + a^2 = 0, x)   →  x = 0, a = 0
+Solve({a x + b y = c, d x + k y = m}, {x, y})
+    result9: Solve(a * x + b * y = c, d * x + k * y = m, x, y)   →  x = (ck − bm)/(ak − bd) ∧ y = (am − cd)/(ak − bd), ak ≠ bd
+Solve({x^2 = a, y^2 = b}, {x, y})
+    result10: Solve(x^2 = a, y^2 = b, x, y)   →  x = −√a ∧ y = −√b ∨ x = −√a ∧ y = √b ∨ x = √a ∧ y = −√b ∨ x = √a ∧ y = √b, a ≥ 0 ∧ b ≥ 0
+Solve(sqrt(x + a) = x, x)
+    result11: Solve(sqrt(x + a) = x, x)   →  x = (1 − √(4a + 1))/2 ∧ −1/4 ≤ a ≤ 0 ∨ x = (√(4a + 1) + 1)/2 ∧ a ≥ −1/4
+Solve(abs(x - a) = abs(x - b), x)
+    result12: Solve(abs(x - a) = abs(x - b), x)   →  x = (a + b)/2, a ≠ b
+Solve(a^x = b^x, x)
+    result13: Solve(a^x = b^x, x)   →  x = 0, a ≠ b ∧ a > 0 ∧ b > 0
+Integral(1/sqrt(a^2 - x^2), x)
+    result14: Integral(1 / sqrt(a^2 - x^2), x)   →  arcsin(x/|a|), a ≠ 0
+Integral(1/(x^2 + a), x)
+    result15: Integral(1 / (x^2 + a), x)   →  {arctan(x/√a)/√a, a > 0; ln(|x − √(−a)|)/(2√(−a)) − ln(|x + √(−a)|)/(2√(−a)), a < 0}
+Integral(1/(x^2 + a^2), x)
+    result16: Integral(1 / (x^2 + a^2), x)   →  arctan(x/a)/a, a ≠ 0
+Integral(x^a x^b, x)
+    error nointegral Integral(x^a x^b, x)
+Derivative(abs(x) sin(x))
+    f_1: Derivative(abs(x) * sin(x))   →  {x·cos(x) + sin(x), x ≥ 0; −x·cos(x) − sin(x)}
+Derivative(cos(abs(x)))
+    f_2: Derivative(cos(abs(x)))   →  −sin(x)
+Derivative(abs(x)^3)
+    f_3: Derivative(abs(x)^3)   →  3x·|x|
+Simplify(a^m a^n)
+    result17: Simplify(a^m * a^n)   →  a^(m + n), a > 0
+Simplify(x^(1/2) x^(1/3))
+    f_4: Simplify(x^(1 / 2) * x^(1 / 3))   →  x^(5/6)
+Simplify(3x 4y)
+    result18: Simplify(3 * x * 4 * y)   →  12xy
+Simplify(2^3 2^4)
+    error syntax ) ?
+Simplify(a 2^x)
+    result19: Simplify(a * 2^x)   →  a·2^x
+Solve(2^x = 10)
+    result20: Solve(2^x = 10)   →  x = log(2, 10)
+Solve(2^x = 5)
+    result21: Solve(2^x = 5)   →  x = log(2, 5)
+Solve(3 2^x = 5)
+    error syntax ) ?
+Solve(100 1.02^x = 200)
+    error syntax ) ?
+Solve(100*1.02^x = 200)
+    result22: Solve(100 * 1.02^x = 200)   →  x = ln(2)/ln(51/50)
+Integral(sin(2x))
+    f_5: Integral(sin(2 * x))   →  −cos(2x)/2
+Integral(cos(3x+1))
+    f_6: Integral(cos(3 * x + 1))   →  sin(3x + 1)/3
+Integral(sin(2x) + cos(3x))
+    f_7: Integral(sin(2 * x) + cos(3 * x))   →  −cos(2x)/2 + sin(3x)/3
+Expand((a+b)/c)
+    result23: Expand((a + b) / c)   →  a/c + b/c
+Expand((x^2+1)/x)
+    f_8: Expand((x^2 + 1) / x)   →  x + 1/x
+Solve(S = 2 pi r^2 + 2 pi r h, h)
+    result24: Solve(S = 2 * pi * r^2 + 2 * pi * r * h, h)   →  h = S/(2π·r) − r, r ≠ 0
+Solve(S = 2 pi r^2 + 2 pi r h, r)
+    result25: Solve(S = 2 * pi * r^2 + 2 * pi * r * h, r)   →  r = −h/2 − √(π²·h² + 2π·S)/(2π) ∨ r = √(π²·h² + 2π·S)/(2π) − h/2, π·h² + 2S ≥ 0
+Solve(A = P(1+r)^n, n)
+    result26: Solve(A = P * (1 + r)^n, n)   →  n = ln(A/P)/ln(r + 1), r > −1 ∧ r ≠ 0 ∧ AP > 0
+Solve(A = P (1+r)^n, r)
+    result27: Solve(A = P * (1 + r)^n, r)   →  r = (A/P)^(1/n) − 1, 1 + r > 0 ∧ n ≠ 0 ∧ AP > 0
+Solve(1/f = 1/a + 1/b, b)
+    result28: Solve(1 / f = 1 / a + 1 / b, b)   →  b = af/(a − f), a ≠ f ∧ f ≠ 0 ∧ a ≠ 0
+Solve(v^2 = u^2 + 2 a s, u)
+    result29: Solve(v^2 = u^2 + 2 * a * s, u)   →  u = −√(v² − 2as) ∨ u = √(v² − 2as), 2as ≤ v²
+Solve(E = 1/2 m v^2, v)
+    result30: Solve(E = 1 / 2 * m * v^2, v)   →  v = −√(2E/m) ∨ v = √(2E/m), m ≠ 0 ∧ Em ≥ 0
+Solve(F = G m n/r^2, r)
+    result31: Solve(F = G * m * n / r^2, r)   →  r = −√(Gmn/F) ∨ r = √(Gmn/F), FGmn > 0
+Solve(sin(x) = sin(a), x)
+    result32: Solve(sin(x) = sin(a), x)   →  x = a + 2kπ ∨ x = π − a + 2kπ, k ∈ ℤ
+Simplify(1/(sqrt(a)+sqrt(b)) + 1/(sqrt(a)-sqrt(b)))
+    result33: Simplify(1 / (sqrt(a) + sqrt(b)) + 1 / (sqrt(a) - sqrt(b)))   →  2√a/(a − b), b ≥ 0
+Simplify(ln(2)/ln(1.02))
+    result34: Simplify(ln(2) / ln(1.02))   →  35.00279   = ln(2)/ln(1.02)
+Solve(ln(x/a) = b, x)
+    result35: Solve(ln(x / a) = b, x)   →  x = a·e^b, a ≠ 0
+Solve(N = N_0 e^(-k t), t)
+    result36: Solve(N = N_0 * e^((-k) * t), t)   →  t = ln(N_0/N)/k, k ≠ 0 ∧ N·N_0 > 0
+Solve(N = N_0 2^(-t/T), t)
+    result37: Solve(N = N_0 * 2^((-t) / T), t)   →  t = T·log(2, N_0/N), N·N_0 > 0 ∧ T ≠ 0
+Solve(pH = -log(10, H), H)
+    error unsolved Solve(pH = -log(10, H), H)
+Solve(V = 4/3 pi r^3, r)
+    result38: Solve(V = 4 / 3 * pi * r^3, r)   →  r = ∛(3V/(4π))
+Solve(1/R = 1/a + 1/b, R)
+    result39: Solve(1 / R = 1 / a + 1 / b, R)   →  R = ab/(a + b), a + b ≠ 0 ∧ a ≠ 0 ∧ b ≠ 0
+Solve(y = (2x+1)/(x-3), x)
+    result40: Solve(y = (2 * x + 1) / (x - 3), x)   →  x = (3y + 1)/(y − 2), y ≠ 2
+Solve(y = (a x+b)/(c x+d), x)
+    result41: Solve(y = (a * x + b) / (c * x + d), x)   →  x = (b − dy)/(cy − a), cy ≠ a ∧ ad ≠ bc
+Solve(c^2 = a^2 + b^2 - 2 a b cos(w), w)
+    result42: Solve(c^2 = a^2 + b^2 - 2 * a * b * cos(w), w)   →  w = −arccos((a² + b² − c²)/(2ab)) + 2kπ ∨ w = arccos((a² + b² − c²)/(2ab)) + 2kπ, a ≠ 0 ∧ b ≠ 0 ∧ a⁴ + b⁴ + c⁴ ≤ 2a²b² + 2a²c² + 2b²c², k ∈ ℤ
+Solve(sin(w)/a = k, w)
+    result43: Solve(sin(w) / a = k, w)   →  w = arcsin(ak) + 2nπ ∨ w = π − arcsin(ak) + 2nπ, a²k² ≤ 1 ∧ a ≠ 0, n ∈ ℤ
+Solve(x - a >= 2x, x)
+    result44: Solve(x - a >= 2 * x, x)   →  x ≤ −a
+Solve(k = sqrt(1 - v^2/c^2), v)
+    result45: Solve(k = sqrt(1 - v^2 / c^2), v)   →  v = −√(c² − c²k²) ∨ v = √(c² − c²k²), c ≠ 0 ∧ k ≥ 0 ∧ c²k² ≤ c²
+Solve(k = 1/sqrt(1 - v^2/c^2), v)
+    result46: Solve(k = 1 / sqrt(1 - v^2 / c^2), v)   →  v = −√(c²k² − c²)/k ∨ v = √(c²k² − c²)/k, k > 0 ∧ c²k ≥ c² ∧ c ≠ 0
+Solve(x^4 = 5)
+    result47: Solve(x^4 = 5)   →  x = −⁴√5 ∨ x = ⁴√5
+
+Solve(x + a < 5, x)
+    result1: Solve(x + a < 5, x)   →  x < 5 − a
+
+Solve(a x > 6, x)
+    result1: Solve(a * x > 6, x)   →  {x > 6/a, a > 0; x < 6/a, a < 0}
+
+Solve(x^2 < a, x)
+    result1: Solve(x^2 < a, x)   →  −√a < x < √a, a > 0
+
+Solve(abs(x) < a, x)
+    result1: Solve(abs(x) < a, x)   →  −a < x < a, a > 0
+
+Solve(T = 2 pi sqrt(L/g), g)
+    result1: Solve(T = 2 * pi * sqrt(L / g), g)   →  g = 4π²·L/T², T > 0 ∧ L ≠ 0
+
+Solve(T = 2 pi sqrt(L/g), L)
+    result1: Solve(T = 2 * pi * sqrt(L / g), L)   →  L = T²g/(4π²), g ≠ 0 ∧ T ≥ 0
+
+Solve(x^3 = a^3, x)
+    result1: Solve(x^3 = a^3, x)   →  x = a
+
+Solve(x^2 + a^2 = 0, x)
+    result1: Solve(x^2 + a^2 = 0, x)   →  x = 0, a = 0
+
+Solve({a x + b y = c, d x + k y = m}, {x, y})
+    result1: Solve(a * x + b * y = c, d * x + k * y = m, x, y)   →  x = (ck − bm)/(ak − bd) ∧ y = (am − cd)/(ak − bd), ak ≠ bd
+
+Solve({x^2 = a, y^2 = b}, {x, y})
+    result1: Solve(x^2 = a, y^2 = b, x, y)   →  x = −√a ∧ y = −√b ∨ x = −√a ∧ y = √b ∨ x = √a ∧ y = −√b ∨ x = √a ∧ y = √b, a ≥ 0 ∧ b ≥ 0
+
+Solve(sqrt(x + a) = x, x)
+    result1: Solve(sqrt(x + a) = x, x)   →  x = (1 − √(4a + 1))/2 ∧ −1/4 ≤ a ≤ 0 ∨ x = (√(4a + 1) + 1)/2 ∧ a ≥ −1/4
+
+Solve(abs(x - a) = abs(x - b), x)
+    result1: Solve(abs(x - a) = abs(x - b), x)   →  x = (a + b)/2, a ≠ b
+
+Solve(a^x = b^x, x)
+    result1: Solve(a^x = b^x, x)   →  x = 0, a ≠ b ∧ a > 0 ∧ b > 0
+
+Integral(1/sqrt(a^2 - x^2), x)
+    result1: Integral(1 / sqrt(a^2 - x^2), x)   →  arcsin(x/|a|), a ≠ 0
+
+Integral(1/(x^2 + a), x)
+    result1: Integral(1 / (x^2 + a), x)   →  {arctan(x/√a)/√a, a > 0; ln(|x − √(−a)|)/(2√(−a)) − ln(|x + √(−a)|)/(2√(−a)), a < 0}
+
+Integral(1/(x^2 + a^2), x)
+    result1: Integral(1 / (x^2 + a^2), x)   →  arctan(x/a)/a, a ≠ 0
+
+Integral(x^a x^b, x)
+    error nointegral Integral(x^a x^b, x)
+
+Derivative(abs(x) sin(x))
+    f_1: Derivative(abs(x) * sin(x))   →  {x·cos(x) + sin(x), x ≥ 0; −x·cos(x) − sin(x)}
+
+Derivative(cos(abs(x)))
+    f_1: Derivative(cos(abs(x)))   →  −sin(x)
+
+Derivative(abs(x)^3)
+    f_1: Derivative(abs(x)^3)   →  3x·|x|
+
+Simplify(a^m a^n)
+    result1: Simplify(a^m * a^n)   →  a^(m + n), a > 0
+
+Simplify(x^(1/2) x^(1/3))
+    f_1: Simplify(x^(1 / 2) * x^(1 / 3))   →  x^(5/6)
+
+Simplify(3x 4y)
+    result1: Simplify(3 * x * 4 * y)   →  12xy
+
+Simplify(2^3 2^4)
+    error syntax ) ?
+
+Simplify(a 2^x)
+    result1: Simplify(a * 2^x)   →  a·2^x
+
+Solve(2^x = 10)
+    result1: Solve(2^x = 10)   →  x = log(2, 10)
+
+Solve(2^x = 5)
+    result1: Solve(2^x = 5)   →  x = log(2, 5)
+
+Solve(3 2^x = 5)
+    error syntax ) ?
+
+Solve(100 1.02^x = 200)
+    error syntax ) ?
+
+Solve(100*1.02^x = 200)
+    result1: Solve(100 * 1.02^x = 200)   →  x = ln(2)/ln(51/50)
+
+Integral(sin(2x))
+    f_1: Integral(sin(2 * x))   →  −cos(2x)/2
+
+Integral(cos(3x+1))
+    f_1: Integral(cos(3 * x + 1))   →  sin(3x + 1)/3
+
+Integral(sin(2x) + cos(3x))
+    f_1: Integral(sin(2 * x) + cos(3 * x))   →  −cos(2x)/2 + sin(3x)/3
+
+Expand((a+b)/c)
+    result1: Expand((a + b) / c)   →  a/c + b/c
+
+Expand((x^2+1)/x)
+    f_1: Expand((x^2 + 1) / x)   →  x + 1/x
+
+Solve(S = 2 pi r^2 + 2 pi r h, h)
+    result1: Solve(S = 2 * pi * r^2 + 2 * pi * r * h, h)   →  h = S/(2π·r) − r, r ≠ 0
+
+Solve(S = 2 pi r^2 + 2 pi r h, r)
+    result1: Solve(S = 2 * pi * r^2 + 2 * pi * r * h, r)   →  r = −h/2 − √(π²·h² + 2π·S)/(2π) ∨ r = √(π²·h² + 2π·S)/(2π) − h/2, π·h² + 2S ≥ 0
+
+Solve(A = P(1+r)^n, n)
+    result1: Solve(A = P * (1 + r)^n, n)   →  n = ln(A/P)/ln(r + 1), r > −1 ∧ r ≠ 0 ∧ AP > 0
+
+Solve(A = P (1+r)^n, r)
+    result1: Solve(A = P * (1 + r)^n, r)   →  r = (A/P)^(1/n) − 1, 1 + r > 0 ∧ n ≠ 0 ∧ AP > 0
+
+Solve(1/f = 1/a + 1/b, b)
+    result1: Solve(1 / f = 1 / a + 1 / b, b)   →  b = af/(a − f), a ≠ f ∧ f ≠ 0 ∧ a ≠ 0
+
+Solve(v^2 = u^2 + 2 a s, u)
+    result1: Solve(v^2 = u^2 + 2 * a * s, u)   →  u = −√(v² − 2as) ∨ u = √(v² − 2as), 2as ≤ v²
+
+Solve(E = 1/2 m v^2, v)
+    result1: Solve(E = 1 / 2 * m * v^2, v)   →  v = −√(2E/m) ∨ v = √(2E/m), m ≠ 0 ∧ Em ≥ 0
+
+Solve(F = G m n/r^2, r)
+    result1: Solve(F = G * m * n / r^2, r)   →  r = −√(Gmn/F) ∨ r = √(Gmn/F), FGmn > 0
+
+Solve(sin(x) = sin(a), x)
+    result1: Solve(sin(x) = sin(a), x)   →  x = a + 2kπ ∨ x = π − a + 2kπ, k ∈ ℤ
+
+Simplify(1/(sqrt(a)+sqrt(b)) + 1/(sqrt(a)-sqrt(b)))
+    result1: Simplify(1 / (sqrt(a) + sqrt(b)) + 1 / (sqrt(a) - sqrt(b)))   →  2√a/(a − b), b ≥ 0
+
+Simplify(ln(2)/ln(1.02))
+    result1: Simplify(ln(2) / ln(1.02))   →  35.00279   = ln(2)/ln(1.02)
+
+Solve(ln(x/a) = b, x)
+    result1: Solve(ln(x / a) = b, x)   →  x = a·e^b, a ≠ 0
+
+Solve(N = N_0 e^(-k t), t)
+    result1: Solve(N = N_0 * e^((-k) * t), t)   →  t = ln(N_0/N)/k, k ≠ 0 ∧ N·N_0 > 0
+
+Solve(N = N_0 2^(-t/T), t)
+    result1: Solve(N = N_0 * 2^((-t) / T), t)   →  t = T·log(2, N_0/N), N·N_0 > 0 ∧ T ≠ 0
+
+Solve(pH = -log(10, H), H)
+    error unsolved Solve(pH = -log(10, H), H)
+
+Solve(V = 4/3 pi r^3, r)
+    result1: Solve(V = 4 / 3 * pi * r^3, r)   →  r = ∛(3V/(4π))
+
+Solve(1/R = 1/a + 1/b, R)
+    result1: Solve(1 / R = 1 / a + 1 / b, R)   →  R = ab/(a + b), a + b ≠ 0 ∧ a ≠ 0 ∧ b ≠ 0
+
+Solve(y = (2x+1)/(x-3), x)
+    result1: Solve(y = (2 * x + 1) / (x - 3), x)   →  x = (3y + 1)/(y − 2), y ≠ 2
+
+Solve(y = (a x+b)/(c x+d), x)
+    result1: Solve(y = (a * x + b) / (c * x + d), x)   →  x = (b − dy)/(cy − a), cy ≠ a ∧ ad ≠ bc
+
+Solve(c^2 = a^2 + b^2 - 2 a b cos(w), w)
+    result1: Solve(c^2 = a^2 + b^2 - 2 * a * b * cos(w), w)   →  w = −arccos((a² + b² − c²)/(2ab)) + 2kπ ∨ w = arccos((a² + b² − c²)/(2ab)) + 2kπ, a ≠ 0 ∧ b ≠ 0 ∧ a⁴ + b⁴ + c⁴ ≤ 2a²b² + 2a²c² + 2b²c², k ∈ ℤ
+
+Solve(sin(w)/a = k, w)
+    result1: Solve(sin(w) / a = k, w)   →  w = arcsin(ak) + 2nπ ∨ w = π − arcsin(ak) + 2nπ, a²k² ≤ 1 ∧ a ≠ 0, n ∈ ℤ
+
+Solve(x - a >= 2x, x)
+    result1: Solve(x - a >= 2 * x, x)   →  x ≤ −a
+
+Solve(k = sqrt(1 - v^2/c^2), v)
+    result1: Solve(k = sqrt(1 - v^2 / c^2), v)   →  v = −√(c² − c²k²) ∨ v = √(c² − c²k²), c ≠ 0 ∧ k ≥ 0 ∧ c²k² ≤ c²
+
+Solve(k = 1/sqrt(1 - v^2/c^2), v)
+    result1: Solve(k = 1 / sqrt(1 - v^2 / c^2), v)   →  v = −√(c²k² − c²)/k ∨ v = √(c²k² − c²)/k, k > 0 ∧ c²k ≥ c² ∧ c ≠ 0
+
+Solve(x^4 = 5)
+    result1: Solve(x^4 = 5)   →  x = −⁴√5 ∨ x = ⁴√5
+
+Solve(x^2 > a, x)
+    result1: Solve(x^2 > a, x)   →  {(x < −√a ∨ x > √a), a ≥ 0; ℝ, a < 0}
+
+Solve(x^2 - a^2 < 0, x)
+    result1: Solve(x^2 - a^2 < 0, x)   →  −|a| < x < |a|, a ≠ 0
+
+Solve((x-a)(x-b) < 0, x)
+    result1: Solve((x - a) * (x - b) < 0, x)   →  (a + b − |a − b|)/2 < x < (a + b + |a − b|)/2, a ≠ b
+
+Solve((x-a)(x-b) >= 0, x)
+    result1: Solve((x - a) * (x - b) >= 0, x)   →  x ≤ (a + b − |a − b|)/2 ∨ x ≥ (a + b + |a − b|)/2
+
+Solve(abs(x-a) < r, x)
+    result1: Solve(abs(x - a) < r, x)   →  a − r < x < a + r, r > 0
+
+Solve(abs(x-a) >= r, x)
+    result1: Solve(abs(x - a) >= r, x)   →  x ≤ a − r ∨ x ≥ a + r
+
+Solve(a x + b > c, x)
+    result1: Solve(a * x + b > c, x)   →  {x > (c − b)/a, a > 0; x < (c − b)/a, a < 0}
+
+Solve(x/a < 1, x)
+    result1: Solve(x / a < 1, x)   →  {x < a, a > 0; x > a, a < 0}
+
+Solve(e^x > a, x)
+    result1: Solve(e^x > a, x)   →  {x > ln(a), a > 0; ℝ, a ≤ 0}
+
+Solve(e^(a x) > 2, x)
+    result1: Solve(e^(a * x) > 2, x)   →  {x > ln(2)/a, a > 0; x < ln(2)/a, a < 0}
+
+Solve(ln(x) < a, x)
+    result1: Solve(ln(x) < a, x)   →  0 < x < e^a
+
+Solve(ln(x) >= a, x)
+    result1: Solve(ln(x) >= a, x)   →  x ≥ e^a
+
+Solve(sqrt(x) < a, x)
+    result1: Solve(sqrt(x) < a, x)   →  0 ≤ x < a², a > 0
+
+Solve(sqrt(x-1) > a, x)
+    result1: Solve(sqrt(x - 1) > a, x)   →  {x > a² + 1, a ≥ 0; x ≥ 1, a < 0}
+
+Solve(a x^2 + 1 > 0, x)
+    result1: Solve(a * x^2 + 1 > 0, x)   →  {ℝ, a > 0; √(−a)/a < x < 1/√(−a), a < 0}
+
+Solve(x^3 < a, x)
+    result1: Solve(x^3 < a, x)   →  x < ∛a
+
+Solve((x^2-a^2)/(x-a) < 3, x)
+    error unsolved Solve((x^2-a^2)/(x-a) < 3, x)
+
+Solve(sqrt(x)^2 < a, x)
+    error unsolved Solve(sqrt(x)^2 < a, x)
+
+Solve(m x < m, x)
+    result1: Solve(m * x < m, x)   →  {x < 1, m > 0; x > 1, m < 0}
+
+Solve(a^2 x < a, x)
+    result1: Solve(a^2 * x < a, x)   →  x < 1/a, a ≠ 0
+
+Solve(x^2+a^2+1>0,x)
+    result1: Solve(x^2 + a^2 + 1 > 0, x)   →  ℝ
+
+Solve(x^2+a x + 1 > 0, x)
+    result1: Solve(x^2 + a * x + 1 > 0, x)   →  {(x < −(a + √(a² − 4))/2 ∨ x > (√(a² − 4) − a)/2), a ≤ −2 ∨ a ≥ 2; ℝ, −2 < a < 2}
+
+Solve(a x^2 + b x + c > 0, x)
+    result1: Solve(a * x^2 + b * x + c > 0, x)   →  {(x < −(b + √(b² − 4ac))/(2a) ∨ x > (√(b² − 4ac) − b)/(2a)), a > 0 ∧ 4ac ≤ b²; ℝ, a > 0 ∧ 4ac > b²; (√(b² − 4ac) − b)/(2a) < x < −(b + √(b² − 4ac))/(2a), a < 0 ∧ 4ac < b²}
+
+Solve(abs(a x) < 3, x)
+    result1: Solve(abs(a * x) < 3, x)   →  {−3/a < x < 3/a, a > 0; 3/a < x < −3/a, a < 0}
+
+Solve(sqrt(x + a) = x + 1, x)
+    result1: Solve(sqrt(x + a) = x + 1, x)   →  x = −(√(4a − 3) + 1)/2 ∧ 3/4 ≤ a ≤ 1 ∨ x = (√(4a − 3) − 1)/2 ∧ a ≥ 3/4
+
+Solve(sqrt(2x + a) = 3, x)
+    result1: Solve(sqrt(2 * x + a) = 3, x)   →  x = (9 − a)/2
+
+Solve(x = sqrt(a x), x)
+    result1: Solve(x = sqrt(a * x), x)   →  x = 0 ∨ x = a ∧ a > 0, a ≠ 0
+
+Solve(x + sqrt(x) = a, x)
+    result1: Solve(x + sqrt(x) = a, x)   →  x = a − √(4a + 1)/2 + 1/2, a ≥ 0
+
+Solve(2^x = 3^(a x), x)
+    result1: Solve(2^x = 3^(a * x), x)   →  x = 0, a ≠ log(3, 2)
+
+Solve(e^(a x) = 2 e^(b x), x)
+    result1: Solve(e^(a * x) = 2 * e^(b * x), x)   →  x = ln(2)/(a − b), a ≠ b
+
+Solve(abs(x-a) = 2 abs(x-b), x)
+    result1: Solve(abs(x - a) = 2 * abs(x - b), x)   →  x = 2b − a ∨ x = (a + 2b)/3
+
+Solve({a x + b y = 1, a x - b y = 3}, {x, y})
+    result1: Solve(a * x + b * y = 1, a * x - b * y = 3, x, y)   →  x = 2/a ∧ y = −1/b, a ≠ 0 ∧ b ≠ 0
+
+Solve({x + y + z = a, x - y = b, z = c}, {x,y,z})
+    result1: Solve(x + y + z = a, x - y = b, z = c, x, y, z)   →  x = (a + b − c)/2 ∧ y = (a − b − c)/2 ∧ z = c
+
+Solve({x^2 = a, x y = b}, {x, y})
+    result1: Solve(x^2 = a, x * y = b, x, y)   →  x = −√a ∧ y = −b/√a ∨ x = √a ∧ y = b/√a, b ≠ 0 ∧ a > 0
+
+Solve({x+y = s, x y = p}, {x, y})
+    result1: Solve(x + y = s, x * y = p, x, y)   →  x = (s − √(s² − 4p))/2 ∧ y = (s + √(s² − 4p))/2 ∨ x = (s + √(s² − 4p))/2 ∧ y = (s − √(s² − 4p))/2, s² ≥ 4p
+
+Solve({a x = 1, b x = 2}, x)
+    result1: Solve(a * x = 1, b * x = 2, x)   →  ∅, a ≠ 0 ∧ 2a ≠ b
+
+Solve(x^2 + a^2 + b^2 = 0, x)
+    result1: Solve(x^2 + a^2 + b^2 = 0, x)   →  x = 0, a² + b² ≤ 0
+
+Solve(1/(x-a) = 1/(b-x), x)
+    result1: Solve(1 / (x - a) = 1 / (b - x), x)   →  x = (a + b)/2, a ≠ b
+
+Solve(x^4 = a^4, x)
+    result1: Solve(x^4 = a^4, x)   →  x = −a ∨ x = a
+
+Solve(cos(a x) = 0, x)
+    result1: Solve(cos(a * x) = 0, x)   →  x = π·k/a + π/(2a), a ≠ 0, k ∈ ℤ
+
+Solve(R = rho l/A, A)
+    result1: Solve(R = r * h * o * l / A, A)   →  A = hlor/R, R ≠ 0 ∧ r ≠ 0 ∧ h ≠ 0 ∧ o ≠ 0 ∧ l ≠ 0
+
+Solve(I = U/(R_1 + R_2), R_1)
+    result1: Solve(I = U / (R_1 + R_2), R_1)   →  R_1 = U/I − R_2, I ≠ 0 ∧ U ≠ 0
+
+Solve(P = U^2/R, U)
+    result1: Solve(P = U^2 / R, U)   →  U = −√(PR) ∨ U = √(PR), PR ≥ 0 ∧ R ≠ 0
+
+Solve(s = v t + 1/2 a t^2, t)
+    result1: Solve(s = v * t + 1 / 2 * a * t^2, t)   →  t = −(v + √(2as + v²))/a ∨ t = (√(2as + v²) − v)/a, a ≠ 0 ∧ 2as + v² ≥ 0
+
+Solve(s = v t + 1/2 a t^2, a)
+    result1: Solve(s = v * t + 1 / 2 * a * t^2, a)   →  a = 2s/t² − 2v/t, t ≠ 0
+
+Solve(E = m c^2/sqrt(1-v^2/c^2), v)
+    error unsolved Solve(E = m c^2/sqrt(1-v^2/c^2), v)
+
+Solve(L = 10 log(10, I/k), I)
+    result1: Solve(L = 10 * log(10, I / k), I)   →  I = k·10^(L/10), k ≠ 0
+
+Solve(y = ln(x + sqrt(x^2+1)), x)
+    error unsolved Solve(y = ln(x + sqrt(x^2+1)), x)
+
+Solve(K = P(1 + p/100)^n, p)
+    result1: Solve(K = P * (1 + p / 100)^n, p)   →  p = 100((K/P)^(1/n) − 1), 1 + p/100 > 0 ∧ n ≠ 0 ∧ KP > 0
+
+Solve(K = P(1 + p/100)^3, p)
+    result1: Solve(K = P * (1 + p / 100)^3, p)   →  p = 100(∛(KP²) − P)/P, P ≠ 0
+
+Solve(A = pi r^2, r)
+    result1: Solve(A = pi * r^2, r)   →  r = −√(A/π) ∨ r = √(A/π), A ≥ 0
+
+Solve(a/sin(u) = b/sin(w), a)
+    result1: Solve(a / sin(u) = b / sin(w), a)   →  a = b·sin(u)/sin(w), sin(w) ≠ 0 ∧ sin(u) ≠ 0
+
+Solve(a/sin(u) = b/sin(w), w)
+    result1: Solve(a / sin(u) = b / sin(w), w)   →  w = arcsin(b·sin(u)/a) + 2kπ ∨ w = π − arcsin(b·sin(u)/a) + 2kπ, a ≠ 0 ∧ a² ≥ b²·sin²(u) ∧ sin(u) ≠ 0 ∧ b ≠ 0, k ∈ ℤ
+
+Integral(sqrt(a^2 - x^2), x)
+    result1: Integral(sqrt(a^2 - x^2), x)   →  a²·arcsin(x/|a|)/2 + x·√(a² − x²)/2, a ≠ 0
+
+Integral(1/sqrt(x^2 + a), x)
+    result1: Integral(1 / sqrt(x^2 + a), x)   →  ln(|x + √(x² + a)|), a ≠ 0
+
+Integral(1/(a x^2 + 1), x)
+    result1: Integral(1 / (a * x^2 + 1), x)   →  {arctan(x·√a)/√a, a > 0; ln(|ax − √(−a)|)/(2√(−a)) − ln(|ax + √(−a)|)/(2√(−a)), a < 0}
+
+Integral(1/(a x^2 + b x + c), x)
+    result1: Integral(1 / (a * x^2 + b * x + c), x)   →  {2arctan((2ax + b)/√(4ac − b²))/√(4ac − b²), 4ac > b²; (ln(|2ax + b − √(b² − 4ac)|) − ln(|2ax + b + √(b² − 4ac)|))/√(b² − 4ac), 4ac < b² ∧ a ≠ 0}
+
+Integral(sqrt(x^2 + a), x)
+    result1: Integral(sqrt(x^2 + a), x)   →  x·√(x² + a)/2 + a·ln(|x + √(x² + a)|)/2, a ≠ 0
+
+Integral(x/(x^2 + a), x)
+    result1: Integral(x / (x^2 + a), x)   →  ln(|x² + a|)/2
+
+Integral(3 sin(2x) - x^2)
+    f_1: Integral(3 * sin(2 * x) - x^2)   →  −3cos(2x)/2 − x³/3
+
+Integral(sin(w t + p), t)
+    result1: Integral(sin(w * t + p), t)   →  −cos(tw + p)/w, w ≠ 0
+
+Integral(A cos(2 pi x/T), x)
+    result1: Integral(A * cos(2 * pi * x / T), x)   →  AT·sin(2π·x/T)/(2π)
+
+Integral(sin(2x) cos(3x))
+    f_1: Integral(sin(2 * x) * cos(3 * x))   →  cos(x)/2 − cos(5x)/10
+
+Integral(sin(2x)^2)
+    f_1: Integral(sin(2 * x)^2)   →  x/2 − sin(4x)/8
+
+Integral(sin(2x)/x)
+    error nointegral Integral(sin(2x)/x), as in Integral(sin(2x)/x, 0, 1)
+
+Integral(e^x sin(2x))
+    f_1: Integral(e^x * sin(2 * x))   →  e^x·sin(2x)/5 − 2e^x·cos(2x)/5
+
+Derivative(x^2 abs(x - 1))
+    f_1: Derivative(x^2 * abs(x - 1))   →  x·|x − 1|(3x − 2)/(x − 1)
+
+Derivative(max(x, 2) x)
+    f_1: Derivative(max(x, 2) * x)   →  {2x, x > 2; 2, x < 2}
+
+Derivative(abs(x) x^2, 3)
+    f_1: Derivative(abs(x) * x^2, 3)   →  6|x|/x
+
+Derivative(abs(sin(x)))
+    f_1: Derivative(abs(sin(x)))   →  |sin(x)|·cot(x)
+
+Derivative(abs(x) + abs(x - 1))
+    f_1: Derivative(abs(x) + abs(x - 1))   →  (x·|x − 1| + x·|x| − |x|)/(x(x − 1))
+
+Simplify(a^m/a^n)
+    result1: Simplify(a^m / a^n)   →  a^(m − n), a > 0
+
+Simplify(x^a x^b)
+    result1: Simplify(x^a * x^b)   →  x^(a + b), x > 0
+
+Simplify(x^a x)
+    result1: Simplify(x^a * x)   →  x^a·x
+
+Simplify((a^m)^n)
+    result1: Simplify((a^m)^n)   →  a^(mn), a > 0
+
+Simplify(sqrt(x)/x^(1/3))
+    f_1: Simplify(sqrt(x) / x^(1 / 3))   →  x^(1/6), x ≠ 0
+
+Simplify(x^(1/6) x^(1/3))
+    f_1: Simplify(x^(1 / 6) * x^(1 / 3))   →  √x
+
+Simplify((x+1) 2)
+    f_1: Simplify((x + 1) * 2)   →  2x + 2
+
+Simplify(10 000)
+    error syntax ) ?
+
+Expand((x+1)/2)
+    f_1: Expand((x + 1) / 2)   →  (x + 1)/2
+
+Expand((x+1)/sqrt(x))
+    f_1: Expand((x + 1) / sqrt(x))   →  √x + √x/x
+
+Expand((a x + b)^2/x)
+    result1: Expand((a * x + b)^2 / x)   →  a²x + 2ab + b²/x
+
+Solve(cos(x) = cos(2a), x)
+    result1: Solve(cos(x) = cos(2 * a), x)   →  x = −2a + 2kπ ∨ x = 2a + 2kπ, k ∈ ℤ
+
+Solve(tan(x) = tan(a), x)
+    result1: Solve(tan(x) = tan(a), x)   →  x = a + kπ, cos(a) ≠ 0, k ∈ ℤ
+
+Simplify(sqrt(a^2 b), a)
+    error arguments Simplify(number, number)
+
+Simplify(sqrt(1 - x^2/a^2))
+    result1: Simplify(sqrt(1 - x^2 / a^2))   →  √(1 − x²/a²)
+
+Integral(1/(a^2 x^2 + 1), x)
+    result1: Integral(1 / (a^2 * x^2 + 1), x)   →  arctan(ax)/a, a ≠ 0
+
+Integral(1/(x^2 + b x + c), x)
+    result1: Integral(1 / (x^2 + b * x + c), x)   →  {2arctan((2x + b)/√(4c − b²))/√(4c − b²), b² < 4c; (ln(|2x + b − √(b² − 4c)|) − ln(|2x + b + √(b² − 4c)|))/√(b² − 4c), b² > 4c}
+
+Integral(1/(a^2 x^2 - b^2), x)
+    result1: Integral(1 / (a^2 * x^2 - b^2), x)   →  ln(|ax − b|)/(2ab) − ln(|ax + b|)/(2ab), a ≠ 0 ∧ b ≠ 0
+
+Integral(1/(a^2 - x^2), x)
+    result1: Integral(1 / (a^2 - x^2), x)   →  ln(|x + a|)/(2a) − ln(|x − a|)/(2a), a ≠ 0
+
+Integral(1/(x^2 - a), x)
+    result1: Integral(1 / (x^2 - a), x)   →  {−arctan(x·√(−a)/a)/√(−a), a < 0; ln(|x − √a|)/(2√a) − ln(|x + √a|)/(2√a), a > 0}
+
+Integral(1/(x (a - x)), x)
+    result1: Integral(1 / (x * (a - x)), x)   →  ln(|x|)/a − ln(|x − a|)/a, a ≠ 0
+
+Integral(1/(a x + b)^2, x)
+    result1: Integral(1 / (a * x + b)^2, x)   →  −1/(a(ax + b)), a ≠ 0
+
+Integral(x/(a x^2 + b), x)
+    result1: Integral(x / (a * x^2 + b), x)   →  ln(|ax² + b|)/(2a), a ≠ 0
+
+Integral(sqrt(a - x^2), x)
+    result1: Integral(sqrt(a - x^2), x)   →  x·√(a − x²)/2 + a·arcsin(x/√a)/2, a > 0
+
+Integral(sqrt(a x^2 + 1), x)
+    error nointegral Integral(sqrt(a x^2 + 1), x)
+
+Integral(1/sqrt(a - x^2), x)
+    result1: Integral(1 / sqrt(a - x^2), x)   →  arcsin(x/√a), a > 0
+
+Integral(1/sqrt(a x^2 + b), x)
+    error nointegral Integral(1/sqrt(a x^2 + b), x)
+
+Integral(1/(x^2 - 2 a x + 1), x)
+    result1: Integral(1 / (x^2 - 2 * a * x + 1), x)   →  ≈ {−arctan((a − x)/√(1 − a²))/√(1 − a²), −1 < a < 1; (ln(|x − a − √(a² − 1)|) − ln(|x − a + √(a² − 1)|))/(2√(a² − 1)), a < −1 ∨ a > 1}
+
+Integral(1/(x^2 + a)^2, x)
+    result1: Integral(1 / (x^2 + a)^2, x)   →  {arctan(x/√a)/(2a·√a) + x/(2a(x² + a)), a > 0; ln(|x − √(−a)|)/(4a·√(−a)) − ln(|x + √(−a)|)/(4a·√(−a)) + x/(2a(x² + a)), a < 0}
+
+Integral(x^2/(x^2 + a), x)
+    result1: Integral(x^2 / (x^2 + a), x)   →  {x − √a·arctan(x/√a), a > 0; x − √(−a)·ln(|x + √(−a)|)/2 + √(−a)·ln(|x − √(−a)|)/2, a < 0}
+
+Integral(1/(x^3 + a), x)
+    error nointegral Integral(1/(x^3 + a), x)
+
+Integral(1/(a + e^x), x)
+    result1: Integral(1 / (a + e^x), x)   →  x/a − ln(|a + e^x|)/a, a ≠ 0
+
+Integral(1/(1 + a cos(x)), x)
+    error nointegral Integral(1/(1 + a cos(x)), x)

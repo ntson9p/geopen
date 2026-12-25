@@ -71,7 +71,10 @@ pub fn system(typed: &[Expr], xs: &[Expr]) -> Result<Solved, Why> {
             None => return Err(Why::Hard),
         }
     }
-    let mut out = through(list, &vs).ok_or(Why::Hard)?;
+    let mut out = match cramer(&list, &vs) {
+        Some(f) => f,
+        None => through(list, &vs).ok_or(Why::Hard)?,
+    };
     typed.iter().try_for_each(|e| super::solve::assumed(e, xs, &mut out.must)).ok_or(Why::Hard)?;
     // Put into everything that was typed
     let mut good: Vec<State> = vec![];
@@ -117,6 +120,68 @@ pub fn system(typed: &[Expr], xs: &[Expr]) -> Result<Solved, Why> {
         parts.push((all('∧', e).unwrap_or(Expr::Bool(true)), s.conds.clone()));
     }
     Ok(Solved { e: super::solve::together(parts, out.must, vec![]), k: None })
+}
+/// As many equations of the first degree as unknowns, with other letters in front of them: every unknown is a quotient of
+/// two determinants.
+fn cramer(list: &[Sum], vs: &[K]) -> Option<Found> {
+    let n = vs.len();
+    if list.len() != n || !(2..=4).contains(&n) {
+        return None;
+    }
+    let mut rows: Vec<Vec<Frac>> = vec![];
+    for p in list {
+        let mut row = vec![];
+        let mut left = p.clone();
+        for v in vs {
+            let mut a = Frac::int(0);
+            let mut without = Sum::zero();
+            for (e, c) in left.along(*v) {
+                match e {
+                    e if e.n == 0 => without = c,
+                    Power::ONE => a = Frac::sum(c),
+                    _ => return None,
+                }
+            }
+            left = without;
+            row.push(a);
+        }
+        row.push(Frac::sum(left.neg()));
+        if row.iter().any(|a| vs.iter().any(|v| depends(a, *v))) {
+            return None;
+        }
+        rows.push(row);
+    }
+    if rows.iter().all(|r| r[..n].iter().all(Frac::is_fixed)) {
+        return None;
+    }
+    fn det(rows: &[Vec<Frac>], columns: &[usize]) -> Option<Frac> {
+        let Some((first, rest)) = rows.split_first() else { return Some(Frac::int(1)) };
+        let mut out = Frac::int(0);
+        for (i, c) in columns.iter().enumerate() {
+            if first[*c].is_zero() {
+                continue;
+            }
+            let others: Vec<usize> = columns.iter().copied().filter(|d| d != c).collect();
+            let part = first[*c].mul(&det(rest, &others)?)?;
+            out = if i % 2 == 0 { out.add(&part)? } else { out.sub(&part)? };
+        }
+        Some(out)
+    }
+    let columns: Vec<usize> = (0..n).collect();
+    let d = det(&rows, &columns)?;
+    if vanishes(&d) {
+        return None;
+    }
+    let mut out = Found::default();
+    out.needs(&d)?;
+    let mut known = vec![];
+    for (i, v) in vs.iter().enumerate() {
+        let mut c = columns.clone();
+        c[i] = n;
+        known.push((*v, det(&rows, &c)?.div(&d)?));
+    }
+    out.list.push(State { eqs: vec![], known, conds: out.must.clone() });
+    Some(out)
 }
 /// All solutions. An unknown that is only in 2ˣ becomes another one, u = 2ˣ, and x comes from u afterwards.
 fn through(mut list: Vec<Sum>, vs: &[K]) -> Option<Found> {
@@ -443,9 +508,11 @@ fn go(mut s: State, vs: &[K], out: &mut Found, depth: u32) -> Option<()> {
         }
         return Some(());
     }
-    // y² = 25 − x²
-    if let [p] = &eqs[..] {
-        for &v in free.iter().rev() {
+    // y² = 25 − x², or x² = a beside other equations
+    if let Some(i) = (0..eqs.len()).find(|&i| eqs.len() == 1 || among(&eqs[i]).len() == 1) {
+        let p = &eqs[i];
+        let others: Vec<Sum> = eqs.iter().enumerate().filter(|e| e.0 != i).map(|e| e.1.clone()).collect();
+        for v in among(p).into_iter().rev() {
             let Some(list) = super::solve::formulas(p, v, None, 0) else { continue };
             // |x y| = −x is y = ±1 only where x is not 0. This is for x = 0:
             let mut zero: Vec<&Sum> = vec![];
@@ -455,13 +522,15 @@ fn go(mut s: State, vs: &[K], out: &mut Found, depth: u32) -> Option<()> {
                 }
             }
             for q in zero {
-                go(State { eqs: vec![p.clone(), q.clone()], ..s.clone() }, vs, out, depth + 1)?;
+                let mut eqs = others.clone();
+                eqs.extend([p.clone(), q.clone()]);
+                go(State { eqs, ..s.clone() }, vs, out, depth + 1)?;
             }
             for super::solve::Way { at: by, conds: more, .. } in list {
                 let mut conds = s.conds.clone();
                 generic(&more, vs, out)?;
                 conds.extend(more);
-                next(&s, &[], v, by, conds, out)?;
+                next(&s, &others, v, by, conds, out)?;
             }
             return Some(());
         }

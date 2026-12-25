@@ -387,13 +387,15 @@ fn write(e: &Expr, s: &dyn Scope) -> Part {
         Expr::Not(a) => Part::new(format!("¬{}", at(a, 6)), 5),
         Expr::Fn(Func::Abs, v) if v.len() == 1 => Part::new(format!("|{}|", all(&v[0])), 6),
         Expr::Fn(f @ (Func::Sqrt | Func::Cbrt | Func::Root), v)
-            if v.len() == 1 || matches!(v[..], [Expr::Num(n), _] if n.fract() == 0.0 && (4.0..100.0).contains(&n)) =>
+            if v.len() == 1 || matches!(v[..], [Expr::Num(n), _] if n.fract() == 0.0 && (2.0..100.0).contains(&n)) =>
         {
             let a = write(&v[v.len() - 1], s);
             let one = !a.minus && a.k == 6 && (a.t.chars().count() == 1 || a.v.is_some());
             let t = a.whole();
             // (√x)², because √x² can mean something else
             let sign = match (f, &v[0]) {
+                (Func::Root, Expr::Num(2.0)) => "√".to_string(),
+                (Func::Root, Expr::Num(3.0)) => "∛".to_string(),
                 (Func::Root, Expr::Num(n)) => show_num(*n).chars().filter_map(|c| c.to_digit(10)).map(|d| UP[d as usize]).chain(['√']).collect(),
                 (Func::Cbrt, _) => "∛".to_string(),
                 _ => "√".to_string(),

@@ -346,3 +346,5 @@ sinh(cosh(((x+x))^3)) ; -5 5 -5 5
 exp(sin(x)/x) ; -9 9 -1 3
 exp(1/x)*sin(x) ; -5 5 -4 4
 sin(x)*ln(x) ; -1 9 -4 4
+sqrt(sign(exp(x)-x*x)) ; -5 5 -2 2
+((log(sin(x))-(min(7, x)+floor(x))))^(-1) ; -5.24 5.88 -1 1

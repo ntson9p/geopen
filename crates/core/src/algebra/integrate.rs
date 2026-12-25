@@ -95,7 +95,7 @@ pub fn integral(u: &Frac, v: K, conds: &[Cond], depth: u32) -> Option<Frac> {
     if moving(u, v) == [v] {
         return rational(u, v, conds);
     }
-    let fine = |f: &Frac| fits(f, u, v);
+    let fine = |f: &Frac| fits(f, u, v, conds);
     // One term after the other
     if u.n.0.len() > 1 && depth < 5 {
         let whole = || u.n.0.iter().try_fold(Frac::int(0), |s, t| {
@@ -115,8 +115,28 @@ pub fn integral(u: &Frac, v: K, conds: &[Cond], depth: u32) -> Option<Frac> {
     all.take(3).min_by_key(|f| written(f, v, conds).first().map_or(usize::MAX, cost))
 }
 type Rule = fn(&Frac, K, &[Cond], u32) -> Option<Frac>;
-fn fits(f: &Frac, u: &Frac, v: K) -> bool {
-    derive(f, v).is_some_and(|d| same(&d, u))
+fn fits(f: &Frac, u: &Frac, v: K, conds: &[Cond]) -> bool {
+    let Some(d) = derive(f, v) else { return false };
+    let positive = conds.iter().any(|c| matches!(c, Cond::Pos(p) if !depends(&Frac::sum(p.clone()), v)));
+    same(&d, u) || positive && split_roots(&d, conds).zip(split_roots(u, conds)).is_some_and(|(d, u)| same(&d, &u))
+}
+/// √(a (a − x²)) = √a √(a − x²) for a > 0
+fn split_roots(u: &Frac, conds: &[Cond]) -> Option<Frac> {
+    u.map(&mut |k, e| {
+        let Kernel::Root(n, s) = &*kernel(k) else { return Frac::power_of(k, e) };
+        let (c, f) = factors(s)?;
+        let mut out = Frac::int(1);
+        let mut rest = Sum::rat(c);
+        for (f, p) in f {
+            if p.d == 1 && surely(&f, conds) == Sign::Pos {
+                out = out.mul(&root(*n, &Frac::sum(f), conds)?.pow(p.n.try_into().ok()?)?)?;
+            } else {
+                rest = rest.mul(&f.pow(p.n.try_into().ok()?)?)?;
+            }
+        }
+        out.mul(&root(*n, &Frac::sum(rest), conds)?)?.pow(e.n.try_into().ok()?)
+    })
+    .map(|u| super::simplify::no_sizes(&u, conds))
 }
 // ---- Quotients of polynomials ----
 
@@ -702,7 +722,7 @@ fn substitution(u: &Frac, v: K, conds: &[Cond], depth: u32) -> Option<Frac> {
                 let g = s.to(&q)?;
                 back(&integral(&g, yk, &s.rd.conds, depth + 1)?, yk, &w, conds)
             };
-            if let Some(f) = attempt(usize::MAX, one).filter(|f| fits(f, u, v)) {
+            if let Some(f) = attempt(usize::MAX, one).filter(|f| fits(f, u, v, conds)) {
                 found.push(f);
                 break;
             }
@@ -1030,7 +1050,127 @@ fn written(f: &Frac, v: K, conds: &[Cond]) -> Vec<Expr> {
 
 /// An antiderivative of an expression, without the constant
 pub fn antiderivative(e: &Expr, x: &Expr) -> Option<Expr> {
-    parted(e, x, super::solve::unknown(x)?, &[])
+    let v = super::solve::unknown(x)?;
+    plain_waves(e, x, v).or_else(|| parted(e, x, v, &[])).or_else(|| by_cases(e, x, v, &[]))
+}
+/// sin(2x) is written as 2 sin(x) cos(x) inside, and its antiderivative is sin²(x). But who writes sin(2x) wants −cos(2x)/2.
+fn plain_waves(e: &Expr, x: &Expr, v: K) -> Option<Expr> {
+    let mut terms: Vec<(Expr, bool)> = vec![];
+    let mut todo = vec![(e.clone(), false)];
+    while let Some((e, minus)) = todo.pop() {
+        match e {
+            Expr::Bin('+', a, b) => todo.extend([(*b, minus), (*a, minus)]),
+            Expr::Bin('-', a, b) => todo.extend([(*b, !minus), (*a, minus)]),
+            Expr::Neg(a) => todo.push((*a, !minus)),
+            e => terms.push((e, minus)),
+        }
+    }
+    // c · sin(n x + b)
+    let wave = |e: &Expr| -> Option<Expr> {
+        let (mut c, mut f) = (vec![], None);
+        let mut todo = vec![e];
+        while let Some(e) = todo.pop() {
+            match e {
+                Expr::Bin('*', a, b) => todo.extend([&**b, &**a]),
+                Expr::Fn(g @ (Func::Sin | Func::Cos), u) if f.is_none() => f = Some((*g, u[0].clone())),
+                e if !super::check::letters(e).contains(x) => c.push(e.clone()),
+                _ => return None,
+            }
+        }
+        let (g, u) = f?;
+        let (a, _) = linear(&Reader::default().read(&u)?, v)?;
+        if a.as_rat().is_none_or(|a| a.abs().is_one()) {
+            return None;
+        }
+        let k = c.iter().try_fold(Frac::int(1), |k, c| k.mul(&Reader::default().read(c)?))?.div(&a)?;
+        let (k, by) = if g == Func::Sin { (k.neg(), Func::Cos) } else { (k, Func::Sin) };
+        let minus = k.n.0.len() == 1 && k.n.0[0].1.sign() < 0;
+        let k = if minus { k.neg() } else { k };
+        let w = Expr::Fn(by, vec![u]);
+        let top = |t: &Sum| super::write::Writer(&[]).frac(&Frac::sum(t.clone()));
+        let scale = k.n.content().d;
+        let (n, d) = (k.n.scale(&Rat::whole(scale.clone())), k.d.scale(&Rat::whole(scale)));
+        let w = if n.is_one() { w } else { Expr::Bin('*', Box::new(top(&n)), Box::new(w)) };
+        let w = if d.is_one() { w } else { Expr::Bin('/', Box::new(w), Box::new(top(&d))) };
+        Some(if minus { super::write::neg(w) } else { w })
+    };
+    if !terms.iter().any(|t| wave(&t.0).is_some()) {
+        return None;
+    }
+    let mut out: Option<Expr> = None;
+    for (t, minus) in &terms {
+        let f = match wave(t) {
+            Some(f) => f,
+            None => smooth(t, x, v, &[]).filter(|f| !matches!(f, Expr::Cmd(..)))?,
+        };
+        let f = if *minus { super::write::neg(f) } else { f };
+        out = Some(match out {
+            Some(o) => super::write::sum_of(o, f),
+            None => f,
+        });
+    }
+    let out = out?;
+    let mut r = Reader::default();
+    let u = r.read(e)?;
+    if !fits(&Reader::default().read(&out)?, &u, v, &r.conds) {
+        return None;
+    }
+    everywhere(&out, &r.conds, &[], v)
+}
+/// 1/(x² + a) has another antiderivative for a > 0 than for a < 0.
+fn by_cases(e: &Expr, x: &Expr, v: K, known: &[Cond]) -> Option<Expr> {
+    if known.len() > 1 || matches!(e, Expr::Cmd(..)) || super::check::letters(e).iter().all(|l| l == x) {
+        return None;
+    }
+    let mut r = Reader { conds: known.to_vec(), nowhere: false };
+    let u = r.read(e)?;
+    let mut list: Vec<Sum> = vec![];
+    let mut add = |f: &Frac| {
+        if let Some([c, b, a]) = coefficients(f, v).as_deref()
+            && let Some(d) = a.mul(c).and_then(|d| d.scale(&Rat::int(4)).sub(&b.pow(2)?))
+        {
+            for s in [&d, a] {
+                if let Some(s) = s.n.mul(&s.d).map(|s| s.scale(&s.content().abs().inv())) && !s.is_fixed() && surely(&s, &r.conds) == Sign::Unknown && !list.contains(&s) {
+                    list.push(s);
+                }
+            }
+        }
+    };
+    factors(&u.d)?.1.iter().for_each(|f| add(&Frac::sum(f.0.clone())));
+    for k in moving(&u, v) {
+        if let Kernel::Root(2, s) = &*kernel(k) {
+            add(&Frac::sum(s.clone()));
+        }
+    }
+    for s in list {
+        let side = |s: Sum| -> Option<Vec<Expr>> {
+            let c = Cond::Pos(s);
+            let known = [known, std::slice::from_ref(&c)].concat();
+            let f = attempt(1_500_000, || smooth(e, x, v, &known)).or_else(|| by_cases(e, x, v, &known))?;
+            let c = super::simplify::all('∧', super::solve::said(vec![c], &[]))?;
+            Some(match f {
+                Expr::Cmd(Op::If, _, p) => p.chunks(2).map(|p| if let [d, f] = p { Some([Expr::Bin('∧', Box::new(c.clone()), Box::new(d.clone())), f.clone()]) } else { None }).collect::<Option<Vec<_>>>()?.concat(),
+                f => vec![c, f],
+            })
+        };
+        // √(a − x²) has values for a > 0 only.
+        let dead = |s: Sum| {
+            let mut r = Reader { conds: [known, &[Cond::Pos(s)]].concat(), nowhere: false };
+            r.read(e).is_none() && r.nowhere
+        };
+        for s in [s.clone(), s.neg()] {
+            if dead(s.neg()) {
+                return Some(Expr::Cmd(Op::If, crate::ops::Kind::Num, side(s)?));
+            }
+        }
+        if let (Some(a), Some(b)) = (side(s.clone()), side(s.neg())) {
+            if a.len() == 2 && b.len() == 2 && a[1] == b[1] {
+                return Some(only(super::simplify::all('∧', super::solve::said(vec![Cond::NonZero(s)], &[])), a[1].clone()));
+            }
+            return Some(Expr::Cmd(Op::If, crate::ops::Kind::Num, [a, b].concat()));
+        }
+    }
+    None
 }
 /// The same for a function in pieces, if these conditions are known
 fn parted(e: &Expr, x: &Expr, v: K, known: &[Cond]) -> Option<Expr> {
@@ -1176,11 +1316,29 @@ fn smooth(e: &Expr, x: &Expr, v: K, known: &[Cond]) -> Option<Expr> {
     let u = r.read(e)?;
     let u = super::simplify::no_sizes(&u, &r.conds);
     let mut tries = vec![u.clone()];
+    // xᵃ · xᵇ = xᵃ⁺ᵇ
+    let mut one = None;
+    if let ([(m, c)], [(n, d)]) = (&u.n.0[..], &u.d.0[..]) {
+        let (mut up, mut rest, mut many) = (Frac::int(0), Frac::rat(c.div(d)), 0);
+        for (k, p) in m.iter().copied().chain(n.iter().map(|(k, p)| (*k, Power { n: -p.n, d: p.d }))) {
+            match &*kernel(k) {
+                Kernel::Exp(w) if has(k, v) => {
+                    up = up.add(&w.scale(&p.rat()))?;
+                    many += 1;
+                }
+                _ => rest = rest.mul(&Frac::power_of(k, p)?)?,
+            }
+        }
+        if many > 1 {
+            one = Some(rest.mul(&exp(&up, &r.conds)?)?);
+            tries.splice(0..0, one.clone());
+        }
+    }
     let other = |f: Option<Frac>, tries: &mut Vec<Frac>| if let Some(f) = f && !tries.contains(&f) { tries.push(f) };
     other(attempt(300_000, || super::deep::deep(&u, &r.conds)), &mut tries);
     other(attempt(300_000, || super::simplify::no_roots_below(&u)), &mut tries);
     for w in tries {
-        let Some(mut f) = attempt(1_500_000, || integral(&w, v, &r.conds, 0)).filter(|f| fits(f, &u, v)) else { continue };
+        let Some(mut f) = attempt(1_500_000, || integral(&w, v, &r.conds, 0)).filter(|f| fits(f, if one.as_ref() == Some(&w) { &w } else { &u }, v, &r.conds)) else { continue };
         // Any constant can be added, so none is.
         if !depends(&Frac::sum(f.d.clone()), v) {
             let g = Frac::new(Sum(f.n.0.iter().filter(|t| t.0.iter().any(|p| has(p.0, v))).cloned().collect()), f.d.clone())?;
@@ -1218,18 +1376,30 @@ fn without_constant(e: &Expr, x: &Expr) -> Expr {
 /// Only a formula with a value wherever the function has one counts. What it says about other letters is kept: a ≠ 0.
 /// And where the function has no value on a whole part of the axis, like √x² for x < 0, this is said as well.
 fn everywhere(f: &Expr, conds: &[Cond], known: &[Cond], v: K) -> Option<Expr> {
-    let mut r = Reader::default();
+    let mut r = Reader { conds: known.to_vec(), nowhere: false };
     r.read(f)?;
     let own = r.conds.clone();
     let on = |c: &Cond| match c {
         Cond::NonZero(s) | Cond::NonNeg(s) | Cond::Pos(s) => depends(&Frac::sum(s.clone()), v),
         Cond::Power(a, b) => depends(a, v) || depends(b, v),
     };
-    let (mine, others): (Vec<Cond>, Vec<Cond>) = r.conds.into_iter().partition(on);
+    let (mut mine, others): (Vec<Cond>, Vec<Cond>) = r.conds.into_iter().partition(on);
+    // a x − √−a is not 0 where a x² + 1 is not.
+    let whole = Reader { conds: conds.to_vec(), nowhere: false };
+    mine.retain(|c| !matches!(c, Cond::NonZero(p) if without_root(p).is_some_and(|q| whole.known(&q).is_some())));
     if !mine.is_empty() {
         super::simplify::covers(&mine, conds)?;
     }
-    let mut more: Vec<Expr> = others.iter().filter(|c| !conds.contains(c)).map(super::simplify::cond).collect();
+    let clear = |c: &Cond| match c {
+        // a ≠ 1 for 1 − a² > 0
+        Cond::NonZero(p) => {
+            matches!(surely(p, conds), Sign::Pos | Sign::Neg) || conds.iter().any(|c| matches!(c, Cond::Pos(q) | Cond::NonZero(q) if q.div_exact(p).is_some()))
+        }
+        Cond::NonNeg(p) => surely(p, conds).at_least_0(),
+        Cond::Pos(p) => surely(p, conds) == Sign::Pos,
+        _ => false,
+    };
+    let mut more: Vec<Expr> = others.iter().filter(|c| !conds.contains(c) && !clear(c)).map(super::simplify::cond).collect();
     let said = |c: &Cond| known.contains(c) || own.iter().any(|d| super::simplify::follows(c, d));
     // The edges do not matter: 2√x for 1/√x.
     let edge = |c: &Cond| match c {

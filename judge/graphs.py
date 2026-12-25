@@ -184,6 +184,23 @@ def beside(g, q):
     y = g(place(q))
     return "?" if y is UNKNOWN else value(y), out
 
+def creeps(g, x, y):
+    """Beside the end of the domain near x, 1 / (ln(sin(x)) + 7) gets to 0 more slowly than can be seen with a few digits."""
+    ctx.prec = 1200
+    try:
+        d = 1e-10 * (1 + abs(x))
+        for s in (-1, 1):
+            some, void = arb(x + s * d), arb(x - s * d)
+            if value(g(some)) is None or value(g(void)) is not None: continue
+            for _ in range(1150):
+                m = arb(((some + void) / 2).mid())
+                if value(g(m)) is None: void = m
+                else: some = m
+            v = [value(g(void + s * arb(10) ** -k)) for k in (20, 80, 300)]
+            if None not in v and abs(v[2] - y) < .5 * abs(v[1] - y) < .25 * abs(v[0] - y): return True
+        return False
+    finally: ctx.prec = 256
+
 def check_marks(c, sx, sy):
     X0, X1, Y0, Y1 = c["view"]
     g, bad = ev(c["f"]), []
@@ -202,7 +219,7 @@ def check_marks(c, sx, sy):
             # The same for sign(x^2 - 2)^2: whether the sign is 0 there cannot be seen from nearby.
             # Or for ceil((ln(x) - 1)^2) at e, and for a single point like that of (sqrt(sin(x)) x)^(1/3) at -pi.
             if not open_ and (any(w in c["f"] for w in ("sign", "ceil", "floor", "round")) or v == [[None] * 3] * 2) and g(arb(x, 1e-15 * (1 + abs(x)))) is UNKNOWN: continue
-            if not (any(map(on, v)) or not open_ and (close(value(g(arb(x))), y, 2) or "sign" in c["f"] and step())): bad.append(("wrong", x, y, open_))
+            if not (any(map(on, v)) or creeps(g, x, y) or not open_ and (close(value(g(arb(x))), y, 2) or "sign" in c["f"] and step())): bad.append(("wrong", x, y, open_))
             continue
         here, lim = sides(g, q)
         if here == "?" or "?" in lim: continue

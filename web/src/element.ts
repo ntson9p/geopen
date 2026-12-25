@@ -680,12 +680,10 @@ export class GeoPen extends Base {
   #error(s: string): GeoPenError {
     const i = s.indexOf("|");
     const key = s.slice(0, i);
-    let d = s.slice(i + 1);
+    let [d = "", example] = s.slice(i + 1).split("\u001f");
     // The kernel names kinds of objects in English.
     if (["type", "arguments", "condition"].includes(key)) d = d.replace(/\b[a-z]+\b/g, (k) => (this.#t("k." + k) === "k." + k ? k : this.#t("k." + k).toLowerCase()));
-    // The unknown of an equation is most likely the last letter.
-    const w = d.match(/(?<![\p{L}\d])\p{L}(?![\p{L}(])/gu)?.at(-1) ?? "x";
-    return new GeoPenError(key, d, this.#t("e." + key, { d, e: d.replace(/\)$/, ", -5, 5)"), w: d.replace(/\)$/, `, ${w})`), i: d.replace(/\)$/, ", 0, 1)") }));
+    return new GeoPenError(key, d, this.#t("e." + key, { d }) + (example ? this.#t(`e.${key}+`, { e: example }) : ""));
   }
 
   // ------------------------------------------------------------------ drawing
@@ -1748,8 +1746,9 @@ export class GeoPen extends Base {
       card.replaceChildren();
       return;
     }
-    const chosen = this.#state!.selected;
-    const list = chosen.flatMap((i) => this.#nameOf(i) ?? []);
+    // A formula with letters has no place in the drawing.
+    const list = this.#state!.selected.flatMap((i) => this.#nameOf(i) ?? []).filter((o) => o.kind !== "formula");
+    const chosen = list.map((o) => o.id);
     const key = JSON.stringify([this.#lang, list.map((o) => [o.id, o.name, o.color, o.fill, o.width, o.size, o.dash, o.label, o.caption, o.fixed, o.ticks, o.trace, o.range, o.when])]);
     card.hidden = false;
     card.style.right = "8px";
@@ -1948,7 +1947,7 @@ export class GeoPen extends Base {
         f.name, h("small", {}, ` (${f.args.split(",").map((a) => this.#argName(a)).join(", ")})`))));
   }
   #argName(a: string): string {
-    const k: Record<string, string> = { P: "point", L: "line", S: "segment", V: "vector", Pl: "plane", F: "plane", C: "circle", G: "polygon", Sphere: "sphere", Solid: "solid", N: "number", B: "boolean", Path: "line", Fx: "function", Fn: "function", X: "" };
+    const k: Record<string, string> = { P: "point", L: "line", S: "segment", V: "vector", Pl: "plane", F: "plane", C: "circle", G: "polygon", Sphere: "sphere", Solid: "solid", N: "number", B: "boolean", Path: "line", Fx: "function", Fn: "function", Formula: "formula", Equation: "equation", X: "" };
     return a in k ? (k[a] ? this.#t("k." + k[a]).toLowerCase() : "…") : a;
   }
   #complete(name: string, word: string): void {

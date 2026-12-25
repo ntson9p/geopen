@@ -355,8 +355,32 @@ pub fn sine(u: &Frac, cos: bool) -> Option<Frac> {
         2 => (Func::Sin, true),
         _ => (Func::Cos, true),
     };
-    let v = func(f, v);
+    let v = match of_arc(f, &v) {
+        Some(w) => w?,
+        None => func(f, v),
+    };
     Some(if minus { v.neg() } else { v })
+}
+
+/// sin(arcsin(x)) = x, cos(arcsin(x)) = √(1 − x²), cos(arctan(x)) = 1/√(1 + x²)
+fn of_arc(f: Func, u: &Frac) -> Option<Option<Frac>> {
+    let ([(m, c)], true) = (&u.n.0[..], u.d.is_one()) else { return None };
+    let [(k, Power::ONE)] = m[..] else { return None };
+    let Kernel::Fn(arc @ (Func::Asin | Func::Acos | Func::Atan), z) = &*kernel(k) else { return None };
+    if !c.is_one() {
+        return None;
+    }
+    let z = z[0].clone();
+    let other = |plus: bool| {
+        let z = z.mul(&z)?;
+        root(2, &Frac::int(1).add(&if plus { z } else { z.neg() })?, &[])
+    };
+    Some(match (arc, f) {
+        (Func::Asin, Func::Sin) | (Func::Acos, Func::Cos) => Some(z),
+        (Func::Atan, Func::Sin) => other(true).and_then(|r| z.div(&r)),
+        (Func::Atan, _) => other(true).and_then(|r| Frac::int(1).div(&r)),
+        _ => other(false),
+    })
 }
 
 /// Angles with short sines (or tangents), as parts of π
@@ -538,7 +562,9 @@ fn plain_root(n: u32, u: &Frac, conds: &[Cond]) -> Option<Frac> {
             continue;
         }
         let left = whole(&rest)?.scale(&Rat::int(c.sign().into()));
-        let safe = !even || k % i64::from(n) > 0 || matches!(surely(&f, conds), Sign::Pos | Sign::Neg) || surely(&left, conds).at_least_0() || fits_at(&f, &left);
+        // √(1 − x²/a²) is √(a² − x²)/|a|, because a is not 0.
+        let known = conds.iter().any(|c| matches!(c, Cond::NonZero(q) if q.primitive() == f.primitive())) || !u.d.is_fixed() && u.d.div_exact(&f).is_some();
+        let safe = !even || known || k % i64::from(n) > 0 || matches!(surely(&f, conds), Sign::Pos | Sign::Neg) || surely(&left, conds).at_least_0() || fits_at(&f, &left);
         if !safe {
             continue;
         }
@@ -593,6 +619,16 @@ pub struct Reader {
     pub nowhere: bool,
 }
 
+/// a² − b²s for a + b√s. If this is not 0, a + b√s is not 0 either.
+pub fn without_root(f: &Sum) -> Option<Sum> {
+    let ks: Vec<K> = f.kernels().into_iter().filter(|k| matches!(&*kernel(*k), Kernel::Root(2, _))).collect();
+    let [k] = ks[..] else { return None };
+    let Kernel::Root(_, s) = &*kernel(k) else { return None };
+    match &f.along(k)[..] {
+        [(z, a), (Power::ONE, b)] if z.n == 0 => Some(a.pow(2)?.sub(&b.pow(2)?.mul(s)?)),
+        _ => None,
+    }
+}
 /// What stands between the bars of |s|
 fn size_of(f: &Sum) -> Option<Sum> {
     match &f.0[..] {
@@ -623,6 +659,16 @@ impl Reader {
             self.conds.push(c);
         }
     }
+    /// Is it surely not 0, with what is known?
+    pub fn known(&self, s: &Sum) -> Option<()> {
+        if s.is_zero() {
+            return None;
+        }
+        factors(s)?.1.iter().all(|(f, _)| {
+            let same = |p: &Sum| p.primitive() == f.primitive();
+            matches!(surely(f, &self.conds), Sign::Pos | Sign::Neg) || self.conds.iter().any(|c| matches!(c, Cond::NonZero(p) | Cond::Pos(p) if same(p)))
+        }).then_some(())
+    }
     /// The formula must not be 0.
     pub fn nonzero(&mut self, u: &Frac) -> Option<()> {
         if u.is_fixed() {
@@ -632,11 +678,22 @@ impl Reader {
             return self.gone();
         }
         for (f, _) in factors(&u.n)?.1 {
+            // a + √(a² − b²) = 0 needs b² = 0.
+            if without_root(&f).is_some_and(|d| self.known(&d).is_some()) {
+                continue;
+            }
             // |x| ≠ 0 is x ≠ 0.
             if let Some(s) = size_of(&f) {
                 self.nonzero(&Frac::sum(s))?;
             } else if let Some(b) = base_of(&f) {
                 self.positive(&b)?;
+            } else if let [(m, _)] = &f.0[..]
+                && let [(k, _)] = m[..]
+                && let Kernel::Root(_, s) = &*kernel(k)
+                && !s.is_fixed()
+            {
+                // √a ≠ 0 is a ≠ 0.
+                self.nonzero(&Frac::sum(s.clone()))?;
             } else if !f.is_fixed() && !matches!(surely(&f, &self.conds), Sign::Pos | Sign::Neg) {
                 self.add(Cond::NonZero(f));
             }
@@ -656,6 +713,7 @@ impl Reader {
         // x³ ≥ 0 is x ≥ 0, and x²(x − 1) > 0 is x − 1 > 0 and x ≠ 0.
         let (c, f) = factors(&s)?;
         let mut out = Sum::rat(Rat::int(c.sign().into()));
+        let mut even = vec![];
         for (f, e) in f {
             if let Some(s) = size_of(&f) {
                 if strict {
@@ -697,6 +755,12 @@ impl Reader {
             } else if strict {
                 self.nonzero(&Frac::sum(f))?;
             } else if !self.conds.contains(&Cond::NonZero(f.clone())) {
+                even.push(f);
+            }
+        }
+        // (a − b)² ≥ 0 says nothing, but a²(a − 1) ≥ 0 is right for a = 0, too.
+        if out.as_rat().is_none_or(|r| r.sign() < 0) {
+            for f in even {
                 out = out.mul(&f)?.mul(&f)?;
             }
         }

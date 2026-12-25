@@ -259,7 +259,8 @@ pub fn commands() -> Vec<String> {
         })
         .collect();
     v.push("Polygon(P,P,P,…)".into());
-    v.extend(ops::ALGEBRA.iter().map(|a| format!("{}(…)", a.0)));
+    v.extend(ops::ALGEBRA.iter().map(|a| format!("{}({})", a.0, if a.0 == "Solve" { "Equation" } else { "Formula" })));
+    v.extend(["Derivative(Formula,N)", "Solve(Equation,N,N)", "Solve(Equation,Equation)"].map(String::from));
     v
 }
 

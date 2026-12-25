@@ -919,7 +919,7 @@ mod tests {
         for l in src.split("; ") {
             match d.define(l) {
                 Ok(ids) => last = ids,
-                Err(e) => return format!("{} {}", e.key, if src.contains("; ") { "" } else { &e.detail }).trim().into(),
+                Err(e) => return format!("{} {}", e.key, if src.contains("; ") { "" } else { e.detail.split('\u{1f}').next().unwrap() }).trim().into(),
             }
         }
         let n = |v: f64| {

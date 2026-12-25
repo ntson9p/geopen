@@ -65,6 +65,15 @@ pub fn cond(c: &Cond) -> Expr {
         {
             compared(&d.n, '≠')
         }
+        // ln(a) ≠ ln(b)
+        Cond::NonZero(p) if let [(m, c), (n, d)] = &p.0[..]
+            && c.add(d).is_zero()
+            && let ([(j, Power::ONE)], [(k, Power::ONE)]) = (&m[..], &n[..])
+            && let (Kernel::Fn(Func::Ln, u), Kernel::Fn(Func::Ln, w)) = (&*kernel(*j), &*kernel(*k))
+            && let Some(d) = u[0].sub(&w[0]) =>
+        {
+            compared(&d.n, '≠')
+        }
         Cond::NonZero(p) => compared(p, '≠'),
         Cond::NonNeg(p) => compared(p, '≥'),
         Cond::Pos(p) => compared(p, '>'),
@@ -255,13 +264,26 @@ pub fn covers(have: &[Cond], wanted: &[Cond]) -> Option<()> {
     {
         return a.with(&b, |a, b| a && !b)?.is_empty().then_some(());
     }
-    have.iter().all(|c| wanted.iter().any(|d| follows(c, d))).then_some(())
+    have.iter().all(|c| implied(c, wanted)).then_some(())
+}
+/// Does c hold wherever all of the others hold? a − b is not 0 if √a + √b and √a − √b are not.
+fn implied(c: &Cond, wanted: &[Cond]) -> bool {
+    wanted.iter().any(|d| follows(c, d)) || matches!(c, Cond::NonZero(p) if halves(p, wanted).is_some())
+}
+/// Two of the conditions whose product this is
+fn halves(p: &Sum, wanted: &[Cond]) -> Option<(usize, usize)> {
+    let p = p.primitive();
+    let get = |i: usize| if let Cond::NonZero(q) | Cond::Pos(q) = &wanted[i] { Some(q) } else { None };
+    (0..wanted.len()).flat_map(|i| (i..wanted.len()).map(move |j| (i, j))).find(|&(i, j)| {
+        get(i).zip(get(j)).and_then(|(a, b)| a.mul(b)).is_some_and(|q| q.primitive() == p)
+    })
 }
 /// Does c hold wherever d holds?
 pub fn follows(c: &Cond, d: &Cond) -> bool {
     let product = |u: &Frac| u.n.mul(&u.d);
     match (c, d) {
-        (Cond::NonZero(a), Cond::NonZero(b) | Cond::Pos(b)) => a.primitive() == b.primitive(),
+        // x − √a is not 0 where x² − a is not.
+        (Cond::NonZero(a), Cond::NonZero(b) | Cond::Pos(b)) => a.primitive() == b.primitive() || without_root(a).is_some_and(|a| a.primitive() == b.primitive()),
         (Cond::NonNeg(a), Cond::Pos(b)) => a == b,
         // |ax + b| > 0
         (Cond::Pos(a), Cond::NonZero(b)) => match &a.primitive().0[..] {
@@ -317,11 +339,36 @@ pub fn missing(e: &Expr, wanted: &[Cond], inner: Option<K>) -> Option<Option<Exp
         (Cond::Power(u, _), Some(v)) if super::zeros::depends(u, v) => Cond::Pos(product(u)?),
         (c, _) => c.clone(),
     })).collect::<Option<_>>()?;
-    if inner.is_none() && !have.iter().all(|c| wanted.iter().any(|d| follows(c, d))) {
-        return None;
+    if inner.is_none() && !have.iter().all(|c| implied(c, &wanted)) {
+        // aᵐ · aⁿ = aᵐ⁺ⁿ is said for a > 0 only. What is with 0 depends on m and n.
+        let above: Vec<Cond> = wanted.iter().map(|c| if let Cond::Power(u, _) = c { product(u).map(Cond::Pos) } else { Some(c.clone()) }).collect::<Option<_>>()?;
+        let fine = have.iter().all(|c| implied(c, &above) || matches!(c, Cond::Power(u, _) if product(u).is_some_and(|p| above.contains(&Cond::Pos(p)))));
+        if !fine {
+            return None;
+        }
+        return Some(all('∧', plainly(above.iter().filter(|c| matches!(c, Cond::Pos(_)) || !have.iter().any(|d| follows(c, d))))?));
     }
-    let list: Vec<Expr> = wanted.iter().filter(|c| !have.iter().any(|d| follows(c, d))).map(cond).collect();
-    Some(all('∧', list))
+    // Both factors are not 0 where their product is not.
+    let whole: Vec<(usize, usize)> = have.iter().filter_map(|c| if let Cond::NonZero(p) = c { halves(p, &wanted) } else { None }).collect();
+    let said = |i: usize| whole.iter().any(|w| w.0 == i || w.1 == i) && matches!(wanted[i], Cond::NonZero(_));
+    let list = wanted.iter().enumerate().filter(|(i, c)| !said(*i) && !have.iter().any(|d| follows(c, d))).map(|p| p.1);
+    Some(all('∧', plainly(list)?))
+}
+/// Conditions as they are written: a > 0 for aⁿ, and nothing twice
+fn plainly<'a>(list: impl Iterator<Item = &'a Cond>) -> Option<Vec<Expr>> {
+    let list: Vec<Cond> = list.map(|c| if let Cond::Power(u, _) = c { u.n.mul(&u.d).map(Cond::Pos) } else { Some(c.clone()) }).collect::<Option<_>>()?;
+    let mut out: Vec<Expr> = vec![];
+    for (i, c) in list.iter().enumerate() {
+        let again = list.iter().enumerate().any(|(j, d)| (follows(c, d) && !(i < j && follows(d, c))) && i != j);
+        // aᵐ > 0 for a > 0
+        let others: Vec<Cond> = list.iter().filter(|d| *d != c).cloned().collect();
+        let clear = matches!(c, Cond::Pos(p) if surely(p, &others) == Sign::Pos);
+        let e = cond(c);
+        if !again && !clear && !out.contains(&e) {
+            out.push(e);
+        }
+    }
+    Some(out)
 }
 
 /// Products of sines and cosines as sums of them: 2 sin(x) cos(x) = sin(2x)
@@ -375,8 +422,25 @@ pub fn multiples(u: &Frac) -> Option<Frac> {
 }
 /// Logarithms of numbers as one: 2 ln(2) + ln(3) = ln(12)
 fn one_log(u: &Frac) -> Option<Frac> {
-    if !u.d.as_rat()?.is_one() {
-        return None;
+    if !u.d.as_rat().is_some_and(|d| d.is_one()) {
+        // ln(10)/ln(2) for (ln(2) + ln(5))/ln(2)
+        let part = |s: &Sum| one_log(&Frac::sum(s.clone()));
+        let (n, d) = (part(&u.n), part(&u.d));
+        if n.is_none() && d.is_none() {
+            return None;
+        }
+        // −ln(1/2) is ln(2).
+        let upright = |u: Frac| -> Option<Frac> {
+            if let [(m, c)] = &u.n.0[..]
+                && let [(k, Power::ONE)] = m[..]
+                && let Kernel::Fn(Func::Ln, a) = &*kernel(k)
+                && let Some(r) = a[0].as_rat().filter(|r| r.sign() > 0 && *r < Rat::ONE)
+            {
+                return Frac::of(Kernel::Fn(Func::Ln, vec![Frac::rat(r.inv())])).scale(&c.neg()).div(&Frac::sum(u.d.clone()));
+            }
+            Some(u)
+        };
+        return upright(n.unwrap_or(Frac::sum(u.n.clone())))?.div(&upright(d.unwrap_or(Frac::sum(u.d.clone())))?);
     }
     let mut rest = Sum::zero();
     let mut list: Vec<(Rat, Frac)> = vec![];
@@ -568,6 +632,8 @@ fn one(e: &Expr, way: Way) -> Option<Expr> {
     let w = Writer(&r.conds);
     let w2 = match way {
         Way::Factor if let Some(n) = u.as_rat() => prime_factors(&n)?,
+        // (a + b)/c = a/c + b/c, but (1 + √5)/2
+        Way::Expand if let [_] = u.d.0[..] && u.n.0.len() > 1 && !u.d.is_fixed() => w.expanded(&u).into_iter().next()?,
         Way::Expand => shortest(w.expanded(&u))?,
         Way::Factor if u.is_fixed() => w.frac(&u),
         Way::Factor => w.factored(&u, true)?,

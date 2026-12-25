@@ -63,7 +63,7 @@ fn constructions() {
     let old = std::fs::read_to_string(path).unwrap();
     let mut out = String::new();
     let mut d = Doc::new();
-    let error = |e: geopen_core::expr::Error| format!("error {} {}", e.key, e.detail);
+    let error = |e: geopen_core::expr::Error| format!("error {} {}", e.key, e.detail.replace('\u{1f}', ", as in "));
     for l in old.lines().filter(|l| !l.starts_with(' ')) {
         let before: Vec<_> = d.iter().map(|(n, _)| n.id).collect();
         let named = |d: &Doc, n: &str| d.find(n).unwrap_or_else(|| panic!("{l}: no {n}"));
@@ -150,6 +150,57 @@ fn it_is_said_why_there_is_no_answer() {
     // Nothing is wrong with a formula that has no value.
     run(&mut d, "s = Simplify(1/0)");
     assert_eq!(value(&d, "s"), "?");
+}
+
+/// The command that is proposed in a message has to work, or none is proposed.
+#[test]
+fn a_message_proposes_what_works() {
+    let example = |d: &mut Doc, src: &str| d.define_with_sliders(src, None).unwrap_err().detail.split_once('\u{1f}').map(|e| e.1.to_string());
+    let mut d = doc(&["f(x) = sin(x)", "g(x) = cos(x)"]);
+    for (src, want) in [
+        ("Derivative(b t^3, 2)", "Derivative(b t^3, t, 2)"),
+        ("Derivative(b t^3)", "Derivative(b t^3, t)"),
+        ("S = Solve(m a = 3)", "Solve(m * a = 3, a)"),
+        ("Solve(x sin(x) = 1) ", "Solve(x sin(x) = 1, -5, 5)"),
+        ("Integral(1/ln(x))", "Integral(1/ln(x), 2, 3)"),
+        ("Integral(sin(x)/x)", "Integral(sin(x)/x, 0, 1)"),
+        ("Root(f)", "Root(f, -5, 5)"),
+        ("Intersect(f, g)", "Intersect(f, g, -5, 5)"),
+        ("Solve(1/x > a, x)", ""),
+        ("Solve(p x^5 + x = 1, x)", ""),
+        ("Integral(sin(b^2 x^2), x)", ""),
+    ] {
+        assert_eq!(example(&mut d, src).unwrap_or_default(), want, "{src}");
+        if !want.is_empty() {
+            assert!(doc(&["f(x) = sin(x)", "g(x) = cos(x)"]).define_with_sliders(want, None).is_ok(), "{want}");
+        }
+    }
+}
+
+/// A number behind a letter or a bracket is multiplied, but 10 000 is no product.
+#[test]
+fn products_with_blanks() {
+    let mut d = doc(&["A = Simplify(3x 4)", "B = Expand((x + 1) 2)", "C = Simplify(a 2^t)", "c = 5 (2) 3"]);
+    assert_eq!([value(&d, "A"), value(&d, "B"), value(&d, "C"), value(&d, "c")], ["12x", "2x + 2", "a·2^t", "30"]);
+    for src in ["10 000", "Simplify(3 4)", "x + 1 2", "2^3 4"] {
+        assert_eq!(key(&mut d, src), "syntax", "{src}");
+    }
+}
+
+/// Many formulas beside each other are calculated once only.
+#[test]
+fn many_answers_are_kept() {
+    let mut d = Doc::new();
+    for i in 0..150 {
+        run(&mut d, &format!("n_{i} = Simplify(sqrt({}) + sqrt({}) + sin(pi/{}))", i + 2, 2 * i + 4, i + 3));
+    }
+    let all = |d: &Doc| d.iter().map(|(n, _)| d.exact_text(n.id)).collect::<Vec<_>>();
+    let first = all(&d);
+    let t = std::time::Instant::now();
+    for _ in 0..10 {
+        assert_eq!(all(&d), first);
+    }
+    assert!(t.elapsed().as_millis() < 1500, "{:?}", t.elapsed());
 }
 
 #[test]

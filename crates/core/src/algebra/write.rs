@@ -131,6 +131,8 @@ pub fn cost(e: &Expr) -> usize {
         Expr::Fn(Func::Sqrt | Func::Cbrt | Func::Abs, v) => 1 + v.iter().map(inner).sum::<usize>(),
         // cos(π/12) has a value with roots.
         Expr::Fn(Func::Sin | Func::Cos | Func::Tan, v) if !v[0].has_vars() && !has_letters(&v[0]) => 12 + cost(&v[0]),
+        // cos(arctan(x)) = 1/√(x² + 1)
+        Expr::Fn(Func::Sin | Func::Cos | Func::Tan, v) if matches!(&v[0], Expr::Fn(Func::Asin | Func::Acos | Func::Atan, _)) => 12 + cost(&v[0]),
         Expr::Fn(_, v) | Expr::Tuple(v) | Expr::Cmd(_, _, v) => 2 + v.iter().map(cost).sum::<usize>(),
         Expr::Bool(_) => 1,
         Expr::Not(a) | Expr::Lambda(a) | Expr::Call(_, _, a) => 1 + cost(a),
@@ -242,6 +244,8 @@ impl Writer<'_> {
         let half = odd && !u.is_fixed() && surely(u, self.0).at_least_0() && !surely(u, &[]).at_least_0();
         match n {
             2 => up(Expr::Fn(Func::Sqrt, vec![e])),
+            // ⁴√5
+            _ if !odd && u.as_rat().is_some() => up(Expr::Fn(Func::Root, vec![Expr::Num(n as f64), e])),
             _ if half || !odd => Expr::Bin('^', bx(e), bx(rat(&Rat::frac(p, n)))),
             3 => up(Expr::Fn(Func::Cbrt, vec![e])),
             _ => up(Expr::Fn(Func::Root, vec![Expr::Num(n as f64), e])),
@@ -370,6 +374,25 @@ impl Writer<'_> {
             m[i] = (number_of(Kernel::Abs(Sum::kernel(tan))), Power { n: e.n.abs(), d: e.d });
             m.remove(j);
         }
+        // √x · x^(1/3) = x^(5/6)
+        while let Some((i, j, k, e)) = m.iter().enumerate().find_map(|(i, p)| {
+            let Kernel::Root(n, s) = &*kernel(p.0) else { return None };
+            let [(q, c)] = &s.0[..] else { return None };
+            if q.len() != 1 || q[0].1 != Power::ONE || !c.is_one() || !surely(s, self.0).at_least_0() {
+                return None;
+            }
+            let (j, l) = m.iter().enumerate().skip(i + 1).find_map(|(j, r)| if let Kernel::Root(l, t) = &*kernel(r.0) && t == s { Some((j, *l)) } else { None })?;
+            Some((i, j, q[0].0, Power::new(p.1.n * i64::from(l) + m[j].1.n * i64::from(*n), i64::from(*n) * i64::from(l))?))
+        }) {
+            m.remove(j);
+            m.remove(i);
+            match m.iter_mut().find(|p| p.0 == k) {
+                Some(p) => p.1 = p.1.add(e).unwrap_or(p.1),
+                None if e.d == 2 => m.push((number_of(Kernel::Root(2, Sum::kernel(k))), Power::int(e.n))),
+                None => m.push((k, e)),
+            }
+            m.retain(|p| p.1.n != 0);
+        }
         // x · x^(1/3) = x^(4/3)
         while let Some((i, j)) = m.iter().enumerate().find_map(|(i, p)| {
             let Kernel::Root(n, s) = &*kernel(p.0) else { return None };
@@ -489,7 +512,13 @@ impl Writer<'_> {
             }
             match &c.0[..] {
                 [(f, c)] => {
-                    all.extend(f);
+                    // π·r²/(2π·r) = r/2
+                    for (k, e) in f {
+                        match all.iter_mut().find(|p| p.0 == *k) {
+                            Some(p) => p.1 = p.1.add(*e).unwrap_or(p.1),
+                            None => all.push((*k, *e)),
+                        }
+                    }
                     self.product(&c.div(d), &all, &[])
                 }
                 _ => {

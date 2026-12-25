@@ -207,7 +207,8 @@ fn joined(e: &Expr, v: &Expr, x: K, n: u32) -> Option<Expr> {
     }
     let Expr::Cmd(Op::If, k, v2) = e else { return None };
     let nested = v2.iter().skip(1).any(|e| matches!(e, Expr::Cmd(Op::If, ..)));
-    if !gaps && !nested {
+    let twice = (1..parts.len()).any(|i| parts[..i].iter().any(|p| p.1 == parts[i].1));
+    if !gaps && !nested && !twice {
         return pieces(e, &mut |e| smooth(e, x, n));
     }
     // The same formula once only

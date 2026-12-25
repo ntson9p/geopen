@@ -301,6 +301,9 @@ impl DrawList {
         if self.texts.iter().flat_map(|t| t.chars()).any(|c| matches!(c, 'ă' | 'Ă' | 'đ' | 'Đ' | 'ơ' | 'Ơ' | 'ư' | 'Ư' | '\u{1ea0}'..='\u{1ef9}')) {
             s.push_str("% \\usepackage[T5]{fontenc} % Vietnamese letters\n");
         }
+        if body.contains("\\mathbb") {
+            s.push_str("% \\usepackage{amssymb}\n");
+        }
         s.push_str("\\begin{tikzpicture}[line cap=round, line join=round]\n");
         for (k, c) in colors.iter().enumerate() {
             let name = format!("geo{}", (b'A' + (k % 26) as u8) as char).repeat(k / 26 + 1);
@@ -558,6 +561,7 @@ fn sign(c: char) -> Option<&'static str> {
         '√' => "\\surd", '∞' => "\\infty", '∠' => "\\angle", '⊥' => "\\perp", '∥' => "\\parallel", '△' | '∆' => "\\triangle",
         '∈' => "\\in", '∩' => "\\cap", '∪' => "\\cup", '⊂' => "\\subset", '→' => "\\rightarrow", '←' => "\\leftarrow", '↔' => "\\leftrightarrow",
         '⇒' => "\\Rightarrow", '⇔' => "\\Leftrightarrow", 'ϕ' => "\\phi", 'ϑ' => "\\vartheta", 'ϵ' => "\\epsilon",
+        '∅' => "\\emptyset", 'ℝ' => "\\mathbb{R}", 'ℤ' => "\\mathbb{Z}", 'ℚ' => "\\mathbb{Q}", 'ℕ' => "\\mathbb{N}",
         _ => return None,
     })
 }
@@ -682,6 +686,12 @@ pub fn text_width(s: &str, size: f64) -> f64 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn signs_of_algebra_in_latex() {
+        assert_eq!(latex("x = π/6 + 2kπ, k ∈ ℤ"), "$x = \\pi /6 + 2k\\pi , k \\in  \\mathbb{Z} $");
+        assert_eq!(latex("∅"), "$\\emptyset $");
+        assert_eq!(latex("The solution is ℝ"), "The solution is $\\mathbb{R}$");
+    }
     #[test]
     fn svg_of_every_command() {
         let mut d = DrawList::default();

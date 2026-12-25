@@ -63,6 +63,11 @@ pub fn letters(e: &Expr) -> Vec<Expr> {
     out
 }
 
+/// The letters of several formulas, without x
+pub fn names(args: &[Expr]) -> Vec<Expr> {
+    letters(&Expr::Tuple(args.to_vec())).into_iter().filter(|l| matches!(l, Expr::Letter(_))).collect()
+}
+
 /// Numbers that look like chance, but are always the same
 pub struct Chance(pub u64);
 impl Chance {

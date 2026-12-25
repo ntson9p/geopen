@@ -26,7 +26,10 @@ def divide(x, y):
     if y.q == 0: raise ZeroDivisionError
     if y.q is None and not (y.b > 0 or y.b < 0): raise Hole
     return N(Q(0)) if x.q == 0 else both(lambda a, b: a / b, lambda a, b: a / b)(x, y)
+# The numbers that were compared, if somebody wants to know
+TRACE = None
 def less(x, y, eq=False):
+    if TRACE is not None: TRACE.append(x.b - y.b)
     if x.q is not None and y.q is not None: return x.q <= y.q if eq else x.q < y.q
     if x is y: return eq
     return truth.less(x.b, y.b, eq)
@@ -446,6 +449,26 @@ class Judge:
             if y in (None, UNKNOWN) or abs(y) < 60 or not self.pole(z): continue
             if not any(v[2] == 0 and abs(v[0] - z) <= 1e-9 * (1 + abs(z)) for v, _ in lines): self.fail(src, "lost: x =", z)
 
+    def switch(self, a, b):
+        """A place between two others where two numbers that are compared are the same, like 0 and exp(x) - x^2"""
+        def signs(x):
+            global TRACE
+            TRACE = []
+            self.f(x)
+            t, TRACE = TRACE, None
+            return [1 if d > 0 else -1 if d < 0 else 0 for d in t]
+        s, t = signs(a), signs(b)
+        i = next((i for i, (u, w) in enumerate(zip(s, t)) if u * w < 0), None)
+        if i is None: return None
+        for _ in range(200):
+            m = (a + b) / 2
+            u = signs(m)
+            if len(u) <= i or u[i] == 0: break
+            if u[i] == s[i]: a = m
+            else: b = m
+        m = (a + b) / 2
+        return arb(m.numerator) / m.denominator
+
     def closest(self, src, r):
         (v, doubt), = r
         if v is None or doubt: self.notes.append("≈"); return
@@ -476,8 +499,9 @@ class Judge:
         # A cube root is steep at its end: as far again as the values beside it are apart.
         far = 3 * (max(near, key=float) - min(near, key=float)) if near else 0
         # sqrt(sign(cos(x))) has a point of its own at pi/2, and sqrt(sign(x^2 - 2)) at the root of 2.
-        for z in [arb.pi() * round(v[0] * 12 / math.pi) / 12, (arb(round(v[0] ** 2 * 12)) / 12).sqrt() * (1 if v[0] > 0 else -1)]:
-            if abs(v[0] - float(z)) > 1e-14 * (1 + abs(v[0])): continue
+        own = self.switch(*(Q(v[0]) + s * Q(1, 10 ** 14) * (1 + abs(Q(v[0]))) for s in (-1, 1)))
+        for z in [arb.pi() * round(v[0] * 12 / math.pi) / 12, (arb(round(v[0] ** 2 * 12)) / 12).sqrt() * (1 if v[0] > 0 else -1), own]:
+            if z is None or abs(v[0] - float(z)) > 1e-14 * (1 + abs(v[0])): continue
             truth.ALIKE = True
             w = self.f(N(None, z))
             truth.ALIKE = False

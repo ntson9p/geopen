@@ -1373,7 +1373,11 @@ impl Parser<'_> {
                 '*'
             } else if self.eat('/') {
                 '/'
-            } else if matches!(self.peek(), Tok::Name(_) | Tok::Sym('(' | '√' | '∛')) || self.peek() == &Tok::Sym('|') && self.bars == 0 {
+            // 3x 4y, a 2^x and (x + 1) 2, but not 10 000
+            } else if matches!(self.peek(), Tok::Name(_) | Tok::Sym('(' | '√' | '∛'))
+                || self.peek() == &Tok::Sym('|') && self.bars == 0
+                || matches!(self.peek(), Tok::Num(_)) && !matches!(self.i.checked_sub(1).and_then(|i| self.t.get(i)), Some(Tok::Num(_)))
+            {
                 a = Expr::Bin('*', Box::new(a), Box::new(self.power()?));
                 self.grow(high)?;
                 continue;

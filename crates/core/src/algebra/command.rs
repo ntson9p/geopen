@@ -2,6 +2,9 @@
 //! are put in the place of objects, the answer is found, and the engine for graphs looks at it before anybody else does.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fmt::Write;
+use std::hash::{DefaultHasher, Hasher};
 
 use super::alone;
 use super::check::{Verdict, change, compare, equal, letters, primitive, with};
@@ -59,10 +62,49 @@ pub const LONGEST: usize = 3000;
 const MOST: f64 = 50.0;
 
 /// Command, arguments, and whether there was little time
-type Known = ((Op, Vec<Expr>, bool), Result<Answer, Fail>);
+type Question = (Op, Vec<Expr>, bool);
+/// The last answers. The same question comes again whenever something else in the figure changes.
+#[derive(Default)]
+struct Memory {
+    /// Question, answer and when it was used last, by a short number for the question
+    known: HashMap<u64, (Question, Result<Answer, Fail>, u64)>,
+    now: u64,
+}
+/// More answers than this are not kept.
+const KEPT: usize = 2000;
 thread_local! {
-    /// The last answers. The same question comes again whenever something else in the figure changes.
-    static MEMORY: RefCell<Vec<Known>> = const { RefCell::new(vec![]) };
+    static MEMORY: RefCell<Memory> = RefCell::default();
+}
+/// A number that is nearly always another one for another question
+fn short(q: &Question) -> u64 {
+    struct Into(DefaultHasher);
+    impl std::fmt::Write for Into {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            self.0.write(s.as_bytes());
+            Ok(())
+        }
+    }
+    let mut h = Into(DefaultHasher::new());
+    let _ = write!(h, "{q:?}");
+    h.0.finish()
+}
+impl Memory {
+    fn get(&mut self, i: u64, q: &Question) -> Option<Result<Answer, Fail>> {
+        self.now += 1;
+        let k = self.known.get_mut(&i).filter(|k| k.0 == *q)?;
+        k.2 = self.now;
+        Some(k.1.clone())
+    }
+    fn put(&mut self, i: u64, q: Question, a: Result<Answer, Fail>) {
+        if self.known.len() >= KEPT {
+            // The half that was not used for the longest time goes.
+            let mut t: Vec<u64> = self.known.values().map(|k| k.2).collect();
+            let middle = t.len() / 2;
+            let middle = *t.select_nth_unstable(middle).1;
+            self.known.retain(|_, k| k.2 >= middle);
+        }
+        self.known.insert(i, (q, a, self.now));
+    }
 }
 
 /// The answer to a command with these arguments
@@ -136,14 +178,8 @@ pub fn range(args: &[Expr], s: &dyn Scope) -> Option<usize> {
 }
 pub(super) fn recall(op: Op, v: Vec<Expr>) -> Result<Answer, Fail> {
     let key = (op, v, super::is_brief());
-    let known = MEMORY.with_borrow_mut(|m| {
-        let i = m.iter().position(|k| k.0 == key)?;
-        let k = m.remove(i);
-        let r = k.1.clone();
-        m.push(k);
-        Some(r)
-    });
-    if let Some(r) = known {
+    let i = short(&key);
+    if let Some(r) = MEMORY.with_borrow_mut(|m| m.get(i, &key)) {
         return r;
     }
     // In `x ≈ 1.50` it is said already.
@@ -154,12 +190,7 @@ pub(super) fn recall(op: Op, v: Vec<Expr>) -> Result<Answer, Fail> {
     {
         a.e = decimals(&a.e);
     }
-    MEMORY.with_borrow_mut(|m| {
-        if m.len() >= 100 {
-            drop(m.remove(0));
-        }
-        m.push((key, r.clone()));
-    });
+    MEMORY.with_borrow_mut(|m| m.put(i, key, r.clone()));
     r
 }
 
@@ -406,9 +437,23 @@ fn run(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
             let (mut e, mut left, mut sure) = (f, n as u32, true);
             loop {
                 // And after each step it is asked about the edges between pieces.
-                let step = if any(&e, |e| matches!(e, Expr::Cmd(Op::If, ..))) { left.min(1) } else { left.min(6) };
-                let r = alone(|| super::derive::derivative(&e, &x, step)).ok_or(Fail::Hard)?;
-                let a = judged(compare(&e, step as u8, &r, &x, &[]), r)?;
+                let mut step = if any(&e, |e| matches!(e, Expr::Cmd(Op::If, ..))) { left.min(1) } else { left.min(6) };
+                let slope = |e: &Expr, n: u32| {
+                    let r = alone(|| super::derive::derivative(e, &x, n)).ok_or(Fail::Hard)?;
+                    judged(compare(e, n as u8, &r, &x, &[]), r)
+                };
+                let first = if any(&e, |e| matches!(e, Expr::Fn(Func::Min | Func::Max, _))) { in_pieces(&e).and_then(|p| slope(&p, 1).ok()) } else { None };
+                if first.is_some() {
+                    step = 1;
+                }
+                let a = match first.map_or_else(|| slope(&e, step), Ok) {
+                    // |x| sin(x) has a slope at 0, but its formula has a gap there.
+                    Err(Fail::Hard) if let Some(p) = in_pieces(&e) => {
+                        step = 1;
+                        slope(&p, 1)?
+                    }
+                    a => a?,
+                };
                 (e, sure, left) = (a.e, sure && a.sure, left - step);
                 if left == 0 {
                     return Ok(Answer { e, k: None, sure });
@@ -418,19 +463,7 @@ fn run(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
         Op::Antiderivative => {
             let x = variable(&f, asked)?;
             let r = alone(|| super::integrate::antiderivative(&f, &x)).or_else(|| {
-                // max(x, 2) is x for x ≥ 2 and 2 otherwise, and |x| is x for x ≥ 0 and −x otherwise.
-                let mut any = false;
-                let e = change(&f, &mut |e| {
-                    let (c, a, b) = match e {
-                        Expr::Fn(Func::Abs, v) => (bin('≥', v[0].clone(), Expr::Num(0.0)), v[0].clone(), Expr::Neg(Box::new(v[0].clone()))),
-                        Expr::Fn(Func::Max, v) => (bin('≥', v[0].clone(), v[1].clone()), v[0].clone(), v[1].clone()),
-                        Expr::Fn(Func::Min, v) => (bin('≤', v[0].clone(), v[1].clone()), v[0].clone(), v[1].clone()),
-                        _ => return None,
-                    };
-                    any = true;
-                    Some(Expr::Cmd(Op::If, Kind::Num, vec![c, a, b]))
-                });
-                let e = lift(&e, &mut LONGEST.clone()).ok().filter(|_| any)?;
+                let e = in_pieces(&f)?;
                 alone(|| super::integrate::antiderivative(&e, &x))
             }).ok_or(Fail::Hard)?;
             judged(primitive(&r, &f, &x), r)
@@ -443,13 +476,34 @@ fn run(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
             };
             let r = alone(|| rewrite(&f, way)).ok_or(Fail::Hard)?;
             let l = letters(&f);
-            let v = match if l.contains(&Expr::Var(0)) { Some(&Expr::Var(0)) } else { l.first() } {
-                Some(x) => compare(&f, 0, &r, x, &[]),
-                None => equal(&f, &r),
+            let v = |f: &Expr| match if l.contains(&Expr::Var(0)) { Some(&Expr::Var(0)) } else { l.first() } {
+                Some(x) => compare(f, 0, &r, x, &[]),
+                None => equal(f, &r),
+            };
+            // aᵐ · aⁿ = aᵐ⁺ⁿ is said for a > 0.
+            let v = match (v(&f), &r) {
+                (Verdict::Gap | Verdict::Other, Expr::Cmd(Op::If, k, p)) if p.len() == 2 => v(&Expr::Cmd(Op::If, *k, vec![p[0].clone(), f.clone()])),
+                (v, _) => v,
             };
             judged(v, r)
         }
     }
+}
+
+/// max(x, 2) is x for x ≥ 2 and 2 otherwise, and |x| is x for x ≥ 0 and −x otherwise.
+fn in_pieces(f: &Expr) -> Option<Expr> {
+    let mut any = false;
+    let e = change(f, &mut |e| {
+        let (c, a, b) = match e {
+            Expr::Fn(Func::Abs, v) => (bin('≥', v[0].clone(), Expr::Num(0.0)), v[0].clone(), Expr::Neg(Box::new(v[0].clone()))),
+            Expr::Fn(Func::Max, v) => (bin('≥', v[0].clone(), v[1].clone()), v[0].clone(), v[1].clone()),
+            Expr::Fn(Func::Min, v) => (bin('≤', v[0].clone(), v[1].clone()), v[0].clone(), v[1].clone()),
+            _ => return None,
+        };
+        any = true;
+        Some(Expr::Cmd(Op::If, Kind::Num, vec![c, a, b]))
+    });
+    lift(&e, &mut LONGEST.clone()).ok().filter(|_| any)
 }
 
 fn solutions(v: &[Expr]) -> Result<Answer, Fail> {
@@ -508,7 +562,8 @@ fn solutions(v: &[Expr]) -> Result<Answer, Fail> {
         [x] if !others || one => alone(|| solve(&whole, x)),
         _ => alone(|| system(&list, &asked)),
     }.map_err(why)?;
-    if others && !all_fit(&s.e, None, &whole, &names, s.k.as_ref()) {
+    let inequality = one && super::letters::is_inequality(&whole);
+    if others && !inequality && !all_fit(&s.e, None, &whole, &names, s.k.as_ref()) {
         return Err(Fail::Mistake);
     }
     Ok(Answer { e: s.e, k: s.k, sure: true })
@@ -518,6 +573,8 @@ fn all_fit(e: &Expr, shared: Option<&Expr>, whole: &Expr, names: &[Expr], k: Opt
     match e {
         Expr::Bin('∨', a, b) => return all_fit(a, shared, whole, names, k) && all_fit(b, shared, whole, names, k),
         Expr::Cmd(Op::If, _, v) if v.len() == 2 => return all_fit(&v[1], Some(&v[0]), whole, names, k),
+        // Inequalities are looked at where they are solved.
+        Expr::Cmd(Op::If, ..) => return true,
         _ => {}
     }
     let mut parts: Vec<Expr> = shared.cloned().into_iter().collect();

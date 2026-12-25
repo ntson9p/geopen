@@ -314,6 +314,29 @@ pub fn default_style(op: Op, kind: Kind) -> Style {
     }
 }
 
+/// `Solve(x = a, x)`: the name and what stands between the commas
+fn arguments(src: &str) -> Option<(&str, Vec<&str>)> {
+    let (name, rest) = src.trim().split_once('(')?;
+    let rest = rest.strip_suffix(')')?;
+    let (mut depth, mut from, mut out) = (0, 0, vec![]);
+    for (i, c) in rest.char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(rest[from..i].trim());
+                from = i + 1;
+            }
+            _ => {}
+        }
+        if depth < 0 {
+            return None;
+        }
+    }
+    out.push(rest[from..].trim());
+    name.chars().all(char::is_alphabetic).then_some((name, out))
+}
+
 impl Doc {
     pub fn new() -> Doc {
         let mut d = Doc { digits: 2, ..Doc::default() };
@@ -815,7 +838,7 @@ impl Doc {
             let mut bad = Ok(());
             let mut look = |op: Op, args: &[Expr]| {
                 if op.is_algebra() && bad.is_ok() {
-                    bad = answer(op, args, self).map(|_| ()).or_else(|f| f.key(op).map_or(Ok(()), |k| err(k, src)));
+                    bad = answer(op, args, self).map(|_| ()).or_else(|f| f.key(op).map_or(Ok(()), |k| err(k, self.with_example(k, op, args, src))));
                 }
             };
             d.args.iter().for_each(|e| e.commands(&mut look));
@@ -823,6 +846,40 @@ impl Doc {
             bad?;
         }
         Ok(r)
+    }
+
+    /// What was typed and, behind the character U+001F, a similar command that has an answer. It was tried.
+    fn with_example(&self, key: &str, op: Op, args: &[Expr], src: &str) -> String {
+        let ends = |a: f64, b: f64| vec![Expr::Num(a), Expr::Num(b)];
+        // The command and what is put in at which place
+        let tries: Vec<(Op, usize, Vec<Expr>)> = match key {
+            // The unknown of an equation is most likely the last letter.
+            "which" => crate::algebra::check::names(args).into_iter().rev().map(|l| (op, 1, vec![l])).collect(),
+            "nointegral" if args.len() == 1 => [(0.0, 1.0), (1.0, 2.0), (2.0, 3.0)].map(|(a, b)| (Op::Integral, 1, ends(a, b))).into(),
+            "unsolved" | "range" if args.len() < 3 => vec![(op, args.len(), ends(-5.0, 5.0))],
+            _ => vec![],
+        };
+        let works = |t: String| {
+            let (_, defs) = self.read_as(&t, None, None, &[]).ok()?;
+            let d = defs.first()?;
+            let fine = if d.op.is_algebra() {
+                answer(d.op, &d.args, self).is_ok_and(|a| a.e != Expr::Bool(false))
+            } else {
+                defs.len() > 1 || Expr::Cmd(d.op, d.kind, d.args.clone()).eval(self).is_defined()
+            };
+            fine.then_some(t)
+        };
+        let typed = arguments(src).filter(|t| t.1.len() == args.len());
+        let example = tries.into_iter().find_map(|(op, i, new)| {
+            // As it was typed, if there is nothing else around it
+            let own = typed.as_ref().and_then(|(name, a)| {
+                let mut a: Vec<String> = a.iter().map(|s| s.to_string()).collect();
+                a.splice(i..i, new.iter().map(|e| e.show(self)));
+                works(format!("{name}({})", a.join(", ")))
+            });
+            own.or_else(|| works(crate::expr::show_cmd(op, &[&args[..i], &new[..], &args[i..]].concat(), self)))
+        });
+        example.map_or_else(|| src.into(), |t| format!("{src}\u{1f}{t}"))
     }
 
     /// The same with the known kind of an equation, which may have no solution at the moment, or
@@ -890,7 +947,8 @@ impl Doc {
                         if many || op == Op::AreaF {
                             let a: Vec<Value> = args.iter().map(|e| e.eval(self)).collect();
                             if let Some(key) = trouble(op, &a) {
-                                return err(if key != "flat?" { key } else if self.is_flat(&args) { "flat" } else { "unproven" }, src);
+                                let key = if key != "flat?" { key } else if self.is_flat(&args) { "flat" } else { "unproven" };
+                                return err(key, self.with_example(key, op, &args, src));
                             }
                             if !many {
                                 return Ok((name, vec![Def::new(op, kind, args)]));
