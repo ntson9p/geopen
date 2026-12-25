@@ -163,6 +163,5 @@ fn exponents_can_be_whole_without_looking_so() {
         // It is 1, but that is not found, so it is not claimed that there is no value.
         "k(x) = x^(cos(pi/7) - cos(2pi/7) + cos(3pi/7) + 1/2)", "e1 = k(-3)", "m(x) = 2^(-x^x)*2^(x^x)", "e2 = m(10)",
     ]);
-    let all: Vec<_> = ["a", "b", "c", "e1", "e2"].iter().map(|n| (value(&d, n), d.in_doubt(d.find(n).unwrap()))).collect();
-    assert_eq!(all, [("−27".into(), false), ("9".into(), false), ("?".into(), false), ("?".into(), true), ("?".into(), true)]);
+    assert_eq!(["a", "b", "c", "e1", "e2"].map(|n| value(&d, n)), ["−27", "9", "?", "≈ ?", "≈ ?"]);
 }
