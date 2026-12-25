@@ -567,10 +567,27 @@ impl Doc {
 
     /// Would a new object with this name be mixed up with another one? `f'` belongs to `f`.
     fn is_taken(&self, name: &str, kind: Kind) -> bool {
+        self.check_name(name, kind, None).is_err()
+    }
+    /// Can an object have this name? `f'` belongs to `f`, and `sqrt(x)` is no function of the user.
+    fn check_name(&self, name: &str, kind: Kind, own: Option<Id>) -> Result<(), Error> {
         let (base, primes) = without_primes(name);
-        self.lookup(name).is_some()
-            || primes > 0 && self.lookup(base).is_some_and(|i| self.kind(i) == Kind::Function)
-            || kind == Kind::Function && self.nodes.iter().any(|n| without_primes(&n.name).0 == name)
+        if kind == Kind::Function && callable(name) {
+            return err("name", name);
+        }
+        let other = |i: &Id| Some(*i) != own;
+        let by = self.lookup(name).filter(other).or_else(|| self.lookup(base).filter(other).filter(|&i| primes > 0 && self.kind(i) == Kind::Function));
+        if by.is_some() {
+            return err("taken", name);
+        }
+        match self.nodes.iter().find(|n| kind == Kind::Function && Some(n.id) != own && without_primes(&n.name).0 == name) {
+            Some(n) => err("taken", n.name.clone()),
+            None => Ok(()),
+        }
+    }
+    /// Is this the letter of the variable in a function that uses the object? In `s(t) = v t`, v cannot be called t.
+    fn is_variable(&self, name: &str, id: Id) -> bool {
+        self.nodes.iter().any(|n| n.kind == Kind::Function && n.var() == name && n.deps.contains(&id))
     }
 
     pub fn auto_name(&self, def: &Def) -> String {
@@ -651,6 +668,12 @@ impl Doc {
     /// The same with the known kind of an equation, which may have no solution at the moment, or
     /// with the variable of a function.
     fn read_as(&self, src: &str, known: Option<Kind>, var: Option<&str>) -> Result<(Option<String>, Vec<Def>), Error> {
+        self.read_once(src, known, var).or_else(|e| {
+            let Some(other) = with_points(src) else { return Err(e) };
+            self.read_once(&other, known, var).map_err(|o| if o.key == "unknown" { o } else { e })
+        })
+    }
+    fn read_once(&self, src: &str, known: Option<Kind>, var: Option<&str>) -> Result<(Option<String>, Vec<Def>), Error> {
         let (name, mut stmt) = parse_as(src, self, var)?;
         // Inside of other commands `Intersect(f, c)` means the first solution.
         match &mut stmt {
@@ -715,7 +738,7 @@ impl Doc {
                             // A point that always lies on the curve has one tangent.
                             let k = if matches!(op, Op::Tangent | Op::TangentF) && self.lies_on(&args[0], &args[1]) { 1 } else { slots(op, &a, self.can_change(&args)) };
                             if k == 0 {
-                                return err(if crate::study::is_for(op) { "none" } else { "empty" }, src);
+                                return err(if op == Op::Asymptote || crate::study::is_for(op) { "none" } else { "empty" }, src);
                             }
                             let defs = (1..=k)
                                 .map(|i| {
@@ -725,6 +748,12 @@ impl Doc {
                                 })
                                 .collect();
                             return Ok((name, defs));
+                        }
+                        if matches!(op, Op::LowerSum | Op::UpperSum | Op::TrapezoidalSum | Op::RectangleSum)
+                            && let Some(n) = args.get(3).filter(|n| !self.can_change(std::slice::from_ref(n))).and_then(|n| n.eval(self).number())
+                            && !(n.fract() == 0.0 && (1.0..=crate::study::BARS).contains(&n))
+                        {
+                            return err("bars", show_num(n));
                         }
                         let mut d = Def::new(op, kind, args);
                         if matches!(op, Op::PointOn | Op::PointIn) {
@@ -755,8 +784,8 @@ impl Doc {
                 self.replace(id, defs, src)?;
                 return Ok(vec![id]);
             }
-            if defs.first().is_some_and(|d| self.is_taken(&plain_name(n), d.kind)) {
-                return err("taken", n.clone());
+            if let Some(d) = defs.first() {
+                self.check_name(&plain_name(n), d.kind, None)?;
             }
         }
         let many = defs.len() > 1;
@@ -803,28 +832,49 @@ impl Doc {
             || matches!(pn.op, Op::PointOn | Op::Intersect | Op::Meet | Op::Root | Op::Extremum | Op::Inflection) && pn.args.iter().take(2).any(|a| *a == Expr::Ref(*c))
     }
 
-    /// Like [`Doc::define`], but skips objects that exist already with the same definition.
+    /// Like [`Doc::define`], but skips crossings and what a graph has if they exist already. If nothing is new,
+    /// this is the error `copy`.
     pub fn define_new(&mut self, src: &str) -> Result<Vec<Id>, Error> {
         let (name, defs) = self.read(src)?;
-        let mut out = vec![];
+        let (mut out, mut known) = (vec![], None);
         for mut d in defs {
             if let (Op::Intersect, [Expr::Ref(a), Expr::Ref(b), ..]) = (d.op, &d.args[..])
                 && a > b
             {
                 d.args.swap(0, 1);
             }
-            let twin = self.iter().find(|(n, _)| n.op == Op::Intersect && n.op == d.op && n.args == d.args).map(|(n, _)| n.id);
-            if twin.is_none() {
-                out.push(self.add(name.clone(), d));
+            let once = crate::study::is_for(d.op) || matches!(d.op, Op::Intersect | Op::Integral | Op::AreaF) || d.kind == Kind::Function;
+            let twin = |n: &Node| once && n.op == d.op && n.kind == d.kind && n.args == d.args && n.lits == d.lits;
+            if let Some((n, _)) = self.iter().find(|(n, _)| twin(n)) {
+                known = Some(n.name.clone());
+                continue;
             }
+            let (op, first) = (d.op, d.args.first().cloned());
+            let id = self.add(name.clone(), d);
+            // The same zero, found in another part of the axis
+            let same = |a: &Value, b: &Value| matches!((a, b), (Value::Point(p), Value::Point(q)) if p.dist(*q) <= 1e-9 * (1.0 + p.len()));
+            let twin = self.iter().find(|(n, v)| crate::study::is_for(op) && n.id != id && n.op == op && n.args.first() == first.as_ref() && same(v, self.value(id)));
+            if let Some((n, _)) = twin {
+                known = Some(n.name.clone());
+                self.delete(&[id]);
+                continue;
+            }
+            out.push(id);
         }
-        Ok(out)
+        match known {
+            Some(n) if out.is_empty() => err("copy", n),
+            _ => Ok(out),
+        }
     }
 
     /// Changes the definition of an object and keeps its name, look and dependents.
     pub fn redefine(&mut self, id: Id, src: &str) -> Result<(), Error> {
         let var = self.get(id).filter(|n| n.kind == Kind::Function).map(|n| n.var().to_string());
-        let (_, defs) = self.read_as(src, None, var.as_deref())?;
+        let (_, defs) = self.read_as(src, None, var.as_deref()).or_else(|e| match &var {
+            // x is always understood.
+            Some(v) if v != "x" => self.read_as(src, None, None).ok().filter(|d| d.1.iter().all(|d| d.kind == Kind::Function)).ok_or(e),
+            _ => Err(e),
+        })?;
         self.replace(id, defs, src)
     }
 
@@ -843,7 +893,8 @@ impl Doc {
                 Ok(v) => return Ok((v, sliders)),
                 Err(e) => e,
             };
-            match missing(src, self, var.as_deref()).filter(|_| e.key == "unknown" && sliders.len() < 8) {
+            let other = with_points(src).filter(|s| self.read_once(src, None, var.as_deref()).is_err() && missing(s, self, var.as_deref()).is_some());
+            match missing(other.as_deref().unwrap_or(src), self, var.as_deref()).filter(|_| e.key == "unknown" && sliders.len() < 8) {
                 Some(n) => sliders.push(self.add(Some(n), Def::free(Kind::Num, [1.0, 0.0, 0.0]))),
                 None => {
                     self.delete(&sliders);
@@ -868,8 +919,8 @@ impl Doc {
         if node.deps.iter().any(|d| *d == id || below.contains(d)) {
             return err("circular", old.name);
         }
-        if node.kind == Kind::Function && old.kind != Kind::Function && self.is_taken(&format!("{}'", old.name), Kind::Point) {
-            return err("taken", format!("{}'", old.name));
+        if node.kind == Kind::Function && old.kind != Kind::Function {
+            self.check_name(&old.name, Kind::Function, Some(id))?;
         }
         let asked = || self.nodes.iter().filter_map(|n| n.style.when.as_ref()).any(|e| uses(e, &[id]));
         if node.kind != old.kind && (!below.is_empty() || asked()) {
@@ -961,16 +1012,19 @@ impl Doc {
         if !valid_name(name) {
             return err("name", name);
         }
-        match self.lookup(name) {
-            Some(i) if i == id => return Ok(()),
-            Some(_) => return err("taken", name),
-            None if self.is_taken(&plain_name(name), self.kind(id)) => return err("taken", name),
-            None => {}
+        if self.lookup(name) == Some(id) {
+            return Ok(());
+        }
+        self.check_name(&plain_name(name), self.kind(id), Some(id)).map_err(|e| if e.detail == plain_name(name) { Error { detail: name.into(), ..e } } else { e })?;
+        if self.is_variable(&plain_name(name), id) {
+            return err("taken", name);
         }
         match self.get_mut(id) {
             Some(n) if id >= FIRST_ID => n.name = plain_name(name),
             _ => return err("unknown", name),
         }
+        // The formulas of others show it.
+        self.rebuild();
         Ok(())
     }
 
@@ -1117,6 +1171,15 @@ impl Doc {
             }
             let owner = n.owner.map(to);
             let id = self.add(Some(n.name.clone()), def);
+            // A copy of a slider can have got the letter of the variable.
+            for d in self.get(id).map_or(vec![], |n| n.deps.clone()) {
+                if self.is_variable(self.name(d), d) {
+                    let free = (1..).map(|i| format!("{}_{i}", self.name(d))).find(|n| !self.is_taken(n, self.kind(d)) && !self.is_variable(n, d));
+                    if let (Some(m), Some(free)) = (self.get_mut(d), free) {
+                        m.name = free;
+                    }
+                }
+            }
             if let Some(m) = self.get_mut(id) {
                 (m.style, m.owner) = (n.style.clone(), owner);
             }
@@ -1634,5 +1697,109 @@ mod tests {
         assert_eq!(d.rename(d.find("A").unwrap(), "2x").unwrap_err().key, "name");
         d.rename(d.find("A").unwrap(), "Đỉnh").unwrap();
         assert_eq!(load(&save(&d)).len(), 60);
+    }
+
+    /// Names that would change the meaning of a formula, or make a file unreadable
+    #[test]
+    fn names_that_functions_need() {
+        let mut d = Doc::new();
+        for f in ["Area = x^2", "root(x) = x^2", "tg: sin(x)", "If(x) = x"] {
+            assert_eq!(d.define(f).map_err(|e| e.key), Err("name"), "{f}");
+        }
+        d.define("v = 2").unwrap();
+        d.define("s(t) = v t + 1").unwrap();
+        d.define("g(x) = 2s(x)").unwrap();
+        let id = |d: &Doc, n: &str| d.find(n).unwrap();
+        for (n, to, key) in [("s", "Area", "name"), ("s", "lg", "name"), ("v", "t", "taken"), ("g", "v", "taken")] {
+            let i = id(&d, n);
+            assert_eq!(d.rename(i, to).map_err(|e| e.key), Err(key), "{n} {to}");
+        }
+        // The formulas of others show the new name.
+        let i = id(&d, "s");
+        d.rename(i, "h").unwrap();
+        let Value::Function(f) = d.value(id(&d, "g")) else { panic!() };
+        assert_eq!(f.text, "2h(x)");
+        // A copy of a gets the name b, which is the variable here.
+        let mut d = Doc::new();
+        d.define("a = 3").unwrap();
+        let mut o = Doc::new();
+        o.define("a = 2").unwrap();
+        o.define("f(b) = a b^2").unwrap();
+        d.insert(&o, ORIGIN);
+        let mut s = String::new();
+        d.write_objects(&mut s);
+        let Some(Json::Arr(list)) = Json::parse(&s) else { panic!("{s}") };
+        let back = Doc::read_objects(&list).unwrap();
+        for d in [&d, &back] {
+            let Value::Function(f) = d.value(id(d, "f")) else { panic!("{s}") };
+            assert_eq!(f.at(3.0, 0), Some(18.0), "{s}");
+        }
+        let mut d = Doc::new();
+        d.define("f' = 3").unwrap();
+        assert_eq!(d.define("f(x) = x"), err("taken", "f'"));
+    }
+
+    /// What people type
+    #[test]
+    fn other_ways_to_write_it() {
+        let value = |src: &str| {
+            let mut d = Doc::new();
+            let mut last = None;
+            for l in src.split(";; ") {
+                match d.define(l) {
+                    Ok(ids) => last = ids.last().copied(),
+                    Err(e) => return format!("{} {}", e.key, e.detail),
+                }
+            }
+            crate::show::value(d.value(last.unwrap()), 5)
+        };
+        for (src, want) in [
+            ("f(x) = 0,5x + 1;; f(2,5)", "2.25"),
+            ("y = 0,5x", "x − 2y = 0"),
+            ("x^2 + y^2 = 2,25", "x² + y² = 2.25"),
+            ("A = (1,5)", "(1, 5)"),
+            ("f(x) = 0,5x, 0 < x < 2,5;; f(2,4)", "1.2"),
+            ("f(x) = x^3;; f’(2)", "12"),
+            ("f(x) = x^3;; f″(2)", "12"),
+            ("“5′ long”", "5′ long"),
+            ("\"a “b” c\"", "a “b” c"),
+            ("y = x^2, 0 <= x < 2", "x², 0 ≤ x < 2"),
+            ("y(x) = x^2 - 1", "x² − 1"),
+            ("f(x) = If(x = 1, 5, x);; f(1)", "5"),
+            ("f(x) = sinx + cos2x;; f(0)", "1"),
+            ("f(x) = xlnx", "x·ln(x)"),
+            ("f(x) = log2(x);; f(8)", "3"),
+            ("f(x) = log2x", "unknown log2x"),
+            ("f(x) = sin2(x)", "command sin2"),
+            ("f(x) = x**2", "x²"),
+            ("f(x) = x^2;; UpperSum(f, 0, 1, 0)", "bars 0"),
+            ("y = x^2;; Asymptote(c)", "none Asymptote(c)"),
+        ] {
+            assert_eq!(value(src), want, "{src}");
+        }
+        // A new formula for a function, written as an equation or with x
+        let mut d = Doc::new();
+        let i = d.define("s(t) = t + 1").unwrap()[0];
+        for (src, want) in [("y = 2t", "2t"), ("x^2", "x²"), ("y = x + 1", "x + 1")] {
+            d.redefine(i, src).unwrap();
+            assert_eq!(crate::show::value(d.value(i), 5), want, "{src}");
+        }
+    }
+
+    #[test]
+    fn nothing_twice() {
+        let mut d = Doc::new();
+        d.define("f(x) = x^2 - 4").unwrap();
+        for c in ["Root(f)", "Extremum(f)", "f'(x)", "Integral(f, 0, 1)"] {
+            d.define_new(c).unwrap();
+            let n = d.len();
+            assert_eq!(d.define_new(c).map_err(|e| e.key), Err("copy"), "{c}");
+            assert_eq!(d.len(), n, "{c}");
+        }
+        // Found in another part of the axis: only the new ones
+        d.define("g(x) = sin(x)").unwrap();
+        assert_eq!(d.define_new("Root(g, -1, 4)").unwrap().len(), 2);
+        assert_eq!(d.define_new("Root(g, -1.5, 7)").unwrap().len(), 1);
+        assert!(d.define_new("Root(g, -1.2, 5)").is_err());
     }
 }

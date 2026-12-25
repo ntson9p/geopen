@@ -1040,6 +1040,7 @@ pub fn crossings(a: &Value, b: &Value, range: (f64, f64)) -> (Vec<Option<V3>>, b
 pub fn slots(op: Op, a: &[Value], changing: bool) -> usize {
     let most = match op {
         _ if !changing => 0,
+        Op::Asymptote => 2,
         Op::Intersect if a.iter().any(|v| matches!(v, Value::Function(_))) => study::most(Op::Meet, a),
         op => study::most(op, a),
     };
@@ -1074,6 +1075,7 @@ pub fn count(op: Op, a: &[Value]) -> usize {
         }),
         Op::ConicAxis | Op::Directrix => conic(&a[0]).map_or(0, |c| if c.kind == ConicKind::Parabola { 1 } else { 2 }),
         Op::TangentCC => 4,
+        Op::Asymptote => conic(&a[0]).map_or(0, |c| if c.kind == ConicKind::Hyperbola { 2 } else { 0 }),
         _ => 2,
     }
 }

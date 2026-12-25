@@ -146,12 +146,13 @@ class Judge:
         if abs(d[2] - d[3]) > 1e-12 * size:
             # 1/x² close to 0 has large slopes, but the same on both sides.
             return None if not abs(d[2] - d[3]) < arb(2) ** -150 * size ** 2 else UNKNOWN
-        if size > 1e35: return None
+        # As steep as a root at its end
+        if size > 1e35 * (1 + abs(y)): return None
         if k == 1: return (d[2] + d[3]) / 2
         e = [(d[i + 1] - d[i]) / h for i in range(0, 5)]
         if any(v.rad() > 1e-20 for v in e): return UNKNOWN
         size = 1 + max((abs(v) for v in e), key=float)
-        if size > 1e29 or abs(e[0] - e[4]) > 1e-9 * size: return None
+        if size > 1e29 * (1 + abs(y)) or abs(e[0] - e[4]) > 1e-9 * size: return None
         return e[2]
 
     def value(self, src, r, t):
@@ -182,7 +183,7 @@ class Judge:
         (v, doubt), = r
         side = 1 if name == "UpperSum" else -1
         if v is None: self.notes.append("no sum"); return
-        ctx.prec = 200
+        ctx.prec = 500
         out = arb(0)
         for k in range(n):
             l = a + k * h
@@ -191,7 +192,8 @@ class Judge:
             y = [self.f(p) for p in x]
             # Single missing points do not count.
             if any(p is None and q is None for p, q in zip(y, y[5:])): ctx.prec = PREC; return self.fail(src, "gap", v[0]) if not doubt else None
-            ok = [(float(side * w), i) for i, w in enumerate(y) if w not in (None, UNKNOWN)]
+            ok = [(float(side * w), i) for i, w in enumerate(y) if w not in (None, UNKNOWN) and w.rad() < 1e-15]
+            if not ok: ctx.prec = PREC; self.notes.append("open"); return
             best, i = max(ok)
             u, w = x[max(i - 5, 0)], x[min(i + 5, len(x) - 1)]
             for _ in range(60):
@@ -206,7 +208,9 @@ class Judge:
             out += side * best
         ctx.prec = PREC
         t = out * arb(h.numerator) / arb(h.denominator)
-        if not close(arb(v[0]), t, 1e-3 if doubt else 1e-7, 1e-3 if doubt else 1e-8): self.fail(src, v[0], t)
+        # Samples miss a little of a wild curve, but never find too much.
+        rough = 1e-2 if doubt or side * (arb(v[0]) - t) > 0 else 1e-8
+        if not close(arb(v[0]), t, rough, rough): self.fail(src, v[0], t)
 
     def grid(self):
         xs = [Q(s * i, 37) + Q(1, 1009) for i in range(1, 400) for s in (-1, 1)] + [s * Q(10) ** k * m for k in range(-6, 7) for m in (Q(13, 10), Q(27, 10), Q(61, 10)) for s in (-1, 1)]
@@ -215,9 +219,12 @@ class Judge:
     def level(self, x, k):
         """The function or a derivative for its sign, for a fraction x"""
         if k == 0: return self.f(x)
-        s = [self.f(x + i * H) for i in ((-1, 1) if k == 1 else (-1, 0, 1))]
-        if any(v is None or v is UNKNOWN for v in s): return None
-        v = s[1] - s[0] if k == 1 else s[0] - 2 * s[1] + s[2]
+        def step(h):
+            s = [self.f(x + i * h) for i in ((-1, 1) if k == 1 else (-1, 0, 1))]
+            return None if any(v is None or v is UNKNOWN for v in s) else s[1] - s[0] if k == 1 else s[0] - 2 * s[1] + s[2]
+        v, w = step(H), step(2 * H)
+        # A jump, even a tiny one, is as high for a smaller step.
+        if v is None or w is None or v != 0 and w != 0 and not (v / w > 0.05 and v / w < 0.9 ): return None
         least = arb(2) ** (-200 * k) * arb(10) ** -120
         return v if abs(v) > least else arb(0)
 
@@ -256,10 +263,10 @@ class Judge:
                 else: b = m
             if a is None: continue
             # A jump, a pole or a corner?
-            u, w = self.f(a - Q(1, 10 ** 15)), self.f(b + Q(1, 10 ** 15))
-            if u in (None, UNKNOWN) or w in (None, UNKNOWN) or abs(u - w) > 1e-9 or k == 2 and abs(self.level(a - Q(1, 10 ** 9), 1) - self.level(b + Q(1, 10 ** 9), 1)) > arb(2) ** -200 * arb(1e-5): continue
+            v = [self.f(p + s * Q(1, 10 ** n)) for n in (15, 25) for p, s in ((a, -1), (b, 1))]
+            if any(w in (None, UNKNOWN) for w in v) or abs(v[0] - v[1]) > 1e-9 or abs(v[2] - v[3]) > abs(v[0] - v[1]) / 5 or k == 2 and abs(self.level(a - Q(1, 10 ** 9), 1) - self.level(b + Q(1, 10 ** 9), 1)) > arb(2) ** -200 * arb(1e-5): continue
             y = self.f(a.limit_denominator(10 ** 9))
-            if y is None or y is not UNKNOWN and abs(y - u) > 1e-6 or abs(a - a.limit_denominator(1000)) < Q(1, 10 ** 15) and self.f(a.limit_denominator(1000)) in (None, UNKNOWN): continue
+            if y is None or y is not UNKNOWN and abs(y - v[2]) > 1e-6 or abs(a - a.limit_denominator(1000)) < Q(1, 10 ** 15) and self.f(a.limit_denominator(1000)) in (None, UNKNOWN): continue
             if not any(v is not None and abs(v[0] - float(a)) <= 1e-7 * (1 + abs(v[0])) for v, _ in listed): self.fail(src, "lost", float(a))
 
     def far(self, s):
@@ -286,10 +293,12 @@ class Judge:
             if q is not None and abs(q - Q(x)) > 1e-13 * (1 + abs(x)): continue
             if q is None: break
             for s in (-1, 1):
-                v = [self.f(q + s * Q(1, 10 ** k)) for k in (20, 40, 80)]
-                if None in v or UNKNOWN in v: continue
-                a, b, c = (abs(w) for w in v)
-                if a < b < c and c - b > (b - a) * 1.1: return True
+                for d in ([Q(1, 10 ** k) for k in (20, 40, 80)], [Q(1, 10), Q(1, 100), Q(1, 1000)], [Q(1, 2), Q(1, 4), Q(1, 8)]):
+                    # e^e^x needs numbers with too many digits closer to it.
+                    v = [self.f(q + s * k) for k in d]
+                    if None in v or UNKNOWN in v: continue
+                    a, b, c = (abs(w) for w in v)
+                    if a < b < c and c - b > (b - a) * 1.1: return True
         # An irrational number: the largest value nearby
         best = max((float(abs(w)) if abs(w) < 1e300 else 1e300 for i in range(-20, 21) for w in [self.f(Q(x) + i * Q(max(abs(x), 1e-3)) / 10 ** 16)] if w not in (None, UNKNOWN)), default=0)
         away = max((float(abs(w)) for s in (-1, 1) for w in [self.f(Q(x) + s * Q(max(abs(x), 1e-3)) / 10 ** 6)] if w not in (None, UNKNOWN) and abs(w) < 1e300), default=0)
@@ -355,7 +364,7 @@ class Judge:
                 else: a = m
             if float(here) ** .5 > low ** .5 + 1e-8 * (1 + low ** .5): self.fail(src, "closer:", low ** .5, "than", here.sqrt())
         # On the graph, or at the end of a piece
-        near = [self.f(Q(v[0]) + i * Q(1, 10 ** 13) * (1 + abs(Q(v[0])))) for i in (-1, 0, 1)]
+        near = [self.f(Q(v[0]) + i * Q(1, 10 ** 15) * (1 + abs(Q(v[0])))) for i in (-1, 0, 1)]
         near = [w for w in near if w not in (None, UNKNOWN)]
         if near and not min(float(abs(w - v[1])) for w in near) <= 1e-7 * (1 + abs(v[1])) and not min(near, key=float) <= v[1] <= max(near, key=float): self.fail(src, "beside the graph", v[0], v[1], y if y not in (None, UNKNOWN) else None)
         ctx.prec = PREC

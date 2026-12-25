@@ -205,7 +205,9 @@ impl Jet {
         // Nothing but 0, not only at one place like sign(x)
         let zero = |j: &Jet| j.con && j.c[0] == ZERO && j.cont && j.smooth == FREE;
         if self.def && o.def && (zero(self) || zero(o)) {
-            return Jet::num(ZERO, self.n);
+            // 0 · arccos x has no derivative at 1, where it ends.
+            let smooth = if self.smooth.min(o.smooth) == 0 { 0 } else { FREE };
+            return Jet { smooth, ..Jet::num(ZERO, self.n) };
         }
         if self.con && !o.con {
             return o.mul(self);

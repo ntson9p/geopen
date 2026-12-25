@@ -554,6 +554,7 @@ fn sign(c: char) -> Option<&'static str> {
         'Α'..='Ω' => CAPITAL[c as usize - 'Α' as usize],
         '−' => "-", '<' => "<", '>' => ">", '|' => "|", '·' | '⋅' => "\\cdot", '×' => "\\times", '÷' => "\\div", '±' => "\\pm",
         '≤' => "\\leq", '≥' => "\\geq", '≠' => "\\neq", '≈' => "\\approx", '≡' => "\\equiv", '≅' => "\\cong", '∼' => "\\sim",
+        '′' => "'", '∨' => "\\vee", '∧' => "\\wedge", '¬' => "\\neg", '∛' => "\\sqrt[3]{\\ }",
         '√' => "\\surd", '∞' => "\\infty", '∠' => "\\angle", '⊥' => "\\perp", '∥' => "\\parallel", '△' | '∆' => "\\triangle",
         '∈' => "\\in", '∩' => "\\cap", '∪' => "\\cup", '⊂' => "\\subset", '→' => "\\rightarrow", '←' => "\\leftarrow", '↔' => "\\leftrightarrow",
         '⇒' => "\\Rightarrow", '⇔' => "\\Leftrightarrow", 'ϕ' => "\\phi", 'ϑ' => "\\vartheta", 'ϵ' => "\\epsilon",
@@ -643,7 +644,7 @@ fn latex_signs(p: &str) -> String {
             up = true;
             continue;
         }
-        if up && matches!(c, '°' | '\'') {
+        if up && matches!(c, '°' | '\'' | '′') {
             s.push_str("{}");
         }
         up = c == '°';

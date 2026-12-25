@@ -37,6 +37,12 @@ const SAME: &[(&str, &str)] = &[
     ("ch", "cosh"), ("th", "tanh"),
 ];
 
+/// Would `name(x)` be something else than the function with this name?
+pub fn callable(name: &str) -> bool {
+    let name = without_primes(name).0;
+    func_name(name).is_some() || crate::ops::is_cmd(name)
+}
+
 fn func_name(n: &str) -> Option<&'static str> {
     let n = SAME.iter().find(|a| a.0 == n).map_or(n, |a| a.1);
     FUNCS.iter().find(|f| f.0 == n).map(|f| f.0)
@@ -742,8 +748,47 @@ enum Tok {
     End,
 }
 
-fn lex(src: &str) -> Result<Vec<Tok>, Error> {
+/// `0,5x` for people who write 0.5 with a comma. Only for text that cannot be read as it is: `(0,5)` is a point.
+pub fn with_points(src: &str) -> Option<String> {
     let c: Vec<char> = src.chars().collect();
+    let digit = |i: usize| c.get(i).is_some_and(char::is_ascii_digit);
+    let mut text = false;
+    // The dot in `1.5,2` shows that this comma is none.
+    let number = |i: usize| c[..i].iter().rev().take_while(|c| c.is_ascii_digit() || **c == '.').any(|c| *c == '.') || c[i + 1..].iter().take_while(|c| c.is_ascii_digit() || **c == '.').any(|c| *c == '.');
+    let out: String = (0..c.len())
+        .map(|i| {
+            text ^= matches!(c[i], '"' | '“' | '”');
+            if c[i] == ',' && !text && i > 0 && digit(i - 1) && digit(i + 1) && !number(i) { '.' } else { c[i] }
+        })
+        .collect();
+    (out != src).then_some(out)
+}
+
+fn lex(src: &str) -> Result<Vec<Tok>, Error> {
+    // Signs that keyboards of phones write instead of ' and "
+    let mut c: Vec<char> = Vec::with_capacity(src.len());
+    let mut chars = src.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' | '“' | '”' => {
+                // A text stays as it is.
+                c.push('"');
+                while let Some(t) = chars.next() {
+                    if t == '"' || ch != '"' && t == '”' {
+                        c.push('"');
+                        break;
+                    }
+                    c.push(t);
+                    if t == '\\' {
+                        c.extend(chars.next());
+                    }
+                }
+            }
+            '′' | '’' | '‘' | '´' => c.push('\''),
+            '″' => c.extend(['\'', '\'']),
+            _ => c.push(ch),
+        }
+    }
     let mut out = vec![];
     let mut i = 0;
     while i < c.len() {
@@ -790,7 +835,7 @@ fn lex(src: &str) -> Result<Vec<Tok>, Error> {
             }
             i += 1;
             out.push(Tok::Str(s));
-        } else if let Some((_, sym)) = [("<=", '≤'), (">=", '≥'), ("==", '≡'), ("!=", '≠'), ("<>", '≠'), ("&&", '∧'), ("||", '∨')]
+        } else if let Some((_, sym)) = [("<=", '≤'), (">=", '≥'), ("==", '≡'), ("!=", '≠'), ("<>", '≠'), ("&&", '∧'), ("||", '∨'), ("**", '^')]
             .iter()
             .find(|(t, _)| t.chars().eq(c[i..].iter().copied().take(2)))
         {
@@ -798,7 +843,7 @@ fn lex(src: &str) -> Result<Vec<Tok>, Error> {
             i += 2;
         } else {
             out.push(Tok::Sym(match ch {
-                '−' | '–' => '-',
+                '−' | '–' | '—' => '-',
                 '×' | '·' | '⋅' => '*',
                 '÷' => '/',
                 _ if raised(ch).is_some() || ch == '⁻' => {
@@ -899,6 +944,8 @@ struct Parser<'a> {
     bars: usize,
     /// A letter without a meaning that could become a slider
     missing: Option<String>,
+    /// In the conditions of `If(x = 1, 2, x)`, a single `=` compares.
+    equal: bool,
 }
 
 const HIGHEST: usize = 400;
@@ -917,7 +964,7 @@ fn parser<'a>(src: &str, s: &'a dyn Scope, var: Option<&str>) -> Result<Parser<'
     if src.len() > 100_000 {
         return err("syntax", "too long");
     }
-    Ok(Parser { t: lex(src)?, i: 0, s, depth: 0, high: 0, var: var.map(String::from), bars: 0, missing: None })
+    Ok(Parser { t: lex(src)?, i: 0, s, depth: 0, high: 0, var: var.map(String::from), bars: 0, missing: None, equal: false })
 }
 
 /// The letter in a function or an equation that has no meaning yet: `a` in `f(x) = a x^2`.
@@ -957,8 +1004,19 @@ impl Parser<'_> {
 
     fn stmt(&mut self, src: &str) -> Result<(Option<String>, Stmt), Error> {
         let mut name = None;
-        if let Some((f, x)) = self.head() {
-            if func_name(&f).is_some() || crate::ops::is_cmd(&f) || self.s.lookup(without_primes(&f).0).is_some_and(|i| self.s.kind(i) == Kind::Function && f.ends_with('\'')) {
+        if let [Tok::Name(y), Tok::Sym('('), Tok::Name(x), Tok::Sym(')'), Tok::Sym('='), ..] = &self.t[..]
+            && y == "y"
+            && x == "x"
+        {
+            // `y(x) = x^2`: a function without a name
+            (self.var, self.i) = (Some("x".into()), 5);
+        } else if let (Some(_), [Tok::Name(y), Tok::Sym('='), ..]) = (&self.var, &self.t[..])
+            && y == "y"
+        {
+            // A new formula for a function, written as `y = x^2`
+            self.i = 2;
+        } else if let Some((f, x)) = self.head() {
+            if callable(&f) || self.s.lookup(without_primes(&f).0).is_some_and(|i| self.s.kind(i) == Kind::Function && f.ends_with('\'')) {
                 return err("name", f);
             }
             (name, self.var) = (Some(f), Some(x));
@@ -991,18 +1049,19 @@ impl Parser<'_> {
         }
         if self.eat('=') {
             let r = self.expr()?;
+            if e == Expr::Var(1) && r.only_x() && number(self.s, &r) && self.eat(',') {
+                // `y = x^2, 0 <= x < 2`
+                let e = self.part(r)?;
+                self.end()?;
+                return Ok((name, Stmt::Function("x".into(), e)));
+            }
             self.end()?;
             return if e.has_vars() || r.has_vars() { Ok((name, Stmt::Equation(e, r))) } else { err("equation", src) };
         }
-        let number = |e: &Expr| matches!(e.kind(self.s), Ok(Kind::Num | Kind::Angle));
-        if e.only_x() || self.var.is_some() && number(&e) {
+        if e.only_x() || self.var.is_some() && number(self.s, &e) {
             // `f(x) = x^2, 0 <= x < 3`
             if self.eat(',') {
-                let c = self.logic()?;
-                match c.kind(self.s)? {
-                    Kind::Bool => e = Expr::Cmd(Op::If, Kind::Num, vec![c, e]),
-                    k => return err("condition", k.name()),
-                }
+                e = self.part(e)?;
             }
             self.end()?;
             match e.kind(self.s)? {
@@ -1016,6 +1075,15 @@ impl Parser<'_> {
             return err("equation", src);
         }
         Ok((name, Stmt::Expr(e)))
+    }
+
+    /// A function only where the condition holds that follows
+    fn part(&mut self, e: Expr) -> Result<Expr, Error> {
+        let c = self.logic()?;
+        match c.kind(self.s)? {
+            Kind::Bool => Ok(Expr::Cmd(Op::If, Kind::Num, vec![c, e])),
+            k => err("condition", k.name()),
+        }
     }
 
     fn peek(&self) -> &Tok {
@@ -1062,7 +1130,7 @@ impl Parser<'_> {
         let mut left = self.expr()?;
         let mut out: Option<Expr> = None;
         // `0 < a < 2` means both.
-        while let Some(op) = ['<', '>', '≤', '≥', '≡', '≠'].into_iter().find(|&c| self.eat(c)) {
+        while let Some(op) = ['<', '>', '≤', '≥', '≡', '≠'].into_iter().find(|&c| self.eat(c)).or_else(|| (self.equal && self.eat('=')).then_some('≡')) {
             let high = self.high;
             let right = self.expr()?;
             let c = Expr::Bin(op, Box::new(left), Box::new(right.clone()));
@@ -1242,7 +1310,7 @@ impl Parser<'_> {
     }
 
     fn is_num(&self, e: &Expr) -> bool {
-        matches!(e.kind(self.s), Ok(Kind::Num | Kind::Angle))
+        number(self.s, e)
     }
 
     /// Reads what follows the name of a built-in function: `(x)`, `^2(x)` or `2x`.
@@ -1296,7 +1364,7 @@ impl Parser<'_> {
         let one = |c: &[char]| c.iter().map(char::to_string).collect::<Vec<_>>();
         for k in 1..c.len() {
             let end: String = c[k..].iter().collect();
-            let f = func_name(&end).is_some() && !reserved_letter(&end) || call && self.s.lookup(&end).is_some_and(|i| self.s.kind(i) == Kind::Function);
+            let f = func_name(&end).is_some() && !reserved_letter(&end) || self.glued(&end, call).is_some() || call && self.s.lookup(&end).is_some_and(|i| self.s.kind(i) == Kind::Function);
             if f && c[..k].iter().all(|&c| known(c)) {
                 let mut v = one(&c[..k]);
                 v.push(end);
@@ -1305,6 +1373,23 @@ impl Parser<'_> {
         }
         let fits = c.iter().any(|&c| var(c)) && (c.iter().all(|&c| known(c)) || c.len() == 2 && var(c[1]));
         fits.then(|| one(&c))
+    }
+
+    /// `sinx`, `lnx` and `sin2x`, written without a blank: the function and the rest. But neither `sin2(x)` nor `log2x`,
+    /// which could mean something else.
+    fn glued(&self, n: &str, call: bool) -> Option<(String, Vec<Tok>)> {
+        let f = FUNCS[..19].iter().chain(&FUNCS[22..]).map(|f| f.0).chain(SAME.iter().map(|s| s.0)).filter(|f| n.starts_with(f) && !reserved_letter(f)).max_by_key(|f| f.len())?;
+        let rest = &n[f.len()..];
+        let letters = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        let digits = &rest[..rest.len() - letters.len()];
+        let var = |c: char| self.var.as_ref().map_or(c == 'x', |v| v.chars().eq([c]));
+        let known = |c: char| var(c) || matches!(c, 'e' | 'π') || self.s.lookup(&c.to_string()).is_some_and(|i| matches!(self.s.kind(i), Kind::Num | Kind::Angle));
+        if call || letters.is_empty() || !letters.chars().all(known) || !digits.is_empty() && matches!(f, "log" | "lg") {
+            return None;
+        }
+        let mut t: Vec<Tok> = digits.parse().ok().map(Tok::Num).into_iter().collect();
+        t.extend(letters.chars().map(|c| Tok::Name(c.into())));
+        Some((f.into(), t))
     }
 
     fn named(&mut self, n: String) -> Result<Expr, Error> {
@@ -1336,7 +1421,10 @@ impl Parser<'_> {
         // Also when an object has the same name
         if call && crate::ops::is_cmd(&n) {
             self.i += 1;
-            let mut v = self.args()?;
+            let equal = std::mem::replace(&mut self.equal, n.eq_ignore_ascii_case("if"));
+            let v = self.args();
+            self.equal = equal;
+            let mut v = v?;
             let kinds = |v: &[Expr]| v.iter().map(|e| e.kind(self.s)).collect::<Result<Vec<_>, _>>();
             let mut k = kinds(&v)?;
             let mut cmd = find_cmd(&n, &k);
@@ -1402,8 +1490,14 @@ impl Parser<'_> {
                 _ => {}
             }
         }
-        // `log_2(x)`
-        if let Some(b) = n.strip_prefix("log_").filter(|_| call) {
+        if let Some((f, t)) = self.glued(&n, call) {
+            self.i -= 1;
+            self.t.splice(self.i..=self.i, std::iter::once(Tok::Name(f)).chain(t));
+            return self.atom();
+        }
+        // `log_2(x)`, `log2(x)`
+        let short = n.strip_prefix("log").filter(|b| b.parse::<u32>().is_ok());
+        if let Some(b) = n.strip_prefix("log_").or(short).filter(|_| call) {
             let base = match b.parse::<u32>() {
                 Ok(b) => Expr::Num(f64::from(b)),
                 _ => match self.s.lookup(b).filter(|&i| matches!(self.s.kind(i), Kind::Num | Kind::Angle)) {
@@ -1435,6 +1529,10 @@ impl Parser<'_> {
         }
         err("unknown", n)
     }
+}
+
+fn number(s: &dyn Scope, e: &Expr) -> bool {
+    matches!(e.kind(s), Ok(Kind::Num | Kind::Angle))
 }
 
 /// `x`, `y` and `z` are functions only in front of a bracket.

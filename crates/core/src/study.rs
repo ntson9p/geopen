@@ -30,7 +30,7 @@ pub struct Found {
 }
 
 /// More bars than anybody can see
-const BARS: f64 = 2000.0;
+pub const BARS: f64 = 2000.0;
 /// Polygons with more sides are sampled curves.
 const SIDES: usize = 64;
 
@@ -959,6 +959,11 @@ mod tests {
             ("f(x) = (x^2-2)/(x-sqrt(2)); f(sqrt(2))", "-"),
             ("f(x) = sin(x)/(x-pi); f(pi)", "-"),
             ("f(x) = (x-x)/(sqrt(3)^2-3); f(3)", "-?"),
+            // The root of something that is always 0
+            ("f(x) = sqrt((x-x)+min(x,x)-x); f''(1)", "0"),
+            ("f(x) = sqrt(min(x,x)-x)+x^2; f''(1)", "-?"),
+            ("f(x) = acos(x)*(x-x); f'(1)", "-"),
+            ("f(x) = abs(x)*(x-x); f'(0)", "0"),
             // Must not crash
             ("Root(ln(x+x^x))", "range Root(ln(x+x^x))"),
             ("a = 0; f(x) = e^(x*(e^x)^(a*x)); Root(f)", "none"),
@@ -968,6 +973,12 @@ mod tests {
             ("Extremum(x-(1+1/10^17)*sin(x), -1, 1)", "unproven Extremum(x-(1+1/10^17)*sin(x), -1, 1)"),
             ("Root(floor(x)*sqrt(0.00000001-(x-0.3)^2), -10, 10)", "flat Root(floor(x)*sqrt(0.00000001-(x-0.3)^2), -10, 10)"),
             ("Root((x-7)^1.5-x+7)", "(7, 0) (8, 0)"),
+            // Exactly between two parts of the search
+            ("Extremum(If(x<=2, x^8), -1, 1)", "(0, 0)"),
+            ("Extremum(cosh(x)*x^8, -1, 1)", "(0, 0)"),
+            ("InflectionPoint(cosh(x)*x^9, -1, 1)", "(0, 0)"),
+            ("Extremum(cosh(x)*x^9, -1, 1)", "none Extremum(cosh(x)*x^9, -1, 1)"),
+            ("LowerSum(If(x<=2, x^8), -1, 1, 5)", "0.013439"),
             ("Extremum(x+sin(x), 0, 10)", "none Extremum(x+sin(x), 0, 10)"),
             // A place that is only known roughly
             ("Integral(floor(sin(x))+5, 1, 2)", "5?"),
@@ -1096,7 +1107,7 @@ mod tests {
             ("RectangleSum(x^2, 0, 2, 4)", "2.625"),
             ("TrapezoidalSum(x^2, 0, 2, 4)", "2.75"),
             ("UpperSum(tan(x), 0, pi/2, 4)", "-?"),
-            ("UpperSum(x^2, 0, 2, 2.5)", "-"),
+            ("UpperSum(x^2, 0, 2, 2.5)", "bars 2.5"),
             ("f(x) = tan(x); f(pi/2)", "-"),
             ("f(x) = sqrt(pi - x); f(pi)", "0"),
             ("f(x) = floor(x/pi); f(3pi)", "3?"),

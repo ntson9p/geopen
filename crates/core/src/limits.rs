@@ -1103,11 +1103,20 @@ impl Walk {
         // Beside it, the derivative is a formula. The function has to have values, too.
         let mut r = self.run(f, a);
         if d > 0 && !matches!(r, Err(Fail::Undefined | Fail::Closer | Fail::Finer(_))) {
+            if r.as_ref().is_ok_and(|r| r.u.is_none() && r.end == i32::MAX && (r.is_zero() || r.lo == 0 && r.c.len() == 1)) {
+                // A fixed number
+                self.inner = old;
+                return Ok(Near { q: Exact::num(Q::ZERO), ..Near::num(ZERO) });
+            }
             let mut g = f.derived();
             for _ in 1..d {
                 g = g.and_then(|g| g.derived());
             }
             r = g.map_or(Err(Fail::Unknown), |g| self.run(&g, a));
+            if matches!(r, Err(Fail::Undefined)) {
+                // The formula is 0/0, like for √u where u is 0 all along. The derivative itself exists.
+                r = Err(Fail::Unknown);
+            }
         }
         self.inner = old;
         r

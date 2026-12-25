@@ -1237,7 +1237,7 @@ impl Engine {
                     paint(&mut self.doc, &ids);
                     made.extend(ids);
                 }
-                Err(e) if ["empty", "none", "unproven"].contains(&e.key) => {
+                Err(e) if ["empty", "none", "unproven", "copy"].contains(&e.key) => {
                     // Nothing in common right now: no step to undo, but a word about it.
                     self.cancel();
                     self.notice = Some(e);

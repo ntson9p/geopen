@@ -743,7 +743,16 @@ impl<'a> Hunt<'a> {
                 continue;
             }
             if d > 0 && !corner && (g.lo >= 0.0 || g.hi <= 0.0) {
-                // 1 + cos x can be 0, but does not change its sign.
+                // 1 + cos x can be 0, but does not change its sign. At the end of this part it still can:
+                // the other sign can begin there.
+                for e in [l, r] {
+                    if self.sign(e, d) == 0 {
+                        match self.rest.last_mut() {
+                            Some(p) if p.hi >= e - tiny(e) => p.hi = p.hi.max(e),
+                            _ => self.rest.push(I::at(e)),
+                        }
+                    }
+                }
                 continue;
             }
             if j.def && j.cont && usize::from(j.smooth) > d && !dg.has(0.0) && dg.is_finite() {

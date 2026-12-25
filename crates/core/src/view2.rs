@@ -673,6 +673,8 @@ impl View2 {
 /// objects beside them. Gives the middle, half of the width and height, and the ratio of the axes.
 fn room(graphs: &[&Fun], other: &[(V3, f64)], round: bool, shape: f64) -> (V3, [f64; 2], f64) {
     use crate::calculus::{asymptotes, bound, spots};
+    use crate::graph::tears;
+    use crate::limits::Lim;
     let mut p: Vec<(f64, f64)> = other.iter().map(|q| (q.0.x, q.0.y)).collect();
     let mut x: Vec<f64> = p.iter().map(|p| p.0).collect();
     for f in graphs {
@@ -687,6 +689,15 @@ fn room(graphs: &[&Fun], other: &[(V3, f64)], round: bool, shape: f64) -> (V3, [
         }
         if let Some(a) = asymptotes(&f.tape, None) {
             x.extend(a.vertical.iter().take(20).map(|s| s.x()));
+        }
+        // The ends of the graph, like for x² with 6 ≤ x ≤ 8
+        let ends = tears(&f.tape, -1e4, 1e4, 1e-3);
+        if ends.crowds.is_empty() && f.tape.cost < 200 {
+            let ends: Vec<_> = ends.list.iter().filter(|s| s.sides.iter().filter(|s| s.lim == Lim::Undefined).count() == 1).collect();
+            for s in ends.iter().filter(|_| ends.len() <= 20) {
+                x.push(s.p.i.mid());
+                p.extend(s.sides.iter().chain([&s.here]).filter_map(|v| if let Lim::At(y) = v.lim { Some((s.p.i.mid(), y.mid())) } else { None }));
+            }
         }
     }
     let range = |v: &mut dyn Iterator<Item = f64>| v.fold((f64::MAX, f64::MIN), |m, v| (m.0.min(v), m.1.max(v)));

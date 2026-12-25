@@ -130,12 +130,12 @@ pub fn value(v: &Value, d: usize) -> String {
 
 /// A formula as it is written by hand, with the present values of its sliders: `2x² − 1`
 pub fn formula(e: &Expr, s: &dyn Scope) -> String {
-    write(e, s).0
+    write(e, s).whole()
 }
 
 /// The same with the names of the sliders: `ax² − 1`
 pub fn formula_with_names(e: &Expr, s: &dyn Scope) -> String {
-    write(e, &Named(s)).0
+    write(e, &Named(s)).whole()
 }
 
 /// A scope in which every number stands for its name
@@ -168,55 +168,120 @@ pub fn short(v: f64, d: usize) -> String {
     number(v, n)
 }
 
-/// The text and how strongly it holds together: 1 comparison, 2 sum, 3 product, 4 number in front of a letter, 5 power, 6 letter
-fn write(e: &Expr, s: &dyn Scope) -> (String, u8) {
-    let at = |e: &Expr, min: u8| {
-        let (t, k) = write(e, s);
-        if k < min { format!("({t})") } else { t }
-    };
-    let num = |v: f64, t: String| (t, if v < 0.0 { 2 } else { 6 });
+/// A part of a formula
+struct Part {
+    /// Without a minus in front
+    t: String,
+    /// How strongly it holds together: 0 pieces, 1 comparison, 2 sum, 3 product, 5 power or root, 6 letter
+    k: u8,
+    /// Is there a minus in front of a single product?
+    minus: bool,
+    /// Its value if it is a fixed number, and whether that is the value of a slider
+    v: Option<f64>,
+    slider: bool,
+}
+
+impl Part {
+    fn new(t: impl Into<String>, k: u8) -> Part {
+        Part { t: t.into(), k, minus: false, v: None, slider: false }
+    }
+    fn number(v: f64, t: String) -> Part {
+        let minus = t.starts_with('−');
+        Part { t: t.trim_start_matches('−').into(), k: 6, minus, v: Some(v), slider: false }
+    }
+    fn whole(self) -> String {
+        if self.minus { format!("−{}", self.t) } else { self.t }
+    }
+    /// In brackets if it holds together less than `min`
+    fn at(self, min: u8) -> String {
+        if (if self.minus { 2 } else { self.k }) < min { format!("({})", self.whole()) } else { self.whole() }
+    }
+    fn neg(self) -> Part {
+        let v = self.v.map(|v| -v);
+        if self.minus {
+            return Part { minus: false, v, ..self };
+        }
+        if v == Some(0.0) {
+            return self;
+        }
+        if self.k < 3 { Part { minus: true, ..Part::new(format!("({})", self.t), 6) } } else { Part { minus: true, v, ..self } }
+    }
+}
+
+/// Has it a value for every x?
+fn everywhere(e: &Expr, s: &dyn Scope) -> bool {
     match e {
-        Expr::Num(v) => num(*v, show_num(*v).replace('-', "−")),
-        Expr::Pi => ("π".into(), 6),
-        Expr::E => ("e".into(), 6),
-        Expr::Var(_) => (s.var().into(), 6),
-        Expr::Deg(a) => (format!("{}°", at(a, 6)), 5),
-        Expr::Ref(i) => match s.value(*i).number() {
-            Some(v) => num(v, short(v, s.digits())),
-            None => (s.name(*i).into(), 6),
-        },
-        Expr::Neg(a) => (format!("−{}", at(a, 3)), 2),
+        Expr::Num(_) | Expr::Pi | Expr::E | Expr::Var(_) => true,
+        Expr::Ref(i) => s.value(*i).number().is_some(),
+        Expr::Neg(a) | Expr::Deg(a) => everywhere(a, s),
+        Expr::Bin('+' | '-' | '*', a, b) => everywhere(a, s) && everywhere(b, s),
+        Expr::Bin('^', a, n) => everywhere(a, s) && matches!(**n, Expr::Num(n) if n > 0.0 && n.fract() == 0.0),
+        Expr::Fn(f, v) => {
+            use Func::*;
+            matches!(f, Sin | Cos | Exp | Abs | Atan | Sinh | Cosh | Tanh | Floor | Ceil | Round | Sign | Cbrt | Min | Max) && v.iter().all(|a| everywhere(a, s))
+        }
+        _ => false,
+    }
+}
+
+fn write(e: &Expr, s: &dyn Scope) -> Part {
+    let at = |e: &Expr, min: u8| write(e, s).at(min);
+    let all = |e: &Expr| write(e, s).whole();
+    // The value of a slider
+    let slider = |v: f64| Part { slider: true, ..Part::number(v, short(v, s.digits())) };
+    match e {
+        Expr::Num(v) => Part::number(*v, show_num(*v).replace('-', "−")),
+        Expr::Pi => Part::new("π", 6),
+        Expr::E => Part::new("e", 6),
+        Expr::Var(_) => Part::new(s.var(), 6),
+        Expr::Deg(a) => Part::new(format!("{}°", at(a, 6)), 5),
+        Expr::Ref(i) => s.value(*i).number().map_or_else(|| Part::new(s.name(*i), 6), slider),
+        Expr::Neg(a) => write(a, s).neg(),
         Expr::Bin(op @ ('+' | '-'), a, b) => {
-            let (l, (r, k)) = (write(a, s), write(b, s));
-            // `x² + −3x` is x² − 3x.
-            let (minus, r) = match r.strip_prefix('−').filter(|r| k == 2 && !r.contains([' '])) {
-                Some(r) => (*op == '+', r.to_string()),
-                None => (*op == '-', if k < 2 || k == 2 && *op == '-' { format!("({r})") } else { r }),
-            };
-            if l.0 == "0" {
-                return if minus { (format!("−{r}"), 2) } else { (r, 2) };
-            }
-            if r == "0" {
+            let (l, r) = (write(a, s), write(b, s));
+            if r.v == Some(0.0) {
                 return l;
             }
-            (format!("{} {} {r}", if l.1 < 2 { format!("({})", l.0) } else { l.0 }, if minus { '−' } else { '+' }), 2)
+            let r = if *op == '-' { r.neg() } else { r };
+            if l.v == Some(0.0) {
+                return r;
+            }
+            let l = l.at(2);
+            // `x² + −3x + 1` is x² − 3x + 1.
+            let r = if r.minus || r.k >= 2 { r.whole() } else { format!("({})", r.t) };
+            Part::new(match r.strip_prefix('−') {
+                Some(r) => format!("{l} − {r}"),
+                None => format!("{l} + {r}"),
+            }, 2)
         }
         Expr::Bin('*', a, b) => {
-            let ((l, i), (r, j)) = (write(a, s), write(b, s));
+            let (l, r) = (write(a, s), write(b, s));
             // 0 · x is 0, but 0 · ln(x) has no value for x < 0.
-            if (l == "0" || r == "0") && e.degree().is_some() {
-                return ("0".into(), 6);
+            if l.v == Some(0.0) && everywhere(b, s) || r.v == Some(0.0) && everywhere(a, s) {
+                return Part { slider: l.slider || r.slider, ..Part::number(0.0, "0".into()) };
             }
-            if l == "1" {
-                return (r, j);
+            if l.v == Some(1.0) {
+                return r;
             }
-            if l == "−1" {
-                return (format!("−{}", if j < 3 { format!("({r})") } else { r }), 2);
+            if l.v == Some(-1.0) {
+                return r.neg();
+            }
+            if let (Some(x), Some(y), true) = (l.v, r.v, l.slider || r.slider) {
+                // `2 · 1.5 x` is 3x, if that is not rounded.
+                let v = (x * y * 1e12).round() / 1e12;
+                let t = short(v, s.digits());
+                if t.replace('−', "-").parse() == Ok(v) {
+                    return slider(v);
+                }
+            }
+            if r.v == Some(1.0) && r.slider {
+                return l;
             }
             let digit = |t: &str| t.starts_with(|c: char| c.is_ascii_digit() || c == '.');
-            let minus = i == 2 && l.starts_with('−') && !l.contains(' ');
-            let l = if i < 3 && !minus { format!("({l})") } else { l };
-            let r = if j < 3 { format!("({r})") } else { r };
+            let minus = l.minus;
+            let number = l.v.is_some();
+            let l = if l.k < 3 { format!("({})", l.t) } else { l.t };
+            let r = r.at(3);
             // `ax²`, but `a·sin(x)`
             let short = matches!(last(a), Expr::Ref(i) if l.ends_with(s.name(*i)) && s.name(*i).chars().count() == 1)
                 && match &**b {
@@ -224,61 +289,72 @@ fn write(e: &Expr, s: &dyn Scope) -> (String, u8) {
                     Expr::Bin('^', x, _) => matches!(**x, Expr::Var(_)),
                     _ => false,
                 };
-            let joined = l.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | '−')) && !digit(&r) || r.starts_with('(') || short;
-            (format!("{l}{}{r}", if joined { "" } else { "·" }), if minus { 2 } else { 3 })
+            // Everybody reads `x/2(x + 1)` in another way.
+            let joined = number && !digit(&r) || r.starts_with('(') && !l.contains(['/', '√', '∛', '^']) || short;
+            Part { minus, ..Part::new(format!("{l}{}{r}", if joined { "" } else { "·" }), 3) }
         }
-        Expr::Bin('/', a, b) => (format!("{}/{}", at(a, 3), at(b, 5)), 3),
+        Expr::Bin('/', a, b) => {
+            let (l, r) = (write(a, s), write(b, s));
+            if r.v == Some(1.0) && r.slider {
+                return l;
+            }
+            let minus = l.minus;
+            let l = if l.k < 3 { format!("({})", l.t) } else { l.t };
+            Part { minus, ..Part::new(format!("{l}/{}", r.at(5)), 3) }
+        }
         Expr::Bin('^', a, b) => {
-            let up = match **b {
-                Expr::Num(n) if n.fract() == 0.0 && n.abs() < 1000.0 => {
-                    let t: String = show_num(n).chars().map(|c| if c == '-' { '⁻' } else { ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'][c.to_digit(10).unwrap_or(0) as usize] }).collect();
-                    t
+            let r = write(b, s);
+            if r.v == Some(1.0) && r.slider {
+                return write(a, s);
+            }
+            let up = match r.v {
+                Some(n) if n.fract() == 0.0 && n.abs() < 1000.0 => {
+                    show_num(n).chars().map(|c| if c == '-' { '⁻' } else { ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'][c.to_digit(10).unwrap_or(0) as usize] }).collect()
                 }
-                _ => format!("^{}", at(b, 6)),
+                _ => format!("^{}", r.at(6)),
             };
-            let l = match &**a {
+            if let Expr::Fn(f, v) = &**a
+                && v.len() == 1
+                && !up.starts_with(['^', '⁻'])
+                && !matches!(f, Func::Sqrt | Func::Cbrt | Func::Abs | Func::X | Func::Y | Func::Z)
+            {
                 // sin²(x)
-                Expr::Fn(f, v) if v.len() == 1 && !up.starts_with(['^', '⁻']) && !matches!(f, Func::Sqrt | Func::Cbrt | Func::Abs) => {
-                    let (n, x) = (word(*f), write(&v[0], s).0);
-                    return (format!("{n}{up}({x})"), 5);
-                }
-                a => at(a, 6),
-            };
-            (format!("{l}{up}"), 5)
+                return Part::new(format!("{}{up}({})", word(*f), all(&v[0])), 5);
+            }
+            Part::new(format!("{}{up}", at(a, 6)), 5)
         }
-        Expr::Bin('≡', a, b) => (format!("{} = {}", at(a, 2), at(b, 2)), 1),
-        Expr::Bin(op @ ('<' | '>' | '≤' | '≥' | '≠'), a, b) => (format!("{} {op} {}", at(a, 2), at(b, 2)), 1),
+        Expr::Bin('≡', a, b) => Part::new(format!("{} = {}", at(a, 2), at(b, 2)), 1),
+        Expr::Bin(op @ ('<' | '>' | '≤' | '≥' | '≠'), a, b) => Part::new(format!("{} {op} {}", at(a, 2), at(b, 2)), 1),
         Expr::Bin('∧', a, b) => match (&**a, &**b) {
             (Expr::Bin(o @ ('<' | '≤' | '>' | '≥'), x, m), Expr::Bin(p @ ('<' | '≤' | '>' | '≥'), n, y)) if m == n && matches!(o, '<' | '≤') == matches!(p, '<' | '≤') => {
-                (format!("{} {o} {} {p} {}", at(x, 2), at(m, 2), at(y, 2)), 1)
+                Part::new(format!("{} {o} {} {p} {}", at(x, 2), at(m, 2), at(y, 2)), 1)
             }
-            _ => (format!("{} ∧ {}", at(a, 1), at(b, 1)), 1),
+            _ => Part::new(format!("{} ∧ {}", at(a, 1), at(b, 1)), 1),
         },
-        Expr::Bin('∨', a, b) => (format!("{} ∨ {}", at(a, 1), at(b, 1)), 0),
-        Expr::Bin(op, a, b) => (format!("{} {op} {}", at(a, 6), at(b, 6)), 0),
-        Expr::Bool(b) => (b.to_string(), 6),
-        Expr::Not(a) => (format!("¬{}", at(a, 6)), 5),
-        Expr::Fn(Func::Abs, v) if v.len() == 1 => (format!("|{}|", write(&v[0], s).0), 6),
+        Expr::Bin('∨', a, b) => Part::new(format!("{} ∨ {}", at(a, 1), at(b, 1)), 0),
+        Expr::Bin(op, a, b) => Part::new(format!("{} {op} {}", at(a, 6), at(b, 6)), 0),
+        Expr::Bool(b) => Part::new(b.to_string(), 6),
+        Expr::Not(a) => Part::new(format!("¬{}", at(a, 6)), 5),
+        Expr::Fn(Func::Abs, v) if v.len() == 1 => Part::new(format!("|{}|", all(&v[0])), 6),
         Expr::Fn(f @ (Func::Sqrt | Func::Cbrt), v) if v.len() == 1 => {
-            let a = &v[0];
-            let (t, k) = write(a, s);
-            (format!("{}{}", if *f == Func::Sqrt { '√' } else { '∛' }, if k < 6 || t.chars().count() > 1 && !matches!(a, Expr::Num(_)) { format!("({t})") } else { t }), 6)
+            let a = write(&v[0], s);
+            let one = !a.minus && a.k == 6 && (a.t.chars().count() == 1 || a.v.is_some());
+            let t = a.whole();
+            // (√x)², because √x² can mean something else
+            Part::new(format!("{}{}", if *f == Func::Sqrt { '√' } else { '∛' }, if one { t } else { format!("({t})") }), 5)
         }
-        Expr::Call(i, d, a) => (format!("{}{}({})", s.name(*i), "′".repeat(*d as usize), write(a, s).0), 6),
+        Expr::Call(i, d, a) => Part::new(format!("{}{}({})", s.name(*i), "′".repeat(*d as usize), all(a)), 6),
         Expr::Lambda(a) => write(a, s),
-        Expr::Cmd(Op::If, _, v) if v.len() == 2 => (format!("{}, {}", write(&v[1], s).0, write(&v[0], s).0), 0),
+        Expr::Cmd(Op::If, _, v) if v.len() == 2 => Part::new(format!("{}, {}", all(&v[1]), all(&v[0])), 0),
         Expr::Cmd(Op::If, _, v) => {
             let part = |p: &[Expr]| match p {
-                [c, a] => format!("{}, {}", write(a, s).0, write(c, s).0),
-                _ => write(&p[0], s).0,
+                [c, a] => format!("{}, {}", all(a), all(c)),
+                _ => all(&p[0]),
             };
-            (format!("{{{}}}", v.chunks(2).map(part).collect::<Vec<_>>().join("; ")), 6)
+            Part::new(format!("{{{}}}", v.chunks(2).map(part).collect::<Vec<_>>().join("; ")), 6)
         }
-        Expr::Cmd(..) | Expr::Tuple(_) | Expr::Fn(Func::X | Func::Y | Func::Z, _) => match e.eval(s).number() {
-            Some(v) => num(v, short(v, s.digits())),
-            None => (e.show(s), 6),
-        },
-        Expr::Fn(f, v) => (format!("{}({})", word(*f), v.iter().map(|e| write(e, s).0).collect::<Vec<_>>().join(", ")), 6),
+        Expr::Cmd(..) | Expr::Tuple(_) | Expr::Fn(Func::X | Func::Y | Func::Z, _) => e.eval(s).number().map_or_else(|| Part::new(e.show(s), 6), slider),
+        Expr::Fn(f, v) => Part::new(format!("{}({})", word(*f), v.iter().map(all).collect::<Vec<_>>().join(", ")), 6),
     }
 }
 
@@ -359,5 +435,56 @@ mod tests {
         assert_eq!(number(123456789012345.0, 5), "123456789012345");
         let e = Conic { kind: ConicKind::Ellipse, c: ORIGIN, u: X, v: Y, a: 5.0, b: 3.0, arc: None, sector: false };
         assert_eq!(value(&Value::Conic(e), 2), "9x² + 25y² = 225");
+    }
+
+    /// Random formulas with sliders: what is shown is read as the same function again.
+    #[test]
+    fn formulas_mean_what_they_show() {
+        use crate::doc::Doc;
+        let mut x = 88172645463325252u64;
+        let mut rnd = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 11) % n
+        };
+        fn make(d: u64, rnd: &mut impl FnMut(u64) -> u64) -> String {
+            if d == 0 || rnd(6) == 0 {
+                return ["x", "x", "a", "b", "c", "2", "3", "0.5", "1", "(-2)", "(-x)", "pi"][rnd(12) as usize].into();
+            }
+            let mut a = || make(d - 1, rnd);
+            let (p, q) = (a(), a());
+            match rnd(14) {
+                0 | 1 => format!("({p}) + ({q})"),
+                2 | 3 => format!("({p}) - ({q})"),
+                4..=6 => format!("({p}) * ({q})"),
+                7 => format!("({p}) / ({q})"),
+                8 => format!("-({p})"),
+                9 => format!("({p})^{}", ["2", "3", "(-1)", "a", "0.5"][rnd(5) as usize]),
+                10 => format!("sqrt({p})"),
+                11 => format!("abs({p})"),
+                12 => format!("sin({p})^2"),
+                _ => format!("{}({p})", ["sin", "exp", "cbrt", "atan", "ln"][rnd(5) as usize]),
+            }
+        }
+        for _ in 0..4000 {
+            let mut d = Doc::new();
+            for n in ["a", "b", "c"] {
+                d.define(&format!("{n} = {}", ["0", "1", "-1", "2", "-3", "0.5", "-1.5"][rnd(7) as usize])).unwrap();
+            }
+            let f = make(1 + rnd(4), &mut rnd);
+            // Without the sliders that make it 0 all along
+            let Ok(ids) = d.define(&format!("f(x) = {f}")) else { continue };
+            let t = value(d.value(ids[0]), 6);
+            let back = d.define(&format!("g(x) = {t}")).unwrap_or_else(|e| panic!("{f}: {t}: {e:?}"));
+            let (Value::Function(f0), Value::Function(g0)) = (d.value(ids[0]), d.value(back[0])) else { panic!() };
+            for x in [-3.7, -1.3, -0.4, 0.3, 0.9, 1.6, 4.1] {
+                let same = match (f0.at(x, 0), g0.at(x, 0)) {
+                    (Some(a), Some(b)) => (a - b).abs() <= 1e-9 * (1.0 + a.abs()),
+                    (a, b) => a == b,
+                };
+                assert!(same, "{f} shows {t}, at {x}: {:?} {:?}", f0.at(x, 0), g0.at(x, 0));
+            }
+        }
     }
 }
