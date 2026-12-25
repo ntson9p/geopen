@@ -464,6 +464,12 @@ impl Code<'_> {
             return self.two(a, b, Op::Power);
         };
         self.ops.truncate(from);
+        // π − 1 − (π − 3) is 2, so that numbers below 0 have such a power, too.
+        let whole = Q::int(i.mid().round().clamp(-1e6, 1e6) as i128);
+        let near = !q.known() && !whole.interval().and(i).is_empty();
+        let same = if near { crate::algebra::command::is_fraction(b, whole, self.s) } else { Some(false) };
+        doubt(same.is_some());
+        let q = if same == Some(true) { whole } else { q };
         if q.is_whole() && q.n.abs() <= 1_000_000 {
             let n = q.n.unsigned_abs() as u32;
             if q.n < 0 {

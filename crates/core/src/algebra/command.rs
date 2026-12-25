@@ -514,6 +514,14 @@ fn sets(e: &Expr) -> Expr {
 /// Longest exact value that is shown when nobody has asked for it
 pub const SHOWN: usize = 24;
 
+/// Is a number without letters exactly this fraction? None if that is not known.
+pub fn is_fraction(e: &Expr, q: crate::rational::Q, s: &dyn Scope) -> Option<bool> {
+    let e = closed(e, s, &mut LONGEST.clone()).ok()?;
+    alone(|| {
+        let u = super::read::Reader::default().read(&e)?.sub(&super::form::Frac::rat(super::int::Rat::of(q)?))?;
+        if super::deep::vanishes(&u) { Some(true) } else { super::read::sign_of(&u).map(|s| s == 0) }
+    })
+}
 /// The text for an exact value `e` of a number that is shown as `v`. `Some(None)` if the decimal number says it all,
 /// and None if it is not the same number, or too long to read.
 pub fn exact_number(e: &Expr, v: f64, digits: usize, most: usize, s: &dyn Scope) -> Option<Option<String>> {

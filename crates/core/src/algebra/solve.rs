@@ -179,7 +179,7 @@ pub(super) fn truth(e: &Expr, v: K, range: Option<&(Frac, Frac)>) -> Result<Set,
             };
             let set = match where_true(v, &rd.conds, &u, test, range, 0) {
                 Some(s) => s,
-                None => return by_engine(l, r, &u, test, v, range),
+                None => return by_engine(l, r, &u, &rd.conds, test, v, range),
             };
             if disagrees(&set, l, r, test, v, range) {
                 return Err(Why::Mistake);
@@ -216,7 +216,7 @@ fn where_true(v: K, conds: &[Cond], u: &Frac, test: Test, range: Option<&(Frac, 
     side(&s, Cond::NonNeg(s.clone()))?.with(&side(&s.neg(), Cond::Pos(s.neg()))?, |a, b| a || b)
 }
 /// Where does the engine see it? This gives decimal numbers, like those of eˣ > 3x.
-fn by_engine(l: &Expr, r: &Expr, u: &Frac, test: Test, v: K, range: Option<&(Frac, Frac)>) -> Result<Set, Why> {
+fn by_engine(l: &Expr, r: &Expr, u: &Frac, conds: &[Cond], test: Test, v: K, range: Option<&(Frac, Frac)>) -> Result<Set, Why> {
     let to = |e: &Expr| super::check::with(e, &name(v), &Expr::Var(0));
     let f = Fun::new(&bin('-', to(l), to(r)), &Nobody);
     let ends = match range {
@@ -230,9 +230,9 @@ fn by_engine(l: &Expr, r: &Expr, u: &Frac, test: Test, v: K, range: Option<&(Fra
             Some(b) => Some((-b, b)),
         },
     };
-    ends.filter(|(a, b)| a.abs().max(b.abs()) < 1e9).and_then(|(a, b)| seen(&f, u, test, v, a, b)).ok_or(Why::Hard)
+    ends.filter(|(a, b)| a.abs().max(b.abs()) < 1e9).and_then(|(a, b)| seen(&f, u, conds, test, v, a, b)).ok_or(Why::Hard)
 }
-fn seen(f: &Fun, u: &Frac, test: Test, v: K, from: f64, to: f64) -> Option<Set> {
+fn seen(f: &Fun, u: &Frac, conds: &[Cond], test: Test, v: K, from: f64, to: f64) -> Option<Set> {
     let (s, t) = with_doubt(|| (spots(&f.tape, 0, from, to), tears(&f.tape, from, to, (to - from) * 1e-5))).0;
     if !s.all || s.flat || !t.crowds.is_empty() || s.list.len() + t.list.len() > 64 || !s.list.iter().all(|s| s.sure) || !t.list.iter().all(|t| t.known()) {
         return None;
@@ -270,7 +270,7 @@ fn seen(f: &Fun, u: &Frac, test: Test, v: K, from: f64, to: f64) -> Option<Set> 
             _ => return None,
         });
         if let Some((p, q, on)) = list.get(i) {
-            let known = exact.iter().find_map(|z| closest(z, *p).filter(|z| z.interval().is_some_and(|z| z.lo <= p.hi && p.lo <= z.hi)));
+            let known = exact.iter().find_map(|z| closest(z, *p).filter(|z| z.interval().is_some_and(|z| z.lo <= p.hi && p.lo <= z.hi))).or_else(|| recognized(&u.n, v, conds, *p));
             set.at.push(match (known, Rat::of(*q)) {
                 (_, Some(r)) => Frac::rat(r),
                 (Some(z), _) => z,
@@ -451,10 +451,33 @@ fn equation(l: &Expr, r: &Expr, x: &Expr, v: K, k: &Expr) -> Result<Solved, Why>
         parts.push(match z {
             Some(z) if z.step.is_none() => written(x, &z.at),
             _ if p.p.q.known() && p.sure => bin('≡', x.clone(), super::write::rat(&Rat::of(p.p.q).ok_or(Why::Hard)?)),
+            _ if p.sure && let Some(c) = u.as_ref().and_then(|u| recognized(&u.n, v, &rd.conds, p.p.i)) => written(x, &c),
             _ => bin('≈', x.clone(), Expr::Near(p.p.i.best())),
         });
     }
     Ok(Solved { e: all('∨', parts).unwrap_or(Expr::Bool(false)), k: None })
+}
+/// The zero of a sum that the engine has found in a narrow interval, as a formula: e for x ln(x) = e. It is one only if the
+/// sum with it is exactly 0.
+fn recognized(s: &Sum, v: K, conds: &[Cond], i: I) -> Option<Frac> {
+    let short = |i: I| Some(Q::within(i)).filter(|q| q.known() && *q != Q::ZERO && q.d <= 12 && q.n.abs() <= 1000).and_then(Rat::of);
+    let number = |e: Expr| Reader::default().read(&e);
+    let (one, pi) = (Frac::int(1), number(Expr::Pi)?);
+    let list = [
+        short(i).map(Frac::rat),
+        short(i.div(crate::interval::PI_I)).map(|q| pi.scale(&q)),
+        short(i.div(crate::interval::E_I)).and_then(|q| Some(exp(&one, &[])?.scale(&q))),
+        short(i.ln()).and_then(|q| exp(&Frac::rat(q), &[])),
+        short(i.exp()).and_then(|q| ln(&Frac::rat(q))),
+        short(i.powi(2)).and_then(|q| Some(root(2, &Frac::rat(q), &[])?.scale(&Rat::int(i64::from(i.sign()))))),
+    ];
+    list.into_iter().flatten().find(|c| {
+        let mut r = Reader::default();
+        c.interval().is_some_and(|c| !c.and(i.widened(1e-12)).is_empty())
+            && into_sum(s, v, c, &mut r).is_some_and(|u| u.is_zero())
+            && r.conds.is_empty()
+            && fits(conds, v, &One { at: c.clone(), step: None }) == Some(true)
+    })
 }
 /// x = 1, or x ≈ 1.32 if there is no short formula
 fn written(x: &Expr, p: &Frac) -> Expr {

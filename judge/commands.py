@@ -1,7 +1,7 @@
 """Judges what commands give without a range, at special places and for special parts, against exact fractions and Arb.
 
 usage: cargo run --release --example judge -- commands < judge/cases.txt | python judge/commands.py"""
-import ast, json, multiprocessing, sys, time
+import ast, json, math, multiprocessing, sys, time
 from fractions import Fraction as Q
 from flint import arb, ctx
 import truth
@@ -475,6 +475,13 @@ class Judge:
         near = [w for w in near if w not in (None, UNKNOWN)]
         # A cube root is steep at its end: as far again as the values beside it are apart.
         far = 3 * (max(near, key=float) - min(near, key=float)) if near else 0
+        # sqrt(sign(cos(x))) has a point of its own at pi/2.
+        n = round(v[0] * 12 / math.pi)
+        if near and abs(v[0] - n * math.pi / 12) < 1e-14 * (1 + abs(v[0])):
+            truth.ALIKE = True
+            w = self.f(N(None, arb.pi() * n / 12))
+            truth.ALIKE = False
+            if w not in (None, UNKNOWN): near.append(w)
         if near and not min(float(abs(w - v[1])) for w in near) <= 1e-7 * (1 + abs(v[1])) and not min(near, key=float) - far <= v[1] <= max(near, key=float) + far: self.fail(src, "beside the graph", v[0], v[1], y if y not in (None, UNKNOWN) else None)
         ctx.prec = PREC
 

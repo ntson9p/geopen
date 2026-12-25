@@ -7,9 +7,12 @@ ctx.prec = 256
 NAN = arb("nan")
 UNKNOWN = object()
 class Unsure(Exception): pass
+# For a place like pi/2, which no number is: do numbers count as equal that differ by less than 10^-50?
+ALIKE = False
 
 def less(a, b, eq=False):
     if not (a.is_finite() and b.is_finite()): raise ValueError
+    if ALIKE and abs(a - b) < arb(10) ** -50: return eq
     if a < b: return True
     if a > b: return False
     if a.is_exact() and b.is_exact() or a is b: return eq

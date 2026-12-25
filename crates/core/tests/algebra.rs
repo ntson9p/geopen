@@ -155,3 +155,14 @@ fn a_condition_can_stand_behind_no_solution() {
     assert_eq!(value(&d, "T"), "∅, a ≠ 0");
     assert_eq!(value(&d, "U"), "x ≤ 0");
 }
+
+#[test]
+fn exponents_can_be_whole_without_looking_so() {
+    let d = doc(&[
+        "f(x) = x^(ln(8)/ln(2))", "a = f(-3)", "g(x) = x^(pi - 1 - (pi - 3))", "b = g(-3)", "h(x) = x^(3 + pi*10^(-16))", "c = h(-3)",
+        // It is 1, but that is not found, so it is not claimed that there is no value.
+        "k(x) = x^(cos(pi/7) - cos(2pi/7) + cos(3pi/7) + 1/2)", "e1 = k(-3)", "m(x) = 2^(-x^x)*2^(x^x)", "e2 = m(10)",
+    ]);
+    let all: Vec<_> = ["a", "b", "c", "e1", "e2"].iter().map(|n| (value(&d, n), d.in_doubt(d.find(n).unwrap()))).collect();
+    assert_eq!(all, [("−27".into(), false), ("9".into(), false), ("?".into(), false), ("?".into(), true), ("?".into(), true)]);
+}
