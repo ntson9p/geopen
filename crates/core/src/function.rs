@@ -234,6 +234,9 @@ impl Code<'_> {
     }
     fn one(&mut self, a: &Expr, op: Op) {
         let from = self.ops.len();
+        if !a.has_vars() && self.known(a, &op) {
+            return;
+        }
         self.num(a);
         // √(u²) = |u|, ∛(u³) = u: without rounding, and with exact corners
         if let (Op::Root(m), Some(Op::Pow(n))) = (&op, self.ops.last())
@@ -252,6 +255,82 @@ impl Code<'_> {
             return;
         }
         self.step(from, op);
+    }
+    /// Values that are fractions although there are none on the way: sin 30°, tan(π/4), ln e, √2²
+    fn known(&mut self, a: &Expr, op: &Op) -> bool {
+        let q = match op {
+            Op::Sin | Op::Cos | Op::Tan => {
+                let Some(t) = self.turns(a) else { return false };
+                let k = |parts: i128, n: i128| {
+                    let k = t.mul(Q::int(parts));
+                    k.is_whole().then(|| k.n.rem_euclid(n))
+                };
+                let sin = |k: i128| match k % 12 {
+                    0 | 6 => Q::ZERO,
+                    1 | 5 => Q::frac(1, 2),
+                    3 => Q::ONE,
+                    7 | 11 => Q::frac(-1, 2),
+                    9 => Q::int(-1),
+                    _ => Q::NONE,
+                };
+                match op {
+                    Op::Sin => k(6, 12).map_or(Q::NONE, sin),
+                    Op::Cos => k(6, 12).map_or(Q::NONE, |k| sin(k + 3)),
+                    _ => match k(4, 4) {
+                        Some(2) => {
+                            self.undef();
+                            return true;
+                        }
+                        Some(k) => Q::int([0, 1, 0, -1][k as usize]),
+                        None => Q::NONE,
+                    },
+                }
+            }
+            Op::Ln if *a == Expr::E => Q::ONE,
+            Op::Pow(n) => {
+                let (m, u) = match a {
+                    Expr::Fn(Func::Sqrt, v) => (2, v.first()),
+                    Expr::Fn(Func::Cbrt, v) => (3, v.first()),
+                    Expr::Bin('^', u, e) if **e == Expr::Num(0.5) => (2, Some(&**u)),
+                    _ => return false,
+                };
+                let q = u.map_or(Q::NONE, |u| self.fraction(u));
+                if n % m == 0 && (m == 3 || q.sign() >= 0) { q.pow(n / m) } else { Q::NONE }
+            }
+            _ => return false,
+        };
+        if q.known() {
+            self.ops.push(Op::frac(q));
+        }
+        q.known()
+    }
+    /// A number without letters, if it is a fraction
+    fn fraction(&mut self, e: &Expr) -> Q {
+        if e.has_vars() {
+            return Q::NONE;
+        }
+        let from = self.ops.len();
+        self.num(e);
+        let q = self.con(from).map_or(Q::NONE, |c| c.1);
+        self.ops.truncate(from);
+        q
+    }
+    /// An angle as a multiple of π, if it is written as one
+    fn turns(&mut self, e: &Expr) -> Option<Q> {
+        let q = match e {
+            Expr::Pi => Q::ONE,
+            Expr::Deg(a) => self.fraction(a).div(Q::int(180)),
+            Expr::Neg(a) => self.turns(a)?.neg(),
+            Expr::Bin('+', a, b) => self.turns(a)?.add(self.turns(b)?),
+            Expr::Bin('-', a, b) => self.turns(a)?.sub(self.turns(b)?),
+            Expr::Bin('/', a, b) => self.turns(a)?.div(self.fraction(b)),
+            Expr::Bin('*', a, b) => match self.turns(b) {
+                Some(t) => t.mul(self.fraction(a)),
+                None => self.turns(a)?.mul(self.fraction(b)),
+            },
+            _ => return None,
+        };
+        q.known().then_some(q)
     }
     /// The number that stands alone since `from`
     fn con(&self, from: usize) -> Option<(I, Q)> {
@@ -412,6 +491,10 @@ impl Code<'_> {
             // log(b, x) = ln x / ln b
             Func::LogB => {
                 let Some(b) = b else { return self.undef() };
+                let q = self.fraction(b).log(self.fraction(a));
+                if q.known() {
+                    return self.ops.push(Op::frac(q));
+                }
                 self.num(a);
                 let base = self.con(from);
                 self.ops.truncate(from);
@@ -445,7 +528,17 @@ impl Code<'_> {
             _ => return false,
         };
         if !u.has_vars() {
-            return false;
+            let q = self.fraction(u);
+            let same = match (f, g) {
+                (Func::Tan, Func::Atan) | (Func::Ln, Func::Exp) => q.known(),
+                (Func::Exp, Func::Ln) => q.sign() > 0,
+                (Func::Cos, Func::Acos) | (Func::Sin, Func::Asin) => q.known() && q.n.abs() <= q.d,
+                _ => false,
+            };
+            if same {
+                self.ops.push(Op::frac(q));
+            }
+            return same;
         }
         match (f, g) {
             (Func::Tan, Func::Atan) | (Func::Ln, Func::Exp) => {

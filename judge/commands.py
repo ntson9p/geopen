@@ -5,7 +5,7 @@ import ast, json, multiprocessing, sys, time
 from fractions import Fraction as Q
 from flint import arb, ctx
 import truth
-from truth import UNKNOWN, Unsure
+from truth import UNKNOWN, Unsure, rational
 
 PREC = 900
 H = Q(1, 2 ** 200)
@@ -92,6 +92,10 @@ ENV = dict(Q=Q, N=N, within=within, plus=plus, minus=minus, mul=mul, divide=divi
 class Rewrite(ast.NodeTransformer):
     def call(self, f, *a): return ast.Call(ast.Name(f, ast.Load()), list(a), [])
     def visit_Constant(self, n): return self.call("N", self.call("Q", ast.Constant(str(n.value))))
+    def visit(self, n):
+        # Numbers like log(1000), that are fractions in the end
+        if isinstance(n, (ast.Call, ast.BinOp)) and (q := rational(n)) is not None: return self.call("N", self.call("Q", ast.Constant(str(q))))
+        return super().visit(n)
     def visit_Name(self, n): return self.call("pi") if n.id == "pi" else n
     def visit_UnaryOp(self, n): return self.call("neg", self.visit(n.operand))
     def visit_BinOp(self, n):

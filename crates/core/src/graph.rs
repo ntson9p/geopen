@@ -469,7 +469,8 @@ fn marks(t: &Tape, v: &Frame, tears: &Tears) -> Vec<Mark> {
         if let Some(y) = here {
             let joined = limits.map(|l| l.is_some_and(|l| near(l, y)));
             let alone = s.sides.iter().all(|s| s.lim == Lim::Undefined);
-            let end = s.sides.iter().any(|s| s.lim == Lim::Undefined) && t.ends_at(s.p.i);
+            // Two places closer than the numbers can tell, like 0 and e^-10 in floor(x) / (10 + ln(x)): an end for sure
+            let end = s.sides.iter().any(|s| s.lim == Lim::Undefined) && (s.doubt || t.ends_at(s.p.i));
             let torn = s.sides.iter().zip(joined).any(|(s, j)| !j && matches!(s.lim, Lim::At(_) | Lim::Pole(_)));
             if alone || end || torn {
                 mark(y, false);

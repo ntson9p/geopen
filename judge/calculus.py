@@ -135,7 +135,7 @@ def judge(c):
                     y = t.raw(l)
                     # exp(1/x) comes close to 0 on one side only
                     beside = [t.raw(l + s * arb(10) ** -12) for s in (-1, 1)]
-                    if y is not None and None not in beside and max(abs(v) for v in beside) < 1e-3 and abs(float(y)) < min(1e-30, float(max(abs(v) for v in beside))) and not missing(l) and not any(abs(float(l) - x) <= 1e-7 * (1e-3 * (b - a) + abs(x)) for x in known): bad.append(("lost", "touching zero", float(l)))
+                    if y is not None and None not in beside and max(abs(v) for v in beside) < 1e-3 and abs(float(y)) < min([1e-30] + [abs(float(v)) for v in beside]) and not missing(l) and not any(abs(float(l) - x) <= 1e-7 * (1e-3 * (b - a) + abs(x)) for x in known): bad.append(("lost", "touching zero", float(l)))
         ctx.prec = 128
         v, n = c["integral"], 4000
         x = [a + arb(b - a) * (2 * i + 1) / (2 * n) for i in range(n)]

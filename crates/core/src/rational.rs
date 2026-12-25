@@ -120,6 +120,25 @@ impl Q {
         };
         Q::new(whole(self.n), whole(self.d))
     }
+    /// The exponent `k` with `base^k` = this, if it is a short fraction
+    pub fn log(self, base: Q) -> Q {
+        if !self.known() || !base.known() || self.sign() <= 0 || base.sign() <= 0 || base == Q::ONE {
+            return Q::NONE;
+        }
+        for d in 1..=6 {
+            let (v, mut p) = (self.pow(d), Q::ONE);
+            for n in 0..=126 {
+                if !p.known() || !v.known() {
+                    break;
+                }
+                if p == v || p.mul(v) == Q::ONE {
+                    return Q::frac(if p == v { n } else { -n }, i128::from(d));
+                }
+                p = p.mul(base);
+            }
+        }
+        Q::NONE
+    }
     pub fn cmp(self, o: Q) -> Option<std::cmp::Ordering> {
         let d = self.sub(o);
         d.known().then(|| d.n.cmp(&0))

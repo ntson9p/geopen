@@ -28,8 +28,21 @@ def sign(v):
 def root(v, n):
     if n % 2 and less(v, arb(0)): return -((-v).root(n))
     return arb(0) if v == 0 else v.root(n) if less(arb(0), v) else NAN
+def exact_root(v, n):
+    if v is None or v < 0 and n % 2 == 0: return None
+    r = Fraction(round(abs(v.numerator) ** (1 / n)), round(v.denominator ** (1 / n))) * (-1 if v < 0 else 1)
+    return r if r ** n == v else None
 def rational(node):
-    """The value of an exponent such as -1, 1/3 or 2*3"""
+    """The value of a number such as -1, 1/3, 2*3, log(1000), sqrt(4), 8^(1/3) or sqrt(2)^2, if it is a fraction"""
+    if isinstance(node, ast.Call) and len(node.args) == 1 and (v := rational(node.args[0])) is not None:
+        if node.func.id in ("sqrt", "cbrt"): return exact_root(v, 2 if node.func.id == "sqrt" else 3)
+        if node.func.id == "log": return next((Fraction(n) for n in range(-30, 31) if Fraction(10) ** n == v), None)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow) and (e := rational(node.right)) is not None:
+        u, v = node.left, rational(node.left)
+        n = {"sqrt": 2, "cbrt": 3}.get(u.func.id) if isinstance(u, ast.Call) else None
+        if v is None and n and (v := rational(u.args[0])) is not None and (n == 3 or v >= 0): e /= n
+        if v is None or v == 0 or abs(e) > 60 or v < 0 and e.denominator > 1: return None
+        return None if (r := exact_root(v, e.denominator)) is None else r ** e.numerator
     if isinstance(node, ast.Constant): return Fraction(str(node.value))
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
         v = rational(node.operand); return None if v is None else -v
@@ -86,6 +99,10 @@ class Rewrite(ast.NodeTransformer):
             if q == Fraction(1, 2): return ast.Call(ast.Name("sqrt", ast.Load()), [a], [])
             return ast.Call(ast.Name("power", ast.Load()), [a, self.visit(n.right)], [])
         return self.generic_visit(n)
+    def visit(self, n):
+        # Numbers like log(1000), that are fractions in the end
+        if isinstance(n, (ast.Call, ast.BinOp)) and (q := rational(n)) is not None: return ast.parse(f"(arb({q.numerator}) / {q.denominator})", mode="eval").body
+        return super().visit(n)
     def visit_Compare(self, n):
         out = []
         same = [ast.dump(a) == ast.dump(b) for a, b in zip([n.left] + n.comparators, n.comparators)]

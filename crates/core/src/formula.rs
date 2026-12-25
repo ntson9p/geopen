@@ -770,9 +770,20 @@ impl Tape {
                             torn |= zero;
                             a.root(*n)
                         }
-                        Op::Real(..) | Op::Ln | Op::Log10 => {
+                        // 8^(2/3) = 4
+                        Op::Real(_, e) => {
                             torn |= zero;
-                            only(one, if matches!(op, Op::Real(..)) { Q::ONE } else { Q::ZERO })
+                            let v = if a.sign() > 0 && e.known() && e.d < 100 { a.root(e.d as u32).pow(u32::try_from(e.n.abs()).unwrap_or(u32::MAX)) } else { Q::NONE };
+                            if one { Q::ONE } else if e.n < 0 && v.known() { Q::ONE.div(v) } else { v }
+                        }
+                        Op::Ln => {
+                            torn |= zero;
+                            only(one, Q::ZERO)
+                        }
+                        // Only 10, 100, 0.1 ... have whole logarithms.
+                        Op::Log10 => {
+                            torn |= zero;
+                            if one || a.n == 1 && a.d % 10 == 0 || a.d == 1 && a.n % 10 == 0 { a.log(Q::int(10)) } else { Q::NONE }
                         }
                         Op::Exp | Op::Cos | Op::Cosh => only(zero, Q::ONE),
                         Op::Sin | Op::Tan | Op::Sinh | Op::Tanh | Op::Atan => only(zero, Q::ZERO),
@@ -1482,6 +1493,11 @@ mod tests {
         assert_eq!(one(Op::Root(2), q(4, 9)), (q(2, 3), false));
         assert_eq!(one(Op::Round, q(-5, 2)), (Q::int(-3), true));
         assert_eq!((one(Op::Floor, q(-5, 2)), one(Op::Ceil, q(-5, 2)), one(Op::Floor, q(3, 1))), ((q(-3, 1), false), (q(-2, 1), false), (q(3, 1), true)));
+        assert_eq!([1, 1000, 20, 0].map(|v| one(Op::Log10, Q::int(v)).0), [Q::ZERO, Q::int(3), Q::NONE, Q::NONE]);
+        assert_eq!(one(Op::Log10, q(1, 100)).0, Q::int(-2));
+        let real = |e: Q, x: Q| one(Op::Real(e.interval(), e), x).0;
+        assert_eq!([real(q(2, 3), q(8, 27)), real(q(-3, 2), q(4, 1)), real(q(1, 3), q(9, 1)), real(q(1, 3), q(-8, 1))], [q(4, 9), q(1, 8), Q::NONE, Q::NONE]);
+        assert_eq!([Q::int(8).log(Q::int(2)), Q::int(8).log(Q::int(4)), q(1, 9).log(Q::int(3)), Q::int(5).log(Q::int(2)), Q::ONE.log(Q::int(2)), Q::ZERO.log(Q::int(2))], [Q::int(3), q(3, 2), Q::int(-2), Q::NONE, Q::ZERO, Q::NONE]);
         assert_eq!((one(Op::Exp, Q::ZERO).0, one(Op::Exp, Q::ONE).0, one(Op::Ln, Q::ONE).0, one(Op::Ln, Q::ZERO)), (Q::ONE, Q::NONE, Q::ZERO, (Q::NONE, true)));
         // x < 0.3 ? 1 : x
         let t = Tape::new(vec![Op::X, con(0.3), Op::Less, con(1.0), Op::X, Op::If(1, true)]);
