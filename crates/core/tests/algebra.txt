@@ -215,7 +215,7 @@ Solve(a^2 = 9, a)
 f(x) = ln(sqrt(x) + 1/2) - x
     f: ln(sqrt(x) + 1 / 2) - x   →  ln(√x + 1/2) − x
 Derivative(f)
-    f_1: Derivative(f(x))   →  (1 − 2x − √x)/(2x + √x)
+    f_1: Derivative(f(x))   →  1/(2x + √x) − 1
 Solve(f'(x) = 0)
     result1: Solve(f'(x) = 0)   →  x = 1/4
 Extremum(f)
@@ -224,7 +224,7 @@ Extremum(f)
 f(x) = ln(sqrt(x) + 2) + x
     f: ln(sqrt(x) + 2) + x   →  ln(√x + 2) + x
 Derivative(f)
-    f_1: Derivative(f(x))   →  (2x + 4√x + 1)/(2(x + 2√x))
+    f_1: Derivative(f(x))   →  1/(2(x + 2√x)) + 1
 f'(4)
     a: f'(4)   →  1.0625   = 17/16
 Solve(f'(x) = 17/16)
@@ -234,7 +234,7 @@ Solve(f'(x) > 1)
 Solve(f'(x) >= 17/16)
     result3: Solve(f'(x) >= 17 / 16)   →  0 < x ≤ 4
 Derivative(1/(sqrt(x) + 2) + 1/(sqrt(x) + sqrt(x+1)))
-    f_2: Derivative(1 / (sqrt(x) + 2) + 1 / (sqrt(x) + sqrt(x + 1)))   →  −(3x² + 3x·√x·√(x + 1) + 4x·√(x + 1) + 4x·√x + 8x + 6√x·√(x + 1) + 4√x + 5)/(2(x + 1)(2x²·√(x + 1) + 2x²·√x + 8x² + 8x·√x·√(x + 1) + 8x·√(x + 1) + 9x·√x + 4x + 4√x))
+    f_2: Derivative(1 / (sqrt(x) + 2) + 1 / (sqrt(x) + sqrt(x + 1)))   →  −1/(2√x·(x + 4√x + 4)) + (x·√(x + 1) − x·√x − √x)/(2x(x + 1))
 Derivative(1/(sqrt(x) + b) + 1/(sqrt(x) + sqrt(x+1)), x)
     result4: Derivative(1 / (sqrt(x) + b) + 1 / (sqrt(x) + sqrt(x + 1)), x)   →  −(b²x + 3x² + 2bx·√(x + 1) + 2bx·√x + b²·√x·√(x + 1) + b² + 3x·√x·√(x + 1) + 4x + 2b·√x + 2√x·√(x + 1) + 1)/(2(x + 1)(4bx² + 2b²x·√(x + 1) + 2b²x·√x + 2x²·√(x + 1) + 2x²·√x + 4bx·√x·√(x + 1) + 2bx + b²·√x + x·√x)), x > 0 ∧ b + √x ≠ 0 ∧ √(x + 1) + √x ≠ 0
 
@@ -1191,7 +1191,7 @@ Derivative(abs(sin(x)))
     f_1: Derivative(abs(sin(x)))   →  |sin(x)|·cot(x)
 
 Derivative(abs(x) + abs(x - 1))
-    f_1: Derivative(abs(x) + abs(x - 1))   →  (x·|x − 1| + x·|x| − |x|)/(x(x − 1))
+    f_1: Derivative(abs(x) + abs(x - 1))   →  |x|/x + |x − 1|/(x − 1)
 
 Simplify(a^m/a^n)
     result1: Simplify(a^m / a^n)   →  a^(m − n), a > 0

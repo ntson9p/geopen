@@ -4,7 +4,7 @@ use super::check::{Nobody, letters, with};
 use super::form::*;
 use super::int::Rat;
 use super::read::*;
-use super::simplify::{forms, missing, only, pieces};
+use super::simplify::{bin, covers, forms, missing, only, pieces};
 use super::solve::truth;
 use super::write::{cost, too_large};
 use super::zeros::{Set, continuous, has, order};
@@ -115,8 +115,112 @@ fn smooth(e: &Expr, x: K, n: u32) -> Option<Expr> {
     if n > 0 && r.conds.iter().any(|c| parts(c).iter().any(|k| has(*k, x) && !continuous(*k, x))) {
         return None;
     }
-    let e = forms(&u, &r.conds).into_iter().filter(|e| !too_large(e)).min_by_key(cost)?;
-    Some(only(missing(&e, &r.conds, (n > 0).then_some(x))?, e))
+    let mut short = forms(&u, &r.conds).into_iter().filter(|e| !too_large(e)).min_by_key(cost)?;
+    // (eˣ − 1 − x·eˣ)/(eˣ − 1)² + 1/√(2x) rather than everything over one denominator
+    if n > 0
+        && cost(&short) > PLAIN
+        && let Some(e) = by_rules(e, x, n, 0).filter(|e| cost(e) < cost(&short) && !too_large(e))
+        && no_new_gap(&e, &short, &r.conds)
+    {
+        short = e;
+    }
+    Some(only(missing(&short, &r.conds, (n > 0).then_some(x))?, short))
+}
+
+// ---- The rules from school ----
+
+/// What is not longer than this needs no other form.
+const PLAIN: usize = 14;
+
+/// Has `new` a value wherever `old` has one?
+fn no_new_gap(new: &Expr, old: &Expr, conds: &[Cond]) -> bool {
+    let (mut a, mut b) = (Reader::default(), Reader { conds: conds.to_vec(), nowhere: false });
+    a.read(new).is_some() && b.read(old).is_some() && covers(&a.conds, &b.conds).is_some()
+}
+/// The shortest form of something
+fn shortest(e: Expr) -> Expr {
+    let mut r = Reader::default();
+    let Some(u) = r.read(&e) else { return e };
+    let other = forms(&u, &r.conds).into_iter().filter(|e| !too_large(e)).min_by_key(cost);
+    other.filter(|o| cost(o) < cost(&e) && no_new_gap(o, &e, &r.conds)).unwrap_or(e)
+}
+/// The derivative with the parts of a sum, a product and a quotient one by one
+fn by_rules(e: &Expr, x: K, n: u32, depth: u32) -> Option<Expr> {
+    if depth > 6 {
+        return None;
+    }
+    let of = |e: &Expr| slope(e, x, n, depth + 1);
+    Some(match e {
+        Expr::Neg(a) => minus(of(a)?),
+        Expr::Bin(o @ ('+' | '-'), a, b) => {
+            let b = of(b)?;
+            plus(of(a)?, if *o == '-' { minus(b) } else { b })
+        }
+        _ if n != 1 => return None,
+        Expr::Bin('*', a, b) => {
+            let (p, q) = (of(a)?, of(b)?);
+            plus(shortest(times(p, (**b).clone())), shortest(times((**a).clone(), q)))
+        }
+        Expr::Bin('/', a, b) => {
+            // (u/vᵏ)′ = (u′v − k u v′)/vᵏ⁺¹
+            let (v, k) = match &**b {
+                Expr::Bin('^', v, k) if let Expr::Num(k) = **k && k.fract() == 0.0 && (2.0..100.0).contains(&k) => ((**v).clone(), k),
+                b => (b.clone(), 1.0),
+            };
+            let (p, q) = (of(a)?, of(&v)?);
+            if q == Expr::Num(0.0) {
+                return Some(shortest(bin('/', p, (**b).clone())));
+            }
+            let right = shortest(times(times(Expr::Num(k), (**a).clone()), q));
+            let top = plus(shortest(times(p, v.clone())), minus(right));
+            let (sign, top) = if let Expr::Neg(t) = top { (true, *t) } else { (false, top) };
+            let r = bin('/', top, bin('^', v, Expr::Num(k + 1.0)));
+            if sign { minus(r) } else { r }
+        }
+        _ => return None,
+    })
+}
+/// The shorter one of the derivative at once and the one by the rules
+fn slope(e: &Expr, x: K, n: u32, depth: u32) -> Option<Expr> {
+    let mut r = Reader::default();
+    let mut u = r.read(e)?;
+    for _ in 0..n {
+        u = derive(&u, x)?;
+    }
+    let short = forms(&u, &r.conds).into_iter().filter(|e| !too_large(e)).min_by_key(cost)?;
+    if cost(&short) <= PLAIN {
+        return Some(short);
+    }
+    Some(by_rules(e, x, n, depth).filter(|e| cost(e) < cost(&short)).unwrap_or(short))
+}
+fn minus(e: Expr) -> Expr {
+    match e {
+        Expr::Neg(a) => *a,
+        Expr::Num(0.0) => e,
+        Expr::Bin('-', a, b) if !matches!(*a, Expr::Neg(_)) => bin('-', *b, *a),
+        e => Expr::Neg(Box::new(e)),
+    }
+}
+fn plus(a: Expr, b: Expr) -> Expr {
+    match (a, b) {
+        (Expr::Num(0.0), b) => b,
+        (a, Expr::Num(0.0)) => a,
+        // −a + b is b − a.
+        (Expr::Neg(a), b) if !matches!(b, Expr::Neg(_)) => bin('-', b, *a),
+        (a, Expr::Neg(b)) => bin('-', a, *b),
+        (a, b) => bin('+', a, b),
+    }
+}
+fn times(a: Expr, b: Expr) -> Expr {
+    match (a, b) {
+        (Expr::Num(0.0), _) | (_, Expr::Num(0.0)) => Expr::Num(0.0),
+        (Expr::Num(1.0), e) | (e, Expr::Num(1.0)) => e,
+        (Expr::Neg(a), b) => minus(times(*a, b)),
+        (a, Expr::Neg(b)) => minus(times(a, *b)),
+        (Expr::Bin('/', a, c), b) => bin('/', times(*a, b), *c),
+        (a, Expr::Bin('/', b, c)) => bin('/', times(a, *b), *c),
+        (a, b) => bin('*', a, b),
+    }
 }
 /// The same for a function in pieces
 fn parted(e: &Expr, v: &Expr, x: K, n: u32) -> Option<Expr> {

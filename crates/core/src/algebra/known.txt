@@ -1155,7 +1155,7 @@ Simplify(sqrt(sqrt(1/x^3)))     →  √(√(1/x³))
 Simplify((1/x)^(1/12))          →  1/x^(1/12)
 Simplify(sqrt(x) root(4,x) cbrt(x))  →  x^(13/12)
 Simplify(sqrt(x) root(4,x) cbrt(x)/x)  →  x^(1/12), x ≠ 0
-Simplify(sqrt(x) cbrt(x)/x)     →  √x·∛x/x
+Simplify(sqrt(x) cbrt(x)/x)     →  1/x^(1/6)
 Simplify(sqrt(x) cbrt(x)^2 root(6,x)^5/x^2)  →  1, x > 0
 Simplify(root(4,x)/cbrt(x))     →  ⁴√x/∛x
 Simplify(root(4,x)/cbrt(x)^2/x)  →  1/x^(17/12)
@@ -1342,3 +1342,27 @@ Solve(sin(b/x) = 1/2, x)        →  x = 6b/(12π·k + π) ∨ x = 6b/(π(12k + 
 Solve(c/x^2 = a - b, x)         →  x = −√(c/(a − b)) ∨ x = √(c/(a − b)), c ≠ 0 ∧ ac > bc
 Solve(G m/r^2 = a, r)           →  r = −√(Gm/a) ∨ r = √(Gm/a), a ≠ 0 ∧ Gam > 0
 Simplify(sqrt(b)^2 sqrt(b^2 c))  →  b·√(b²c), b ≥ 0
+Derivative(x/(e^x - 1) + sqrt(2x), x)  →  (e^x − x·e^x − 1)/(e^x − 1)² + 1/√(2x)
+Derivative(x/(e^x - 1) + sin(x)/x, x)  →  (e^x − x·e^x − 1)/(e^x − 1)² + (x·cos(x) − sin(x))/x²
+Derivative(sqrt(x+a)/(x-b) + sqrt(2x), x)  →  −(x + 2a + b)/(2(x − b)²·√(x + a)) + 1/√(2x), x + a > 0 ∧ x > 0
+Derivative((sqrt(x + a) + a)/(e^x - abs(x - 2)), x)  →  ((e^x − |x − 2|)/(2√(x + a)) − (√(x + a) + a)·(e^x − |x − 2|/(x − 2)))/(e^x − |x − 2|)², x + a > 0
+Derivative(1/x + 1/(x+1) + 1/(x+2), x)  →  −1/x² − 1/(x + 1)² − 1/(x + 2)²
+Derivative(ln(x)/x + x/ln(x), x)  →  (1 − ln(x))/x² + (ln(x) − 1)/ln²(x)
+Derivative(tan(x)/x + x^2 sqrt(x+1), x)  →  1/(x·cos²(x)) − tan(x)/x² + x(5x + 4)/(2√(x + 1)), x > −1
+Derivative(x^2 e^x/(x+1) + ln(x), x)  →  x(x² + 2x + 2)·e^x/(x + 1)² + 1/x, x > 0
+Derivative(abs(x-2)/(x+1) + sqrt(x), x)  →  3|x − 2|/(x³ − 3x − 2) + 1/(2√x)
+Derivative((sqrt(x + a) + a)/(e^x - abs(x - 2)) + sqrt(2x), x)  →  ((e^x − |x − 2|)/(2√(x + a)) − (√(x + a) + a)·(e^x − |x − 2|/(x − 2)))/(e^x − |x − 2|)² + 1/√(2x), x + a > 0 ∧ x > 0
+Derivative(x^2 sin(x) e^x, x)   →  x·e^x·(x·cos(x) + x·sin(x) + 2sin(x))
+Derivative(sin(x)/(1+cos(x)) + x^3, x)  →  3x² + 1/(2cos²(x/2))
+Derivative(x abs(x) + sqrt(x), x)  →  2x + 1/(2√x)
+Derivative((x^2+1)/(x-1) + (x-1)/(x+1), x)  →  (x⁴ − 2x² − 8x + 1)/(x² − 1)²
+Derivative(1/(x^2+1) - 1/(x^2-1), x)  →  8x³/(x⁴ − 1)²
+Derivative(1/(x^2+1) - 1/(x^2-1), x, 2)  →  −8x²(5x⁴ + 3)/(x⁴ − 1)³
+Derivative(ln(x)/x^3 + x e^(-x), x)  →  (1 − 3ln(x))/x⁴ + (1 − x)/e^x
+Derivative(sqrt(x)/(1+sqrt(x)) + ln(x), x)  →  1/(2√x·(x + 2√x + 1)) + 1/x
+Derivative(x sqrt(1-x^2) + arcsin(x), x)  →  2√(1 − x²), x ≠ −1 ∧ x ≠ 1
+Derivative(e^x/(1+e^x)^2 + x, x)  →  e^x·(1 − e^x)/(e^x + 1)³ + 1
+Derivative(a x^2 + b x + c, x)  →  2ax + b
+Derivative((a x + b)/(c x + d), x)  →  (ad − bc)/(cx + d)²
+Derivative(a sin(b x) + c/x, x)  →  ab·cos(bx) − c/x²
+Derivative((x^2+3x+1) e^(-x^2), x)  →  (−2x³ − 6x² + 3)·e^(−x²)

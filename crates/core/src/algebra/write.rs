@@ -127,7 +127,8 @@ pub fn cost(e: &Expr) -> usize {
         Expr::Bin('+' | '-', a, b) => 1 + cost(a) + cost(b),
         Expr::Bin('*', a, b) => inner(a) + inner(b),
         // −(x² + 1)/x rather than (−x² − 1)/x
-        Expr::Bin('/', a, b) => 1 + inner(a) + inner(b) + usize::from(sum(a) && leads_minus(a)),
+        // and 1/(2√x) rather than √x/(2x)
+        Expr::Bin('/', a, b) => 1 + inner(a) + inner(b) + usize::from(sum(a) && leads_minus(a) || root_of_below(a, b)),
         Expr::Bin('^', a, b) => inner(a) + cost(b) + usize::from(!matches!(**b, Expr::Num(_) | Expr::Var(_))),
         Expr::Bin(_, a, b) => 1 + cost(a) + cost(b),
         // √8 is not finished yet.
@@ -148,6 +149,13 @@ pub fn cost(e: &Expr) -> usize {
     }
 }
 
+/// Is there a √x above and an x below?
+fn root_of_below(a: &Expr, b: &Expr) -> bool {
+    fn any(e: &Expr, is: &dyn Fn(&Expr) -> bool) -> bool {
+        is(e) || matches!(e, Expr::Bin('*', a, b) if any(a, is) || any(b, is))
+    }
+    any(a, &|e| matches!(e, Expr::Fn(Func::Sqrt, v) if v[0].has_vars() && any(b, &|e| *e == v[0])))
+}
 fn has_pi(e: &Expr) -> bool {
     let mut found = false;
     super::check::change(e, &mut |e| {
@@ -632,6 +640,16 @@ impl Writer<'_> {
             let mut v = vec![one, Expr::Bin('/', bx(top), bx(below))];
             // (eˣ + e⁻ˣ)/2
             let all = c.mul(&Rat::whole(u.n.content().d));
+            // 2x + 1/(2√x)
+            if u.n.kernels().iter().any(|k| matches!(&*kernel(*k), Kernel::Root(_, s) if u.d.div_exact(s).is_some())) {
+                let mut t = u.n.0.clone();
+                t.sort_by(|a, b| order(&a.0, &b.0));
+                let one = |t: &(Mono, Rat)| self.factored(&Frac::new(Sum(vec![t.clone()]), u.d.clone())?, false);
+                v.extend(t.iter().map(one).collect::<Option<Vec<_>>>().and_then(|t| t.into_iter().reduce(|a, b| match b {
+                    Expr::Neg(b) => Expr::Bin('-', bx(a), b),
+                    b => Expr::Bin('+', bx(a), bx(b)),
+                })));
+            }
             if !all.is_one() && all.is_whole() {
                 v.push(Expr::Bin('/', bx(self.over(&u.n.scale(&all.div(c)), &Rat::ONE, m)), bx(int(&all.n))));
             }
