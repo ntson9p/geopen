@@ -122,7 +122,7 @@ prototype marks a place as unsure.
 **Cons**
 - [Giac](https://www.npmjs.com/package/giac) is under the GPL 3. A website that must not become open source needs a paid licence; its authors offer
   one [on request](https://xcas.univ-grenoble-alpes.fr/en.html). No price is published.
-- 11.5 MB unpacked, against about 1 MB for the whole of GeoPen.
+- 11.5 MB unpacked, against 3.4 MB for the whole of GeoPen with its own algebra.
 - Written in C++: a second toolchain for the web and for iOS.
 - Its answers would still have to be checked by our engine.
 
@@ -181,7 +181,8 @@ Each step is complete and usable on its own.
 **Step 2: exact algebra (built)**
 - Exact fractions, roots and multiples of π: `√2/2` in place of 0.7071.
 - Expand, factor, simplify, solve; the derivative as a formula; antiderivatives of the usual school types.
-- Every result is checked by the engine of step 1 before it is shown. What cannot be checked is not shown.
+- Every result is checked by the engine of step 1 before it is shown. If the two disagree, there is no result, and if the check
+  finds too few places to compare, the result carries `≈`.
 
 **Step 3: more kinds of curves**
 - Equations like `x³ + y³ = 3xy`, curves with a parameter, polar curves, inequalities as areas.

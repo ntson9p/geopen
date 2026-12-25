@@ -240,11 +240,13 @@ Option 1, from the kernel to the finished editor. [README](../README.md) describ
 | 4. 3D tool | Points, lines, planes, spheres, prisms, pyramids, regular solids, cones, cylinders, frustums, cross-sections, divided solids, nets | Hidden lines and the order of opaque bodies compared with a slow independent method on random scenes |
 | 5. Hardening | Chromium, Firefox and WebKit on every change; compiles for iOS on every change | GitHub Actions |
 
-The finished editor downloads **330 KB** (brotli), about a ninth of GeoGebra's embed. In a drawing with 602 objects, one
+The finished editor downloaded **330 KB** (brotli), about a ninth of GeoGebra's embed. With function graphs, calculus and exact algebra,
+which came later, it is **953 KB**, under a third of it. In a drawing with 602 objects, one
 step of dragging takes 0.6 ms in the kernel. Painting is the browser's work: 130 objects at normal density ran at 60
 frames per second on the test machine, which has no graphics card, and 602 objects at 20.
 
-Left out on purpose: algebra system, spreadsheet, function graphs, statistics, `.ggb` import.
+Left out on purpose at that time: algebra system, spreadsheet, function graphs, statistics, `.ggb` import. Function graphs and algebra have
+been added since: see [function-graphs.md](function-graphs.md).
 
 **Legal hygiene for options 1 and 2:** do not copy or translate GeoGebra's source, icons,
 texts or toolbar artwork, and do not use its name in ours. Ideas and geometry are free to
