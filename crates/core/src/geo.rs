@@ -210,7 +210,7 @@ pub fn sphere_sphere(c: V3, r: f64, d: V3, s: f64) -> Option<Conic> {
 }
 
 /// Closed boundary runs of flat or sampled shapes, as point lists.
-fn outline(v: &Value) -> Option<Vec<(Vec<V3>, bool)>> {
+pub fn outline(v: &Value) -> Option<Vec<(Vec<V3>, bool)>> {
     match v {
         Value::Polygon(p) => Some(vec![(p.clone(), true)]),
         Value::Curve { runs, closed } => Some(runs.iter().map(|r| (r.clone(), *closed)).collect()),

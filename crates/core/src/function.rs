@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::expr::{Error, Expr, Func, Scope, err};
 use crate::formula::{MAX, Op, Tape};
-use crate::graph::{Frame, Plot, plot};
+use crate::graph::{Frame, Plot, plot, tears};
 use crate::interval::*;
 use crate::limits::{Lim, Place, Point, look};
 use crate::ops;
@@ -41,7 +41,7 @@ pub struct Fun {
 
 impl PartialEq for Fun {
     fn eq(&self, o: &Fun) -> bool {
-        self.tape == o.tape && self.text == o.text
+        (Arc::ptr_eq(&self.tape, &o.tape) || self.tape == o.tape) && self.text == o.text
     }
 }
 
@@ -50,6 +50,10 @@ impl Fun {
     /// at the moment, makes the function undefined.
     pub fn new(e: &Expr, s: &dyn Scope) -> Fun {
         Fun { tape: Arc::new(compile(e, s)), text: crate::show::formula(e, s), plots: Mutex::new(vec![]) }
+    }
+    /// The function with these steps, which nobody typed
+    pub fn of(t: Tape) -> Fun {
+        Fun { tape: Arc::new(t), text: String::new(), plots: Mutex::new(vec![]) }
     }
     /// The value at `x`, or the one of a derivative
     pub fn at(&self, x: f64, d: u8) -> Option<f64> {
@@ -65,6 +69,24 @@ impl Fun {
         let j = self.tape.jet(I::at(x), k + 1);
         if j.is_none() {
             return None;
+        }
+        // The number π/2 of the machine is only close to the place that is meant.
+        let q = Q::decimal(x);
+        if !(q.known() && q.d <= 1_000_000_000) {
+            let i = I::at(x).widened(2.0 * f64::EPSILON * x.abs());
+            let j = self.tape.jet(i, k + 1);
+            if !(j.def && usize::from(j.smooth) >= k && j.der(k).is_finite()) {
+                let derived = self.derivative(d);
+                if let Some(s) = tears(&derived, i.lo, i.hi, 0.0).list.first() {
+                    return match s.here.lim {
+                        Lim::At(v) => Some((v.best(), s.here.sure)),
+                        l => {
+                            doubt(l == Lim::Undefined);
+                            None
+                        }
+                    };
+                }
+            }
         }
         let v = j.der(k);
         let fine = |v: I| v.is_finite() && v.width() <= 1e-9 * (1.0 + v.mag());

@@ -335,7 +335,11 @@ impl Expr {
                 Value::Bool(b) => Some(Value::Bool(!b)),
                 _ => None,
             },
-            Expr::Ref(i) => Some(s.value(*i).clone()).filter(Value::is_defined),
+            Expr::Ref(i) => match s.value(*i) {
+                Value::Undef => None,
+                Value::Area(a) => n(a.v),
+                v => Some(v.clone()),
+            },
             Expr::Lambda(a) => Some(Value::Function(Arc::new(Fun::new(a, s)))),
             Expr::Call(i, d, a) => match s.value(*i) {
                 Value::Function(f) => n(f.at(num(a)?, *d)?),
@@ -509,7 +513,10 @@ impl Expr {
             }
             Expr::Cmd(op, _, v) => {
                 let a: Vec<Value> = v.iter().map(|e| e.calc(s, at).unwrap_or(Value::Undef)).collect();
-                Some(eval(*op, &a, [0.0; 3]))
+                Some(match eval(*op, &a, [0.0; 3]) {
+                    Value::Area(a) => Value::num(a.v),
+                    v => v,
+                })
             }
         }
     }

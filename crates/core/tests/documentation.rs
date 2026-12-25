@@ -20,8 +20,18 @@ fn examples_work() {
         d.define(cmd).unwrap_or_else(|e| panic!("{cmd}: {e:?}"));
     }
 
+    let mut d = Doc::new();
+    for l in page.split("```").nth(3).unwrap().lines().filter(|l| !l.is_empty()) {
+        d.define_with_sliders(l.split("   ").next().unwrap().trim(), None).unwrap_or_else(|e| panic!("{l}: {e:?}"));
+    }
+
     let mut tried = 0;
-    for row in page.lines().filter(|l| l.starts_with("| `")) {
+    let mut functions = false;
+    for row in page.lines().filter(|l| l.starts_with("| `") || l.starts_with("## ")) {
+        if row.starts_with('#') {
+            functions = row == "## Functions";
+            continue;
+        }
         for cmd in row.split('|').nth(1).unwrap().split('`').skip(1).step_by(2) {
             let mut d = Doc::new();
             for c in [
@@ -30,6 +40,12 @@ fn examples_work() {
                 "t = Polygon(A, B, C)", "k = Pyramid(t, D)", "b = Sphere(D, 4)", "r = 0.5", "o = Circle(B, C)", "P = Point(c)", "M = Midpoint(P, A)",
             ] {
                 d.define(c).unwrap_or_else(|e| panic!("{c}: {e:?}"));
+            }
+            if functions {
+                d = Doc::new();
+                for c in ["A = (0, 0)", "f(x) = x^3 - 3x", "g(x) = x", "h: y = x/2 + 1/4", "r = 0.5"] {
+                    d.define(c).unwrap_or_else(|e| panic!("{c}: {e:?}"));
+                }
             }
             if cmd == "Locus(M, r)" {
                 d.define("M2 = (r, r^2)").unwrap();

@@ -87,6 +87,7 @@ pub fn value(v: &Value, d: usize) -> String {
         Value::Undef => "?".into(),
         Value::Num(n) if n.unit == Unit::Angle => degrees(n.v, d),
         Value::Num(n) => number(n.v, d),
+        Value::Area(a) => number(a.v, d),
         Value::Bool(b) => b.to_string(),
         Value::Text { s, .. } => s.clone(),
         Value::Point(p) => point(*p, d),

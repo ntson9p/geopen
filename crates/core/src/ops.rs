@@ -3,6 +3,7 @@
 
 use crate::geo::*;
 use crate::math::*;
+use crate::study;
 use crate::value::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -79,6 +80,8 @@ pub enum Ty {
     B,
     /// Something a point can move on
     Path,
+    /// The graph of a function, or a line or parabola that is one
+    Fx,
     /// Anything that can be moved by a transformation
     X,
 }
@@ -102,6 +105,7 @@ impl Ty {
             Ty::Path => {
                 Ty::L.accepts(k) || Ty::F.accepts(k) || matches!(k, K::Sphere | K::Solid | K::Function)
             }
+            Ty::Fx => matches!(k, K::Function | K::Line | K::Conic),
             Ty::X => !matches!(k, K::Num | K::Angle | K::Bool | K::Function),
         }
     }
@@ -132,6 +136,8 @@ ops! {
     If, Dot, Cross, Distance, Length, Perimeter, Area, Volume, Slope, Radius, Angle3, Reflex3, AngleLL, AngleVV, AngleLF, AngleFF,
     MirrorL, MirrorP, MirrorPl, Invert, Rotate, RotateAxis, Translate, Translate2, Dilate,
     Locus, Polyline, Net,
+    Root, Extremum, Inflection, AsymptoteF, Meet, TangentF, TangentAt, TangentParF,
+    Integral, AreaF, LowerSum, UpperSum, RectangleSum, TrapezoidalSum,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,6 +187,8 @@ pub static CMDS: &[Cmd] = cmds! {
     "Intersect" Section(Pl, Solid) Curve;
     "Intersect" Section(Solid, Pl) Curve;
     "Intersect" Intersect(Path, Path, N) Point multi;
+    "Intersect" Meet(Fx, Path, N, N, N) Point multi;
+    "Intersect" Meet(Path, Fx, N, N, N) Point multi;
     "Section" Section(F, Solid) Curve;
     "Section" Section(Solid, F) Curve;
     "Section" SectionSphere(F, Sphere) Circle;
@@ -210,9 +218,16 @@ pub static CMDS: &[Cmd] = cmds! {
     "Tangent" Tangent(P, C, N) Line multi;
     "Tangent" TangentPar(L, C, N) Line multi;
     "Tangent" TangentCC(C, C, N) Line multi;
+    "Tangent" TangentF(P, Fx, N) Line multi;
+    "Tangent" TangentF(P, Fx, N, N, N) Line multi;
+    "Tangent" TangentAt(N, Fx) Line;
+    "Tangent" TangentParF(L, Fx, N) Line multi;
+    "Tangent" TangentParF(L, Fx, N, N, N) Line multi;
     "Polar" Polar(P, C) Line;
     "Axis" ConicAxis(C, N) Line multi;
     "Asymptote" Asymptote(C, N) Line multi;
+    "Asymptote" AsymptoteF(Fx, N) Line multi;
+    "Asymptote" AsymptoteF(Fx, N, N, N) Line multi;
     "Directrix" Directrix(C, N) Line multi;
     "Edge" Edge(Solid, N) Segment multi;
     "Side" Edge(G, N) Segment multi;
@@ -274,12 +289,29 @@ pub static CMDS: &[Cmd] = cmds! {
     "Circumsphere" Circumsphere(Solid) Sphere;
     "Insphere" Insphere(Solid) Sphere;
     "Distance" Distance(X, X) Num;
+    "Distance" Distance(P, Fx) Num;
+    "Distance" Distance(Fx, P) Num;
     "Length" Length(S) Num;
     "Length" Length(V) Num;
     "Length" Length(C) Num;
     "Length" Length(F) Num;
     "Perimeter" Perimeter(G) Num;
     "Perimeter" Perimeter(C) Num;
+    "Root" Root(Fx, N) Point multi;
+    "Root" Root(Fx, N, N, N) Point multi;
+    "Extremum" Extremum(Fx, N) Point multi;
+    "Extremum" Extremum(Fx, N, N, N) Point multi;
+    "InflectionPoint" Inflection(Fx, N) Point multi;
+    "InflectionPoint" Inflection(Fx, N, N, N) Point multi;
+    "Integral" Integral(Fx, N, N) Num;
+    "LowerSum" LowerSum(Fx, N, N, N) Num;
+    "UpperSum" UpperSum(Fx, N, N, N) Num;
+    "RectangleSum" RectangleSum(Fx, N, N, N) Num;
+    "RectangleSum" RectangleSum(Fx, N, N, N, N) Num;
+    "TrapezoidalSum" TrapezoidalSum(Fx, N, N, N) Num;
+    "Area" AreaF(Fx, N, N) Num;
+    "Area" AreaF(Fx, Fx, N, N) Num;
+    "Area" AreaF(Fx, Fx) Num;
     "Area" Area(F) Num;
     "Area" Area(Sphere) Num;
     "Area" Area(Solid) Num;
@@ -449,6 +481,7 @@ pub fn place(x: &Value, inside: bool, s: [f64; 3]) -> Option<V3> {
     }
     match x {
         Value::Line(l) => Some(l.at(l.clamp(s[0]))),
+        Value::Function(f) => Some(v3(s[0], f.at(s[0], 0)?, 0.0)),
         Value::Conic(c) => {
             let t = match c.arc {
                 // Stored relative to the arc: a fraction of its sweep.
@@ -502,6 +535,7 @@ fn position(x: &Value, inside: bool, p: V3) -> Option<[f64; 3]> {
     }
     Some(match x {
         Value::Line(l) => [l.clamp(l.param(p)), 0.0, 0.0],
+        Value::Function(f) => [study::near(f, p, &study::around(p))?, 0.0, 0.0],
         Value::Conic(c) => {
             let t = c.nearest(p);
             match c.arc {
@@ -618,6 +652,9 @@ fn on_sides(p: &[V3], closed: bool, q: V3) -> Option<(f64, f64)> {
 
 /// Point of an object that is closest to `p`; for solids and regions on the boundary.
 fn closest(x: &Value, p: V3) -> Option<V3> {
+    if let Value::Function(f) = x {
+        return study::closest(f, p);
+    }
     let Value::Solid(s @ Solid::Poly { faces, .. }) = x else { return place(x, false, project(x, false, p)?) };
     let near = (0..faces.len()).filter_map(|i| {
         let f = Value::Polygon(s.face(i)?);
@@ -962,8 +999,35 @@ fn net(s: &Solid, t: f64) -> Option<Value> {
     Some(Value::Curve { runs, closed: true })
 }
 
+/// Why this command with functions cannot be answered at all, if it cannot
+pub fn trouble(op: Op, a: &[Value]) -> Option<&'static str> {
+    let graph = |v: &Value| matches!(v, Value::Function(_));
+    let op = match op {
+        Op::Intersect if a.iter().any(graph) => Op::Meet,
+        Op::AreaF if a.len() == 2 => Op::Meet,
+        op if study::is_for(op) => op,
+        _ => return None,
+    };
+    if a.iter().any(|v| !v.is_defined()) {
+        return None;
+    }
+    study::find(op, a).map_or(Some("graph"), |r| r.why)
+}
+
+/// Number of results that a command can have when the numbers it depends on change
+pub fn slots(op: Op, a: &[Value], changing: bool) -> usize {
+    let most = match op {
+        _ if !changing => 0,
+        Op::Intersect if a.iter().any(|v| matches!(v, Value::Function(_))) => study::most(Op::Meet, a),
+        op => study::most(op, a),
+    };
+    count(op, a).max(most).min(MAX_SLOTS)
+}
+
 pub fn count(op: Op, a: &[Value]) -> usize {
     match op {
+        Op::Intersect if a.iter().any(|v| matches!(v, Value::Function(_))) => count(Op::Meet, a),
+        op if study::is_for(op) => study::find(op, a).map_or(0, |r| r.list.len()),
         Op::Intersect => a.get(1).map_or(0, |b| intersect(&a[0], b).len()),
         Op::Vertex => match &a[0] {
             Value::Polygon(p) => p.len(),
@@ -1058,6 +1122,14 @@ fn compute(op: Op, a: &[Value], st: [f64; 3]) -> Option<Value> {
             let (a, b, c) = (p(0)?, p(1)?, p(2)?);
             pt(a + b + c - circle3(a, b, c)?.c * 2.0)
         }
+        Op::Intersect if a.iter().any(|v| matches!(v, Value::Function(_))) => study::pick(Op::Meet, a.get(..2)?, n(2)?),
+        Op::Root | Op::Extremum | Op::Inflection | Op::AsymptoteF | Op::Meet | Op::TangentF | Op::TangentParF => {
+            let (k, a) = a.split_last()?;
+            study::pick(op, a, number(k)?)
+        }
+        Op::TangentAt => study::tangent(&*study::function(v(1)?)?, n(0)?),
+        Op::Integral | Op::AreaF => study::area(op, a),
+        Op::LowerSum | Op::UpperSum | Op::RectangleSum | Op::TrapezoidalSum => study::sum(op, a),
         Op::Intersect => pt(slot(&intersect(v(0)?, v(1)?), n(2)?)??),
         Op::Vertex => match v(0)? {
             Value::Polygon(q) => pt(slot(q, n(1)?)?),
@@ -1425,7 +1497,7 @@ fn compute(op: Op, a: &[Value], st: [f64; 3]) -> Option<Value> {
         // Measurements
         Op::Distance => {
             let (d, x, y) = match (v(0)?, v(1)?) {
-                (Value::Point(p), k @ Value::Solid(_)) | (k @ Value::Solid(_), Value::Point(p)) => {
+                (Value::Point(p), k @ (Value::Solid(_) | Value::Function(_))) | (k @ (Value::Solid(_) | Value::Function(_)), Value::Point(p)) => {
                     let q = closest(k, *p)?;
                     (p.dist(q), *p, q)
                 }

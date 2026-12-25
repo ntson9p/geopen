@@ -44,7 +44,7 @@ fn main() {
                     spots.push(calculus::spots(&fun.tape, k, n[0], n[1]));
                     each.push(time());
                 }
-                let v = calculus::integral(&fun.tape, n[0], n[1]);
+                let v = calculus::integral(&fun.tape, n[0], n[1], (n[0], n[1])).ok();
                 let ms = time();
                 let list = |s: &calculus::Spots| s.list.iter().map(|s| format!("[{:?},{}]", s.x(), u8::from(s.sure))).collect::<Vec<_>>().join(",");
                 let spots: Vec<_> = spots.iter().map(|s| format!("[[{}],{},{}]", list(s), s.all, s.flat)).collect();

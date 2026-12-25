@@ -415,6 +415,23 @@ pub enum Value {
     Curve { runs: Vec<Vec<V3>>, closed: bool },
     /// The graph of a function in the plane z = 0
     Function(Arc<Fun>),
+    /// A number with the area it belongs to
+    Area(Arc<Area>),
+}
+
+/// The area between a graph and the x-axis or another graph, or bars
+#[derive(Clone, Debug, PartialEq)]
+pub struct Area {
+    /// What it measures: an integral can be negative.
+    pub v: f64,
+    /// Where to write that
+    pub at: V3,
+    pub from: f64,
+    pub to: f64,
+    pub f: Arc<Fun>,
+    pub g: Option<Arc<Fun>>,
+    /// Left, right, and the heights there. If there are any, only they are drawn.
+    pub bars: Vec<[f64; 4]>,
 }
 
 impl Value {
@@ -426,6 +443,7 @@ impl Value {
         match self {
             Value::Num(n) => Some(n.v),
             Value::Angle(a) => Some(a.v),
+            Value::Area(a) => Some(a.v),
             _ => None,
         }
     }
@@ -441,6 +459,7 @@ impl Value {
         match self {
             Value::Undef | Value::Bool(_) | Value::Function(_) => true,
             Value::Num(n) => n.v.is_finite() && n.at.is_none_or(V3::is_finite),
+            Value::Area(a) => a.v.is_finite() && a.at.is_finite() && a.from.is_finite() && a.to.is_finite(),
             Value::Text { at, .. } => at.is_finite(),
             Value::Point(p) => p.is_finite(),
             Value::Vector { at, v } => at.is_finite() && v.is_finite(),

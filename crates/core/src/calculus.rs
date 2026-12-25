@@ -35,7 +35,7 @@ impl Spot {
     }
     /// The number to work with: the shortest one that cannot be told from the place
     pub fn x(&self) -> f64 {
-        if self.p.q.known() { self.p.q.interval().mid() } else { self.p.i.simplest() }
+        if self.p.q.known() { self.p.q.interval().mid() } else { self.p.i.best() }
     }
 }
 
@@ -741,32 +741,42 @@ pub fn value(t: &Tape, s: &Spot) -> Option<(I, bool)> {
 
 // ---- Integrals ----
 
-/// The integral as an interval that surely contains it. None if there is no value: the function
-/// has gaps, or grows too fast beyond all bounds.
-pub fn integral(t: &Tape, a: f64, b: f64) -> Option<I> {
-    if !(a.is_finite() && b.is_finite()) || t.cost > 4000 {
-        return None;
-    }
-    if a > b {
-        return integral(t, b, a).map(I::neg);
+/// The integral from `a` to `b` as an interval that surely contains it. `Err(true)` if there is no
+/// value: the function has gaps, or grows too fast beyond all bounds. `Err(false)` if that is not
+/// known. The real ends may be anywhere up to `around`: the number π/2 of the machine is a little
+/// smaller than the place where tan has a pole.
+pub fn integral(t: &Tape, a: f64, b: f64, around: (f64, f64)) -> Result<I, bool> {
+    if !(a.is_finite() && b.is_finite() && a <= b) || t.cost > 4000 {
+        return Err(false);
     }
     if a == b {
-        return (!t.jet(I::at(a), 1).is_none()).then_some(ZERO);
+        return if t.jet(I::at(a), 1).is_none() { Err(true) } else { Ok(ZERO) };
     }
-    let special = tears(t, a, b, (b - a) / 4096.0);
+    let special = tears(t, around.0, around.1, (b - a) / 4096.0);
+    let (mut a, mut b) = (a, b);
+    for s in &special.list {
+        if around.0 < a && s.p.i.lo <= a {
+            a = s.p.i.lo;
+        }
+        if around.1 > b && s.p.i.hi >= b {
+            b = s.p.i.hi;
+            break;
+        }
+    }
     // About how large it is
     let y = (0..64).map(|i| t.val(a + (b - a) * (f64::from(i) + 0.5) / 64.0).abs()).filter(|y| y.is_finite());
     let size = (y.fold(0.0, |s, y| s + y) / 64.0 * (b - a)).max(f64::MIN_POSITIVE);
     if size > 1e200 {
-        return None;
+        return Err(false);
     }
     // Accuracy, most pieces, terms of the series. If the first try fails, more terms hardly help.
     let most = (40_000 / t.cost).clamp(1500, 12_000);
     [(1e-13, most, 14), (1e-8, 3000, 8), (1e-3, 15_000, 5)].iter().find_map(|&(k, enough, n)| match area(t, a, b, &special, size * k, enough, n) {
-        Ok(v) => Some(Some(v)),
-        Err(Stop::Nothing) => Some(None),
+        Ok(v) => Some(Ok(v)),
+        Err(Stop::Nothing) => Some(Err(true)),
         Err(Stop::Hard) => None,
-    })?
+    })
+    .unwrap_or(Err(false))
 }
 
 enum Stop {
@@ -861,13 +871,14 @@ fn area(t: &Tape, a: f64, b: f64, f: &Tears, tol: f64, enough: usize, n: usize) 
 }
 
 /// The smallest and the largest value (or limit) between two numbers, piece by piece: `n` equal
-/// parts. None if the function has gaps or no bounds, or if that is not known.
-pub fn steps(t: &Tape, a: f64, b: f64, n: usize) -> Option<(Vec<(I, I)>, bool)> {
+/// parts. None if the function has gaps or no bounds, or if that is not known. For `around` see
+/// [`integral`].
+pub fn steps(t: &Tape, a: f64, b: f64, around: (f64, f64), n: usize) -> Option<(Vec<(I, I)>, bool)> {
     let turns = spots(t, 1, a, b);
     if !turns.all {
         return None;
     }
-    let special = tears(t, a, b, (b - a) / 4096.0);
+    let special = tears(t, around.0, around.1, (b - a) / 4096.0);
     if !special.crowds.is_empty() {
         return None;
     }
@@ -929,7 +940,8 @@ pub struct Asymptotes {
     pub all: bool,
 }
 
-pub fn asymptotes(t: &Tape) -> Asymptotes {
+/// On the whole axis, or the vertical ones in a range. None if a range is needed.
+pub fn asymptotes(t: &Tape, range: Option<(f64, f64)>) -> Option<Asymptotes> {
     let mut r = Asymptotes { all: true, ..Asymptotes::default() };
     let far = [-1, 1].map(|dir| look(t, Place::Far(dir)));
     for s in &far {
@@ -946,20 +958,18 @@ pub fn asymptotes(t: &Tape) -> Asymptotes {
     }
     if polynomial(t).is_some() {
         r.others.clear();
-        return r;
+        return Some(r);
+    }
+    if !t.torn {
+        return Some(r);
     }
     // Beyond that, there are no poles.
     let end = |s: &Side| if s.sure && (s.whole || s.lim == Lim::Undefined) && s.reach.is_finite() && s.reach > 0.0 { Some(s.reach) } else { None };
-    let (a, b) = match (end(&far[0]), end(&far[1])) {
-        (Some(a), Some(b)) => (-a.max(1.0), b.max(1.0)),
-        _ => {
-            r.all = !t.torn;
-            (-10.0, 10.0)
-        }
+    let (a, b) = match (range, end(&far[0]), end(&far[1])) {
+        (Some(r), ..) => r,
+        (_, Some(a), Some(b)) => (-a.max(1.0), b.max(1.0)),
+        _ => return None,
     };
-    if !t.torn {
-        return r;
-    }
     let f = tears(t, a, b, (b - a) / 65536.0);
     r.all &= f.crowds.is_empty();
     for s in &f.list {
@@ -967,7 +977,7 @@ pub fn asymptotes(t: &Tape) -> Asymptotes {
             r.vertical.push(Spot { p: s.p, sure: s.sides.iter().all(|s| s.sure) });
         }
     }
-    r
+    Some(r)
 }
 
 #[cfg(test)]
@@ -1101,8 +1111,7 @@ mod tests {
     fn integrals() {
         let mut wrong = String::new();
         for (f, a, b, want) in [
-            ("x^2", 0.0, 3.0, 9.0),
-            ("x^2", 3.0, 0.0, -9.0),
+            ("x^2", 0.0f64, 3.0f64, 9.0),
             ("sin(x)", 0.0, PI, 2.0),
             ("sin(x)", -1.0, 1.0, 0.0),
             ("1/x", 1.0, 2.0, 2f64.ln()),
@@ -1121,24 +1130,28 @@ mod tests {
             ("x^2", 2.0, 2.0, 0.0),
             ("sin(200x)^2", 0.0, PI, PI / 2.0),
         ] {
-            let v = integral(&tape(f), a, b);
-            if !v.is_some_and(|v| (v.widened(1e-15).has(want) || (v.mid() - want).abs() < 1e-14) && v.width() < 1e-10) {
+            let v = integral(&tape(f), a, b, (a, b));
+            if !v.is_ok_and(|v| (v.widened(1e-15).has(want) || (v.mid() - want).abs() < 1e-14) && v.width() < 1e-10) {
                 wrong += &format!("{f}: {v:?}, not {want}\n");
             }
         }
         assert!(wrong.is_empty(), "{wrong}");
         for (f, a, b) in [("1/x", -1.0, 1.0), ("1/x", 0.0, 1.0), ("1/x^2", 0.0, 1.0), ("tan(x)", 0.0, 2.0), ("sqrt(x)", -1.0, 1.0), ("ln(x)", -1.0, 1.0), ("If(x < 1, x, x > 2, x)", 0.0, 3.0)] {
-            assert_eq!(integral(&tape(f), a, b), None, "{f}");
+            assert_eq!(integral(&tape(f), a, b, (a, b)), Err(true), "{f}");
         }
         // Endless waves: less exact, but right
-        let v = integral(&tape("sin(1/x)"), 0.0, 1.0).unwrap();
+        // The number π/2 of the machine is smaller than the real one.
+        let half = PI / 2.0;
+        assert_eq!(integral(&tape("tan(x)"), 0.0, half, (0.0, half.next_up())), Err(true));
+        assert!(integral(&tape("cos(x)^0.5"), 0.0, half, (0.0, half.next_up())).is_ok_and(|v| v.has(1.1981402347355922) && v.width() < 1e-9));
+        let v = integral(&tape("sin(1/x)"), 0.0, 1.0, (0.0, 1.0)).unwrap();
         assert!(v.has(0.5040670619069284) && v.width() < 1e-3, "{v:?}");
     }
 
     #[test]
     fn asymptotes_and_bounds() {
         let show = |f: &str| {
-            let r = asymptotes(&tape(f));
+            let r = asymptotes(&tape(f), None).unwrap();
             let sure = r.all && r.vertical.iter().all(|s| s.sure) && r.others.iter().all(|s| s.2);
             let v: Vec<String> = r.vertical.iter().map(|s| format!("x={}", s.x())).collect();
             let o = r.others.iter().map(|(m, b, _)| format!("{},{}", m.simplest(), b.simplest()));
@@ -1164,7 +1177,8 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong}");
-        assert!(!asymptotes(&tape("tan(x)")).all);
+        assert!(asymptotes(&tape("tan(x)"), None).is_none());
+        assert!(asymptotes(&tape("tan(x)"), Some((-5.0, 5.0))).is_some_and(|r| r.all && r.vertical.len() == 4));
         for (f, d, want) in [("x^2 - 100", 0, true), ("sin(x)", 0, false), ("ln(x) - 5", 0, true), ("e^x - 1", 0, true), ("sqrt(9 - x^2)", 1, true), ("x^3 - 300x", 1, true)] {
             let r = bound(&tape(f), d);
             assert_eq!(r.is_some(), want, "{f}: {r:?}");
@@ -1175,7 +1189,7 @@ mod tests {
     #[test]
     fn sums() {
         let sum = |f: &str, a: f64, b: f64, n: usize| {
-            let (v, sure) = steps(&tape(f), a, b, n).unwrap_or_else(|| panic!("{f}"));
+            let (v, sure) = steps(&tape(f), a, b, (a, b), n).unwrap_or_else(|| panic!("{f}"));
             assert!(sure, "{f}");
             let h = (b - a) / n as f64;
             let s = v.iter().fold((0.0, 0.0), |s, v| (s.0 + v.0.mid() * h, s.1 + v.1.mid() * h));
@@ -1186,6 +1200,6 @@ mod tests {
         assert_eq!(sum("sin(x)", 0.0, PI, 1), "0.000000 3.141593");
         assert_eq!(sum("floor(x)", 0.0, 2.0, 1), "0.000000 4.000000");
         assert_eq!(sum("floor(x)", 0.0, 2.0, 2), "0.000000 3.000000");
-        assert!(steps(&tape("1/x"), 0.0, 1.0, 4).is_none() && steps(&tape("sqrt(x)"), -1.0, 1.0, 4).is_none());
+        assert!(steps(&tape("1/x"), 0.0, 1.0, (0.0, 1.0), 4).is_none() && steps(&tape("sqrt(x)"), -1.0, 1.0, (-1.0, 1.0), 4).is_none());
     }
 }

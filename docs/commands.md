@@ -116,6 +116,41 @@ plane it lies in, and a segment, ray or vector mostly for a line.
 | `Slope(f)` | Slope |
 | `Dot(u, Vector(A, B))`, `Cross(u, Vector(A, B))` | Dot and cross product of two vectors |
 
+## Functions
+
+```
+f(x) = x^3 - 3x                 a function with its graph
+y = sin(2x) + 1                 the same without a name; one is chosen
+p(x) = a x^2 + b                letters without a meaning become sliders
+q(x) = sqrt(x), 0 <= x < 3      only for some x
+w(x) = If(x < 1, x^2, 2 - x)    pieces; If(x < 0, -x, x < 2, x, 2) has three
+f'(x) + 1                       derivatives: f', f'', ... are functions, too
+```
+
+Here `f` and `g` are functions, `h` a line, `A` a point, and `r` a number. Where the table has `f`, a formula can stand as well:
+`Root(x^2 - 2)`. Lines and parabolas with an equation like `y = 2x + 1` count as functions, too.
+
+| Command | Result |
+|---|---|
+| `f(2)`, `f'(2)`, `f(r)` | Value of the function or of its derivative |
+| `Point(f)` | Point that moves on the graph |
+| `Root(f)`, `Root(sin(x), 0, 10)` | Zeros |
+| `Extremum(f)`, `Extremum(sin(x), 0, 10)` | Local maxima and minima |
+| `InflectionPoint(f)`, `InflectionPoint(sin(x), 0, 10)` | Inflection points |
+| `Asymptote(1/(x - 1))`, `Asymptote(tan(x), 0, 10)` | Asymptotes: first the vertical ones, then the others |
+| `Intersect(f, g)`, `Intersect(f, h)`, `Intersect(f, Circle(A, 2))`, `Intersect(sin(x), h, -9, 9)` | Common points of a graph with another graph, a line, a conic or a polygon |
+| `Tangent(2, f)`, `Tangent(A, f)`, `Tangent(h, f)` | Tangent at x = 2; tangents through a point, first the one that touches there; tangents parallel to a line |
+| `ClosestPoint(f, A)`, `Distance(A, f)` | Point of the graph that is closest to a point, distance to the graph |
+| `Integral(f, 0, 2)` | Integral. What lies below the x-axis counts negative |
+| `Area(f, 0, 2)`, `Area(f, g, 0, 2)`, `Area(f, g)` | Area between the graph and the x-axis, or between two graphs; without a range from the first common point to the last |
+| `LowerSum(f, 0, 2, 8)`, `UpperSum(f, 0, 2, 8)` | Sum of 8 rectangles below or above the graph |
+| `RectangleSum(f, 0, 2, 8)`, `RectangleSum(f, 0, 2, 8, 0)` | Sum of rectangles as high as the graph in the middle, or at another part of each: 0 is left, 1 is right |
+| `TrapezoidalSum(f, 0, 2, 8)` | Sum of 8 trapezoids |
+
+Results come from left to right. Without a range, a command searches the whole axis and proves that nothing is missing. Where
+that is impossible, because there are endless many like the zeros of `sin(x)`, it asks for a range. What could not be proven is
+marked with `≈`.
+
 ## Choosing
 
 | Command | Result |

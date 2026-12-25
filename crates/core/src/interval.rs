@@ -1,6 +1,7 @@
 //! Intervals that surely contain the exact result of a calculation: every lower end is rounded
 //! down and every upper end is rounded up. Proofs about graphs, zeros and areas build on this.
 
+use crate::rational::Q;
 use crate::math::{PI, TAU};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -389,6 +390,16 @@ impl I {
         }
         let v = |x: f64| if x == 0.0 { ZERO } else { wide(f(x), f(x), n) };
         I { lo: v(self.lo).lo, hi: v(self.hi).hi }
+    }
+    /// The number that is meant by a narrow interval: a short decimal, a simple fraction, or the middle
+    pub fn best(self) -> f64 {
+        let s = self.simplest();
+        let q = Q::decimal(s);
+        if q.known() && q.d <= 1_000_000_000 && q.n.abs() <= 1_000_000_000_000 {
+            return s;
+        }
+        let q = Q::within(self);
+        if q.known() && self.has(q.interval().mid()) { q.interval().mid() } else { self.mid() }
     }
     /// The number with the fewest decimals in the interval
     pub fn simplest(self) -> f64 {

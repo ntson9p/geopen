@@ -176,6 +176,9 @@ const RED: u32 = 0xc62828;
 const PURPLE: u32 = 0x6a1b9a;
 pub const ORANGE: u32 = 0xb35c00;
 
+/// Numbers that are drawn as an area
+pub const AREAS: &[Op] = &[Op::Integral, Op::AreaF, Op::LowerSum, Op::UpperSum, Op::RectangleSum, Op::TrapezoidalSum];
+
 pub fn default_style(op: Op, kind: Kind) -> Style {
     let movable = matches!(op, Op::Free | Op::PointOn | Op::PointIn);
     let color = match kind {
@@ -184,6 +187,7 @@ pub fn default_style(op: Op, kind: Kind) -> Style {
         Kind::Point => DARK,
         Kind::Angle => GREEN,
         Kind::Function => BLUE,
+        Kind::Num if AREAS.contains(&op) => ORANGE,
         Kind::Curve if op == Op::Polyline => DARK,
         Kind::Polygon | Kind::Curve => ORANGE,
         Kind::Plane => 0x00838f,
@@ -192,6 +196,7 @@ pub fn default_style(op: Op, kind: Kind) -> Style {
         _ => DARK,
     };
     let fill = match kind {
+        Kind::Num if AREAS.contains(&op) => 0.25,
         Kind::Polygon | Kind::Angle | Kind::Solid => 0.15,
         Kind::Sphere | Kind::Plane => 0.12,
         Kind::Curve if !matches!(op, Op::Locus | Op::Polyline) => 0.3,
@@ -693,10 +698,17 @@ impl Doc {
                     }
                     Expr::Cmd(op, _, args) => {
                         let kinds: Vec<Kind> = args.iter().map(|a| a.kind(self)).collect::<Result<_, _>>()?;
-                        if wants_index(op, &kinds) {
+                        let many = wants_index(op, &kinds);
+                        if many || op == Op::AreaF {
                             let a: Vec<Value> = args.iter().map(|e| e.eval(self)).collect();
+                            if let Some(key) = trouble(op, &a) {
+                                return err(key, src);
+                            }
+                            if !many {
+                                return Ok((name, vec![Def::new(op, kind, args)]));
+                            }
                             // A point that always lies on the curve has one tangent.
-                            let k = if op == Op::Tangent && self.lies_on(&args[0], &args[1]) { 1 } else { count(op, &a).min(crate::geo::MAX_SLOTS) };
+                            let k = if matches!(op, Op::Tangent | Op::TangentF) && self.lies_on(&args[0], &args[1]) { 1 } else { slots(op, &a, self.can_change(&args)) };
                             if k == 0 {
                                 return err("empty", src);
                             }
@@ -753,6 +765,23 @@ impl Doc {
             .collect())
     }
 
+    /// Does anything in it depend on something that can be moved?
+    fn can_change(&self, e: &[Expr]) -> bool {
+        let mut todo = vec![];
+        e.iter().for_each(|e| e.deps(&mut todo));
+        let mut seen = vec![];
+        while let Some(i) = todo.pop() {
+            if let Some(n) = self.get(i).filter(|_| i >= FIRST_ID && !seen.contains(&i)) {
+                if matches!(n.op, Op::Free | Op::PointOn | Op::PointIn) {
+                    return true;
+                }
+                seen.push(i);
+                todo.extend(&n.deps);
+            }
+        }
+        false
+    }
+
     /// Is the point on the curve because of the way they were made?
     fn lies_on(&self, p: &Expr, c: &Expr) -> bool {
         let (Expr::Ref(p), Expr::Ref(c)) = (p, c) else { return false };
@@ -766,7 +795,7 @@ impl Doc {
             _ => &[],
         };
         through.iter().any(|&i| cn.args.get(i) == Some(&Expr::Ref(*p)))
-            || matches!(pn.op, Op::PointOn | Op::Intersect) && pn.args.iter().take(2).any(|a| *a == Expr::Ref(*c))
+            || matches!(pn.op, Op::PointOn | Op::Intersect | Op::Meet | Op::Root | Op::Extremum | Op::Inflection) && pn.args.iter().take(2).any(|a| *a == Expr::Ref(*c))
     }
 
     /// Like [`Doc::define`], but skips objects that exist already with the same definition.
@@ -1222,7 +1251,7 @@ fn uses(e: &Expr, ids: &[Id]) -> bool {
 fn same_kind(v: Value, k: Kind) -> Value {
     let ok = match &v {
         Value::Undef => true,
-        Value::Num(_) => matches!(k, Kind::Num | Kind::Angle),
+        Value::Num(_) | Value::Area(_) => matches!(k, Kind::Num | Kind::Angle),
         Value::Angle(_) => k == Kind::Angle,
         Value::Point(_) => k == Kind::Point,
         Value::Vector { .. } => k == Kind::Vector,
@@ -1255,7 +1284,7 @@ fn middle(x: &Value) -> V3 {
         Value::Solid(s) => s.center() + X,
         Value::Plane(p) => p.foot(ORIGIN),
         // A place where it has a value
-        Value::Function(f) => [1.0, 0.0, -1.0, 2.0, -2.0, 3.0, 5.0, 0.5, -0.5, 10.0].into_iter().find(|&x| with_doubt(|| f.at(x, 0)).0.is_some()).map_or(ORIGIN, |x| v3(x, 0.0, 0.0)),
+        Value::Function(f) => [1.0, 0.0, -1.0, 2.0, -2.0, 3.0, 5.0, 0.5, -0.5, 10.0].into_iter().find(|&x| with_doubt(|| f.at(x, 0)).0.is_some()).map_or(ORIGIN, |x| v3(x, f.tape.val(x), 0.0)),
         _ => ORIGIN,
     }
 }
