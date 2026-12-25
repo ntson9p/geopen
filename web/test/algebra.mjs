@@ -100,6 +100,33 @@ test("the menu of a function has algebra", async (t) => {
   ok(!labels.includes("Show") && labels.includes("Rename…"), labels.join());
 });
 
+test("a slider may be called like the variable of a function", async (t) => {
+  await t.run("s(t) = t^2 - 4\nt = 5");
+  await menu(t, 0, "Algebra…", "s\\(t\\) = 0");
+  await quiet(t);
+  ok((await rows(t))[2].endsWith("| t = −2 or t = 2"), (await rows(t))[2]);
+});
+
+test("a formula has no style", async (t) => {
+  await t.run("T = Expand((a + b)^2)\nA = (1, 2)");
+  await t.el('.top [data-key="style"]').click();
+  await t.el(".row .txt").nth(0).click();
+  await t.settle();
+  const card = () => t.el(".card").textContent();
+  const none = await card();
+  await t.el(".row .txt").nth(1).click();
+  await t.settle();
+  ok((await card()).length > none.length + 20, `${none} | ${await card()}`);
+});
+
+test("the input line proposes the forms of a command", async (t) => {
+  const input = t.el(".cmd input").first();
+  await input.pressSequentially("Deriv");
+  await t.settle();
+  const list = await t.el('[role="listbox"] [role="option"]').allTextContents();
+  ok(list.some((l) => l.includes("(formula, number)")) && !list.some((l) => /\(o|\(any/i.test(l)), list.join(" | "));
+});
+
 test("letters stay letters in files", async (t) => {
   await t.run("E = Expand((a + b)^2)\na = 3\nF = Expand((a + b)^2)");
   await t.g((g) => g.load(g.save()));

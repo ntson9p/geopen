@@ -1727,10 +1727,11 @@ export class GeoPen extends Base {
   #algebraMenu(o: ObjectInfo, at: Element | { x: number; y: number }): void {
     const to = (key: string, cmd: string) => ({ label: this.#t(key), run: () => this.#tell(() => this.#fig.command(cmd)) });
     const all = [to("a.expand", `Expand(${o.name})`), to("a.factor", `Factor(${o.name})`), to("a.simplify", `Simplify(${o.name})`)];
+    // The command goes without the variable: with a slider t, s(t) = 0 asks about that number.
     const f = `${o.name}(${o.var})`;
     this.#menu(at, [
       { label: h("b", {}, `${this.#t("algebra")} `, ...rich(o.name)) }, ...all,
-      ...(o.kind === "function" ? [null, to("a.derivative", `Derivative(${o.name})`), to("a.integral", `Integral(${o.name})`), null, { ...to("a.zero", `Solve(${f} = 0)`), label: h("span", {}, ...rich(`${f} = 0`)) }] : []),
+      ...(o.kind === "function" ? [null, to("a.derivative", `Derivative(${o.name})`), to("a.integral", `Integral(${o.name})`), null, { ...to("a.zero", `Solve(${o.name} = 0)`), label: h("span", {}, ...rich(`${f} = 0`)) }] : []),
     ]);
   }
 
