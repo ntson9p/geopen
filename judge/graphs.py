@@ -43,6 +43,13 @@ def near_graph(g, c, sx, sy, px, py):
                 y = None if y is None else (Y1 - y) * sy - py
                 if y is not None and (abs(y) <= LIMIT or last is not None and last * y < 0): return True
                 last = y
+    # ln(-ln(x)) gets to 16 at e^-e^16: it grows by the same amount from 10^-100 to 10^-10000 as from there to 10^-1000000.
+    if c["f"].count("ln") + c["f"].count("log") > 1:
+        for q in {Fraction(q).limit_denominator(1000) for q in rs if abs(q - X0 - px / sx) * sx <= LIMIT}:
+            for s in (-1, 1):
+                v = [value(g(place(q) + s * arb(10) ** -(10 ** k))) for k in (2, 4, 6)]
+                if None in v or abs(v[1] - v[0]) < 1e-2 or (v[2] - v[1]) / (v[1] - v[0]) < .5: continue
+                if ((Y1 - v[2]) * sy - py) * (v[2] - v[1]) > 0: return True
     G = lambda q: value(g(arb(X0) + q / arb(sx)))
     for N in (6, 80, 900):
         prev, most, last = None, (0, 0, 0), None

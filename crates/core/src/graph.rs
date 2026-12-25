@@ -96,6 +96,10 @@ impl Special {
     fn calm(&self) -> bool {
         self.joined() && self.sure() && !self.doubt
     }
+    /// Does surely something happen there, and is everything about it known?
+    fn firm(&self) -> bool {
+        !self.joined() && !self.gap() && self.sure() && !self.doubt
+    }
     /// Is there surely nothing, neither at the place nor beside it?
     fn gap(&self) -> bool {
         self.sure() && [&self.here, &self.sides[0], &self.sides[1]].iter().all(|s| s.lim == Lim::Undefined)
@@ -236,16 +240,25 @@ pub fn tears(t: &Tape, a: f64, b: f64, px: f64) -> Tears {
     for s in std::mem::take(&mut r.list) {
         match list.last_mut() {
             Some(p) if s.p.i.lo <= p.p.i.hi.next_up() && (p.p.q.known() || s.p.q.known()) => {
-                if p.calm() || s.p.q.known() && !s.calm() {
+                // What is proven is better than what seems to be there.
+                if !p.firm() && s.firm() || p.calm() || s.p.q.known() && !s.calm() && (s.firm() || !p.firm()) {
                     *p = s;
                 }
             }
             Some(p) if s.p.i.hi - p.p.i.lo <= 64.0 * f64::EPSILON * s.p.i.mag() && !(p.p.q.known() && s.p.q.known()) => {
-                let q = if p.p.q.known() { p.p.q } else { s.p.q };
+                let q = [&*p, &s].into_iter().find(|s| s.p.q.known() && !s.calm()).map_or(Q::NONE, |s| s.p.q);
                 let i = p.p.i.or(s.p.i);
                 let doubt = p.doubt || s.doubt;
-                *p = Special { doubt, ..Special::new(t, if q.known() { Point::frac(q) } else { Point { i, q } }, px) };
-                p.p.i = i;
+                let mut one = Special { doubt, ..Special::new(t, if q.known() { Point::frac(q) } else { Point { i, q } }, px) };
+                if one.calm() {
+                    one = Special::new(t, Point { i, q: Q::NONE }, px);
+                }
+                one.p.i = i;
+                if p.firm() == s.firm() || one.firm() {
+                    *p = one;
+                } else if s.firm() {
+                    *p = s;
+                }
             }
             _ => list.push(s),
         }
@@ -287,8 +300,8 @@ fn refine(t: &Tape, g: I, size: f64, budget: &mut usize, list: &mut Vec<Special>
             let fine = (covers(l, p.hi - g.lo) || far(l, g.lo, (p.lo - l.reach).next_up().min(p.lo.next_down())))
                 && (covers(r, g.hi - p.lo) || far(r, (p.hi + r.reach).next_down().max(p.hi.next_up()), g.hi));
             // Where nothing happens at the fraction itself, the place is another one close to it.
-            let tiny = g.width() <= 1e-6 * px && !(s.joined() && s.sure());
-            if fine || !gap && (tiny || g.width() <= 16.0 * f64::EPSILON * g.mag()) {
+            let tiny = g.width() <= 1e-6 * px;
+            if fine || !gap && !s.calm() && (tiny || g.width() <= 16.0 * f64::EPSILON * g.mag()) {
                 s.here.sure &= fine || !tiny;
                 s.doubt = !fine && tiny;
                 list.push(s);
@@ -300,8 +313,8 @@ fn refine(t: &Tape, g: I, size: f64, budget: &mut usize, list: &mut Vec<Special>
             let mut v = g.lo;
             let mut s = Special::new(t, Point { i: g, q: Q::NONE }, size);
             // Around 0 there are far more numbers than anybody can try.
-            let mut left = 40;
-            while v <= g.hi {
+            let (mut left, mut found) = (40, false);
+            while v <= g.hi && !s.firm() {
                 if left == 0 {
                     s.doubt = true;
                     break;
@@ -311,9 +324,8 @@ fn refine(t: &Tape, g: I, size: f64, budget: &mut usize, list: &mut Vec<Special>
                     // Where nothing happens at this number, the place is another one: sqrt(ceil(sinh(x))) is the root of
                     // 0 everywhere right of its end, which looks special to the fractions.
                     let at = Special::new(t, Point::frac(q), size);
-                    if !(at.calm() || at.gap()) {
-                        s = at;
-                        break;
+                    if at.firm() || !found && !(at.calm() || at.gap()) {
+                        (s, found) = (at, true);
                     }
                 }
                 v = v.next_up();
@@ -493,13 +505,17 @@ fn marks(t: &Tape, v: &Frame, tears: &Tears) -> Vec<Mark> {
         }
         out
     });
+    let one = |s: &&Special| s.sides.iter().filter(|s| s.lim == Lim::Undefined).count() == 1;
+    let ends: Vec<f64> = tears.list.iter().filter(one).map(Special::x).collect();
     let all: Vec<Vec<Mark>> = all.filter(|m| !m.is_empty()).collect();
-    // Where they are too dense, marks would only hide the graph.
+    // Where they are too dense, marks would only hide the graph. But small steps never hide its end, like 0 in
+    // 1 / sqrt(floor(1 / x)).
     let alone = |i: usize| {
         let x = all[i][0].x;
-        let close = |j: usize| all.get(j).is_some_and(|q| (q[0].x - x).abs() * v.sx < 12.0);
+        let end = ends.contains(&x);
+        let close = |j: usize| all.get(j).is_some_and(|q| (q[0].x - x).abs() * v.sx < 12.0 && (!end || ends.contains(&q[0].x)));
         let dense = close(i + 1) && (i > 0 && close(i - 1) || close(i + 2)) || i > 1 && close(i - 1) && close(i - 2);
-        let crowd = tears.crowds.iter().any(|c| c.width() * v.sx > 0.01 && (c.mid() - x).abs() < c.width() * 0.5 + 12.0 / v.sx);
+        let crowd = tears.crowds.iter().any(|c| c.width() * v.sx > 0.01 && (c.mid() - x).abs() < c.width() * 0.5 + if end { 0.0 } else { 12.0 / v.sx });
         !dense && !crowd
     };
     (0..all.len()).filter(|&i| alone(i)).flat_map(|i| all[i].iter().copied()).collect()
@@ -832,12 +848,15 @@ mod tests {
     use crate::doc::Doc;
     use crate::value::Value;
 
-    fn draw(f: &str, x0: f64, x1: f64, y0: f64, y1: f64) -> Plot {
+    fn tape(f: &str) -> std::sync::Arc<Tape> {
         let mut d = Doc::new();
         let id = d.define(&format!("f(x) = {f}")).unwrap_or_else(|e| panic!("{f}: {e:?}"))[0];
         let Value::Function(g) = d.value(id).clone() else { panic!("{f}") };
+        g.tape.clone()
+    }
+    fn draw(f: &str, x0: f64, x1: f64, y0: f64, y1: f64) -> Plot {
         let v = Frame { x0, x1, y0, y1, sx: 1000.0 / (x1 - x0), sy: 800.0 / (y1 - y0) };
-        let p = plot(&g.tape, &v);
+        let p = plot(&tape(f), &v);
         // Lines go from left to right, without anything that is not a number.
         for r in &p.runs {
             assert!(r.len() > 1 && r.iter().all(|p| p.0.is_finite() && p.1.is_finite()), "{f}");
@@ -915,6 +934,16 @@ mod tests {
         // Every number right of this end looks special, because it is the root of 0, but only the end itself is.
         let ends = draw("sqrt(ceil(sinh(x))/2)", -3.0, 1.0, -1.0, 2.0).marks;
         assert!(ends.iter().any(|m| (m.x + 0.881373587019543).abs() < 1e-14 && m.y == 0.0 && m.open && m.sure), "{ends:?}");
+        // Endlessly many steps up to the end
+        let ends = draw("1/sqrt(floor(1/x))", -2.0, 2.0, -10.0, 10.0).marks;
+        assert!(ends.iter().any(|m| m.x == 0.0 && m.y == 0.0 && m.open) && ends.len() < 12, "{ends:?}");
+        // Beside the step at asin(1/3), a number of the machine looked like the place where something happens. The graph
+        // went from 0 to 1 in a slanted line.
+        for px in [1e-3, 0.011076, 0.022] {
+            let list = tears(&tape("sqrt(floor(3*sin(x)))"), -4.252142636434698, 6.823709583834377, px).list;
+            let s = list.iter().find(|s| (s.p.i.mid() - 0.3398369094541219).abs() < 1e-14).unwrap();
+            assert!(s.firm() && s.sides[0].lim != s.sides[1].lim, "{s:?}");
+        }
         // Rounding makes steps or a flat line of these. They were drawn without a mark.
         for (f, h) in [("(x + 10^17) - 10^17", 4.0), ("sin(x + 10^17)", 2.0), ("ln(exp(40) + x) - 40", 1e-16)] {
             let p = draw(f, -5.0, 5.0, -h, h);

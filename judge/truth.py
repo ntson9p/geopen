@@ -74,7 +74,10 @@ def tangent(v):
     HUGE |= bool(abs(y) > 1e12)
     return y
 def inverse(v): return NAN if v == 0 else over(arb(1), v)
-def same(v): return v / v if v == 0 or not v.is_finite() else arb(1)
+def same(v):
+    """v / v, which has no value where v is 0. A tiny ball around 0 can be 0: (2x - 0.1) / (2x - 0.1) at 0.05."""
+    if v.contains(0) and not v == 0 and v.rad() < 1e-12: raise Unsure
+    return v / v if v == 0 or not v.is_finite() else arb(1)
 def within(v): return v if less(abs(v), arb(1), True) else NAN
 def positive(v, f, eq=False):
     return f(v) if less(arb(0), v, eq) else NAN

@@ -73,6 +73,8 @@ def judge(c):
                         ctx.prec = 700
                     # min(x, 0.25) - x is a ball around 0 for x < 0.25.
                     if UNKNOWN in [t.f(X + s * e * w) for s in (-1, 1) for w in (arb(1), arb(10) ** -60)]: notes.append("open"); continue
+                    # min(cos(x), 10^x) turns in both directions within a few numbers of the machine.
+                    if l is not None and r is not None and l * r > 0 and {-1, 1} <= {t.sign(X * (1 + k * arb(2) ** -53), d) for k in range(-40, 41)}: notes.append("close together"); continue
                     if l is None or r is None or l * r >= 0 or not continuous(t, X, e, arb(10) ** -60): bad.append(("wrong", NAME[d], x, l, r))
                     continue
                 y = t.raw(X)

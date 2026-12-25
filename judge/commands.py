@@ -384,7 +384,7 @@ class Judge:
                 for d in ([Q(1, 10 ** k) for k in (20, 40, 80)], [Q(1, 10), Q(1, 100), Q(1, 1000)], [Q(1, 2), Q(1, 4), Q(1, 8)]):
                     # e^e^x needs numbers with too many digits closer to it.
                     v = [self.f(q + s * k) for k in d]
-                    if None in v or UNKNOWN in v: continue
+                    if None in v or UNKNOWN in v or any(w.rad() > abs(w.mid()) / 10 for w in v if not w == 0): continue
                     a, b, c = (abs(w) for w in v)
                     if a < b < c and c - b > (b - a) * 1.1: return True
                     # Closer to it, everything can be steep.
@@ -399,7 +399,11 @@ class Judge:
                     if abs(b - a) > 1e-3 and (c - b) / (b - a) > 1.3: return True
                     # A logarithm of a logarithm grows less and less, but without end. No sample can show more.
                     if self.c["f"].count("log") + self.c["f"].count("ln") > 1 and abs(b - a) > 1e-3 and (c - b) / (b - a) > 0.3: self.notes.append("slow"); return True
-        # An irrational number: the largest value nearby
+        # An irrational number: 51 + ln(x - x0) changes by the same amount each time, a function without a pole less and less.
+        for s in (-1, 1):
+            v = [self.f(Q(x) + s * Q(max(abs(x), 1e-3)) / 10 ** k) for k in (5, 8, 11)]
+            if None not in v and UNKNOWN not in v and abs(v[1] - v[0]) > 1e-2 and (v[2] - v[1]) / (v[1] - v[0]) > 0.8: return True
+        # The largest value nearby
         best = max((float(abs(w)) if abs(w) < 1e300 else 1e300 for i in range(-20, 21) for w in [self.f(Q(x) + i * Q(max(abs(x), 1e-3)) / 10 ** 16)] if w not in (None, UNKNOWN)), default=0)
         away = max((float(abs(w)) if abs(w) < 1e300 else 1e300 for s in (-1, 1) for w in [self.f(Q(x) + s * Q(max(abs(x), 1e-3)) / 10 ** 6)] if w not in (None, UNKNOWN)), default=0)
         return best > 1.5 * away + 1
