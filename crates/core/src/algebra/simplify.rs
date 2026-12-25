@@ -217,6 +217,38 @@ impl Set {
     }
 }
 
+/// Do all of the first conditions hold wherever the others do?
+pub fn covers(have: &[Cond], wanted: &[Cond]) -> Option<()> {
+    let mut both = wanted.to_vec();
+    both.extend(have.iter().cloned());
+    if let Some(v) = letter(&both)
+        && let (Some(a), Some(b)) = (region(v, wanted, None), region(v, have, None))
+    {
+        return a.with(&b, |a, b| a && !b)?.is_empty().then_some(());
+    }
+    have.iter().all(|c| wanted.iter().any(|d| follows(c, d))).then_some(())
+}
+/// Does c hold wherever d holds?
+fn follows(c: &Cond, d: &Cond) -> bool {
+    let product = |u: &Frac| u.n.mul(&u.d);
+    match (c, d) {
+        (Cond::NonZero(a), Cond::NonZero(b) | Cond::Pos(b)) => a.primitive() == b.primitive(),
+        (Cond::NonNeg(a), Cond::Pos(b)) => a == b,
+        // |ax + b| > 0
+        (Cond::Pos(a), Cond::NonZero(b)) => match &a.primitive().0[..] {
+            [(m, c)] if m.len() == 1 && c.sign() > 0 => matches!(&*kernel(m[0].0), Kernel::Abs(s) if s.primitive() == b.primitive()),
+            _ => false,
+        },
+        (Cond::Power(u, _), Cond::Pos(b)) => product(u).as_ref() == Some(b),
+        // If n > 0, then 2n > 0 and n + 1 > 0.
+        (Cond::Power(u, a), Cond::Power(v, b)) => {
+            let more = |r: Option<Frac>| r.and_then(|r| r.as_rat()).is_some_and(|r| r.sign() > 0);
+            u == v && (more(a.div(b)) || more(a.sub(b)))
+        }
+        (a, b) => a == b,
+    }
+}
+
 /// What must be written behind a formula, if it has values where it should have none. `wanted` are the conditions of
 /// the original; `inner` takes only what is inside of them, seen along this letter. None if the formula has no value
 /// somewhere where the original has one.
@@ -250,14 +282,6 @@ pub fn missing(e: &Expr, wanted: &[Cond], inner: Option<K>) -> Option<Option<Exp
     }
     // All conditions that are not said by the formula itself
     let product = |u: &Frac| u.n.mul(&u.d);
-    // Does c hold wherever d holds?
-    let follows = |c: &Cond, d: &Cond| match (c, d) {
-        (Cond::NonZero(a), Cond::NonZero(b) | Cond::Pos(b)) => a.primitive() == b.primitive(),
-        (Cond::NonNeg(a), Cond::Pos(b)) => a == b,
-        (Cond::Power(u, _) | Cond::Power(_, u), Cond::Pos(b)) if matches!(c, Cond::Power(v, _) if v == u) => product(u).as_ref() == Some(b),
-        (Cond::Power(u, a), Cond::Power(v, b)) => u == v && a.div(b).and_then(|r| r.as_rat()).is_some_and(|r| r.sign() > 0),
-        (a, b) => a == b,
-    };
     // Only what depends on the variable has edges.
     let wanted: Vec<Cond> = wanted.iter().map(|c| Some(match (c, inner) {
         (Cond::NonNeg(p), Some(v)) if super::zeros::depends(&Frac::sum(p.clone()), v) => Cond::Pos(p.clone()),
@@ -362,6 +386,7 @@ pub fn forms(u: &Frac, conds: &[Cond]) -> Vec<Expr> {
     let mut us = vec![u.clone()];
     let plain = |k: &K| matches!(&*kernel(*k), Kernel::Var(_) | Kernel::Letter(_) | Kernel::Pi | Kernel::Base(_) | Kernel::Real(_) | Kernel::Zero(..));
     let mut push = |v: Option<Frac>| if let Some(v) = v && !us.contains(&v) { us.push(v) };
+    push(attempt(MOST, || Some(no_sizes(u, conds))));
     if !u.kernels().iter().all(plain) {
         let d = attempt(MOST, || deep(u, conds));
         push(attempt(MOST, || multiples(u)));
@@ -388,8 +413,27 @@ pub fn forms(u: &Frac, conds: &[Cond]) -> Vec<Expr> {
     }
     out
 }
+/// |x + 1| = x + 1 where only numbers above −1 are allowed
+pub fn no_sizes(u: &Frac, conds: &[Cond]) -> Frac {
+    let mut u = u.clone();
+    for k in u.kernels() {
+        let Kernel::Abs(s) = &*kernel(k) else { continue };
+        let by = if covers(&[Cond::NonNeg(s.clone())], conds).is_some() {
+            s.clone()
+        } else if covers(&[Cond::NonNeg(s.neg())], conds).is_some() {
+            s.neg()
+        } else {
+            continue;
+        };
+        let by = Frac::sum(by);
+        if let Some(v) = u.map(&mut |j, e| if j == k && e.d == 1 { by.pow(e.n as i32) } else { Frac::power_of(j, e) }) {
+            u = v;
+        }
+    }
+    u
+}
 /// Makes the denominator free of square roots: (x − 1)/(√x − 1) = √x + 1
-fn no_roots_below(u: &Frac) -> Option<Frac> {
+pub fn no_roots_below(u: &Frac) -> Option<Frac> {
     let mut u = u.clone();
     let mut done = false;
     for _ in 0..4 {

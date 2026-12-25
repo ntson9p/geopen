@@ -104,6 +104,10 @@ impl Special {
     fn gap(&self) -> bool {
         self.sure() && [&self.here, &self.sides[0], &self.sides[1]].iter().all(|s| s.lim == Lim::Undefined)
     }
+    /// Is everything about this place proven?
+    pub fn known(&self) -> bool {
+        self.sure() && !self.doubt
+    }
     fn sure(&self) -> bool {
         self.here.sure && self.sides.iter().all(|s| s.sure)
     }

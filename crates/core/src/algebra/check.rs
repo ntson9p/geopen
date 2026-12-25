@@ -93,6 +93,13 @@ pub enum Verdict {
 /// Has `b` the same values as the `d`-th derivative of `a` with respect to `x`, and the same gaps? `at` are places where
 /// something special happens.
 pub fn compare(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I]) -> Verdict {
+    look(a, d, b, x, at, false)
+}
+/// Is `a` an antiderivative of `b`? It must have a value wherever `b` has one, and can have more.
+pub fn primitive(a: &Expr, b: &Expr, x: &Expr) -> Verdict {
+    look(a, 1, b, x, &[], true)
+}
+fn look(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool) -> Verdict {
     let mut names = letters(a);
     for l in letters(b) {
         if !names.contains(&l) {
@@ -107,8 +114,11 @@ pub fn compare(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I]) -> Verdict {
     let mut bare = 0;
     let mut gap = false;
     for r in 0..rounds {
-        // 0 is something special for most letters: a^x ln(a) is the derivative for all others.
-        let v: Vec<Q> = others.iter().map(|_| std::iter::repeat_with(|| c.fraction()).find(|q| !q.is_zero()).unwrap_or(Q::ONE)).collect();
+        // 0 is something special for most letters, and whole numbers are in an exponent: (−2)ⁿ has no value for others.
+        let v: Vec<Q> = others.iter().map(|_| {
+            let d = [7, 11, 13][c.next(3) as usize];
+            Q::frac(i128::from(c.next(6) * d + 1 + c.next(d - 1)) * if c.next(3) == 0 { -1 } else { 1 }, i128::from(d))
+        }).collect();
         let put = |e: &Expr| {
             change(e, &mut |e| {
                 if e == x {
@@ -146,6 +156,15 @@ pub fn compare(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I]) -> Verdict {
                     }
                 }
                 (None, None) if !du && !dw => bare += 1,
+                (None, Some((_, true))) if more => {
+                    // At the end of its domain, √x³ has no slope on both sides. It must have a value and just begin.
+                    let here = with_doubt(|| f.on(p, 0));
+                    let beside = [-1.0, 1.0].map(|s| with_doubt(|| g.on(Point::at(p.i.mid() + s * 1e-9 * (1.0 + p.i.mag())), 0)));
+                    if here == (None, false) || !du && beside.iter().all(|s| s.0.is_some_and(|s| s.1)) {
+                        return Verdict::Other;
+                    }
+                }
+                (Some(_), None) if more => {}
                 (None, Some((_, true))) if !du => return Verdict::Other,
                 (Some((_, true)), None) if !dw => gap = true,
                 _ => {}

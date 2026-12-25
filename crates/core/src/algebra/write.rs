@@ -46,6 +46,13 @@ fn starts_minus(e: &Expr) -> bool {
         _ => false,
     }
 }
+/// Does a sum begin with a minus?
+fn leads_minus(e: &Expr) -> bool {
+    match e {
+        Expr::Bin('+' | '-', a, _) => leads_minus(a),
+        e => starts_minus(e),
+    }
+}
 fn times(v: Vec<Expr>) -> Expr {
     v.into_iter().reduce(|a, b| Expr::Bin('*', bx(a), bx(b))).unwrap_or(Expr::Num(1.0))
 }
@@ -63,7 +70,8 @@ pub fn cost(e: &Expr) -> usize {
         Expr::Neg(a) => 1 + inner(a),
         Expr::Bin('+' | '-', a, b) => 1 + cost(a) + cost(b),
         Expr::Bin('*', a, b) => inner(a) + inner(b),
-        Expr::Bin('/', a, b) => 1 + inner(a) + inner(b),
+        // −(x² + 1)/x rather than (−x² − 1)/x
+        Expr::Bin('/', a, b) => 1 + inner(a) + inner(b) + usize::from(sum(a) && leads_minus(a)),
         Expr::Bin('^', a, b) => inner(a) + cost(b) + usize::from(!matches!(**b, Expr::Num(_) | Expr::Var(_))),
         Expr::Bin(_, a, b) => 1 + cost(a) + cost(b),
         // √8 is not finished yet.
@@ -71,6 +79,8 @@ pub fn cost(e: &Expr) -> usize {
             && n.fract() == 0.0
             && n.abs() < 1e6
             && (2..=100i64).any(|k| n as i64 != 0 && n as i64 % (if matches!(e, Expr::Fn(Func::Sqrt, _)) { k * k } else { k * k * k }) == 0) => 6,
+        // √(8x³) = 2x·√(2x)
+        Expr::Fn(Func::Sqrt | Func::Cbrt, v) if factor_comes_out(&v[0], if matches!(e, Expr::Fn(Func::Sqrt, _)) { 2 } else { 3 }) => 8 + inner(&v[0]),
         Expr::Fn(Func::Sqrt | Func::Cbrt | Func::Abs, v) => 1 + v.iter().map(inner).sum::<usize>(),
         // cos(π/12) has a value with roots.
         Expr::Fn(Func::Sin | Func::Cos | Func::Tan, v) if !v[0].has_vars() && !has_letters(&v[0]) => 12 + cost(&v[0]),
@@ -80,6 +90,15 @@ pub fn cost(e: &Expr) -> usize {
     }
 }
 
+/// Is there an n-th power in this product?
+fn factor_comes_out(e: &Expr, n: i64) -> bool {
+    match e {
+        Expr::Bin('*', a, b) => factor_comes_out(a, n) || factor_comes_out(b, n),
+        Expr::Bin('^', a, b) => matches!((&**a, &**b), (Expr::Var(_) | Expr::Letter(_), Expr::Num(k)) if *k >= n as f64),
+        Expr::Num(v) => v.fract() == 0.0 && v.abs() < 1e6 && *v != 0.0 && (2..=100i64).any(|k| *v as i64 % k.pow(n as u32) == 0),
+        _ => false,
+    }
+}
 pub fn has_letters(e: &Expr) -> bool {
     match e {
         Expr::Letter(_) => true,
@@ -281,6 +300,41 @@ impl Writer<'_> {
             }
             i += 1;
         }
+        // |sin| / |cos| = |tan|
+        while let Some((i, j, v)) = m.iter().enumerate().find_map(|(i, p)| {
+            let single = |k: K, f: Func| match &*kernel(k) {
+                Kernel::Abs(s) => match &s.0[..] {
+                    [(m, c)] if m.len() == 1 && c.is_one() => match &*kernel(m[0].0) {
+                        Kernel::Fn(g, v) if *g == f && m[0].1 == Power::ONE => Some(v[0].clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                },
+                _ => None,
+            };
+            let v = single(p.0, Func::Sin)?;
+            let j = m.iter().position(|q| q.1.n == -p.1.n && single(q.0, Func::Cos).is_some_and(|w| w == v))?;
+            Some((i, j, v))
+        }) {
+            let e = m[i].1;
+            let tan = number_of(Kernel::Fn(if e.n > 0 { Func::Tan } else { Func::Cot }, vec![v]));
+            m[i] = (number_of(Kernel::Abs(Sum::kernel(tan))), Power { n: e.n.abs(), d: e.d });
+            m.remove(j);
+        }
+        // x · x^(1/3) = x^(4/3)
+        while let Some((i, j)) = m.iter().enumerate().find_map(|(i, p)| {
+            let Kernel::Root(n, s) = &*kernel(p.0) else { return None };
+            let [(q, c)] = &s.0[..] else { return None };
+            if n % 2 == 0 || q.len() != 1 || q[0].1 != Power::ONE || !c.is_one() || !surely(s, self.0).at_least_0() || surely(s, &[]).at_least_0() {
+                return None;
+            }
+            Some((i, m.iter().position(|r| r.0 == q[0].0)?))
+        }) {
+            let Kernel::Root(n, _) = &*kernel(m[i].0) else { break };
+            let Some(e) = Power::new(m[i].1.n + m[j].1.n * i64::from(*n), i64::from(*n)) else { break };
+            m[j].1 = e;
+            m.remove(i);
+        }
         // All powers of e together, and those of the same other base
         let mut ups: Vec<(Option<Frac>, Frac)> = vec![];
         for (k, e) in &m {
@@ -300,7 +354,11 @@ impl Writer<'_> {
                 _ => ups.push((base, u)),
             }
         }
+        let (mut front, mut under) = (None, None);
         for (k, e) in &m {
+            if place(*k).0 > 6 && (e.n > 0 || matches!(&*kernel(*k), Kernel::Exp(_))) {
+                front = front.or(Some(top.len()));
+            }
             if let Kernel::Exp(u) = &*kernel(*k) {
                 // Where the first of them stood
                 if let Some(i) = ups.iter().position(|p| p.0.is_none() == !has_log(u)) {
@@ -309,13 +367,33 @@ impl Writer<'_> {
                 continue;
             }
             let v = self.kernel(*k, Power { n: e.n.abs(), d: e.d });
-            if e.n > 0 { top.push(v) } else { below.push(v) }
+            if e.n > 0 {
+                top.push(v);
+            } else {
+                if place(*k).0 > 6 {
+                    under = under.or(Some(below.len()));
+                }
+                below.push(v);
+            }
         }
         ups.iter().for_each(|p| top.push(self.power(&p.1)));
+        // (x + 1)·ln(x + 1)
+        let (mut front, mut under) = (front.unwrap_or(top.len()), under.unwrap_or(below.len()));
         for (s, n) in sums {
+            let plain = s.kernels().iter().all(|k| is_fixed(*k) || is_letter(*k));
             let v = self.sum(s);
             let v = if n.abs() == 1 { v } else { Expr::Bin('^', bx(v), bx(Expr::Num(n.abs() as f64))) };
-            if *n > 0 { top.push(v) } else { below.push(v) }
+            if *n > 0 && plain {
+                top.insert(front, v);
+                front += 1;
+            } else if *n > 0 {
+                top.push(v);
+            } else if plain {
+                below.insert(under, v);
+                under += 1;
+            } else {
+                below.push(v);
+            }
         }
         let a = Rat::whole(c.n.abs());
         if !a.is_one() || top.is_empty() {
@@ -385,6 +463,14 @@ impl Writer<'_> {
             let one = terms.remove(0);
             terms.push(one);
         }
+        // sin(x) − cos(x) rather than −cos(x) + sin(x)
+        if terms.first().is_some_and(starts_minus)
+            && s.kernels().iter().any(|k| !is_fixed(*k) && !is_letter(*k))
+            && let Some(i) = terms.iter().position(|t| !starts_minus(t))
+        {
+            let t = terms.remove(i);
+            terms.insert(0, t);
+        }
         // 1 − x rather than −x + 1
         if let [a, b] = &terms[..]
             && starts_minus(a)
@@ -437,6 +523,43 @@ impl Writer<'_> {
         let top = self.sum(&u.n.scale(&d));
         let e = Expr::Bin('/', bx(top), bx(self.sum(&u.d.scale(&d))));
         vec![e]
+    }
+    /// As a sum: what belongs to the same functions of `v` together, x²·ln(x)/2 − x²/4
+    pub fn terms(&self, u: &Frac, v: K) -> Option<Expr> {
+        let mut parts: Vec<(Mono, Sum)> = vec![];
+        for (m, c) in &u.n.0 {
+            let key: Mono = m.iter().filter(|p| p.0 != v && super::zeros::has(p.0, v)).copied().collect();
+            let t = Sum(vec![(m.clone(), c.clone())]);
+            match parts.iter_mut().find(|p| p.0 == key) {
+                Some(p) => p.1 = p.1.add(&t),
+                None => parts.push((key, t)),
+            }
+        }
+        let mut list: Vec<Frac> = vec![];
+        for (key, s) in parts {
+            let f = Frac::new(s, u.d.clone())?;
+            // x²/2 + x + 1/(x + 1)
+            if key.is_empty() && let Some((q, r)) = super::integrate::whole_part(&f, v) {
+                list.extend(q.n.0.iter().map(|t| Frac::new(Sum(vec![t.clone()]), q.d.clone())).collect::<Option<Vec<_>>>()?);
+                list.extend(Some(r).filter(|r| !r.is_zero()));
+            } else {
+                list.push(f);
+            }
+        }
+        let lead = |f: &Frac| f.n.0.iter().map(|t| &t.0).min_by(|a, b| order(a, b)).cloned().unwrap_or_default();
+        list.sort_by(|a, b| a.d.kernels().len().cmp(&b.d.kernels().len()).then_with(|| order(&lead(a), &lead(b))));
+        let mut terms: Vec<Expr> = list.iter().map(|f| {
+            let mut all = vec![];
+            all.extend(self.factored(f, true));
+            all.extend(self.expanded(f));
+            all.extend(self.factored(f, false));
+            shortest(all)
+        }).collect::<Option<_>>()?;
+        if terms.first().is_some_and(starts_minus) && let Some(i) = terms.iter().position(|t| !starts_minus(t)) {
+            let t = terms.remove(i);
+            terms.insert(0, t);
+        }
+        terms.into_iter().reduce(sum_of)
     }
     /// The numerator and the denominator as products, if `deep` with factors that cannot be divided any further.
     /// Otherwise only what stands in every term comes out.
@@ -559,6 +682,13 @@ impl Writer<'_> {
         if c.n == Int::of(-1) && m.iter().all(|p| p.1.n <= 0) && sums.iter().filter(|s| s.1 > 0).count() == 1
             && let Some(s) = sums.iter_mut().find(|s| s.1 == 1)
             && s.0.0.iter().any(|t| t.1.sign() < 0)
+        {
+            c = c.neg();
+            s.0 = s.0.neg();
+        }
+        // eˣ·(sin(x) − cos(x)) rather than −eˣ·(cos(x) − sin(x))
+        if c.sign() < 0
+            && let Some(s) = sums.iter_mut().find(|s| s.1 % 2 == 1 && s.0.0.iter().any(|t| t.1.sign() < 0) && s.0.kernels().iter().any(|k| !is_fixed(*k) && !is_letter(*k)))
         {
             c = c.neg();
             s.0 = s.0.neg();

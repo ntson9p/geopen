@@ -588,6 +588,16 @@ pub struct Reader {
     pub nowhere: bool,
 }
 
+/// What stands between the bars of |s|
+fn size_of(f: &Sum) -> Option<Sum> {
+    match &f.0[..] {
+        [(m, _)] if m.len() == 1 => match &*kernel(m[0].0) {
+            Kernel::Abs(s) if !s.is_fixed() => Some(s.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
 impl Reader {
     fn gone<T>(&mut self) -> Option<T> {
         self.nowhere = true;
@@ -607,7 +617,10 @@ impl Reader {
             return self.gone();
         }
         for (f, _) in factors(&u.n)?.1 {
-            if !f.is_fixed() && !matches!(surely(&f, &self.conds), Sign::Pos | Sign::Neg) {
+            // |x| ≠ 0 is x ≠ 0.
+            if let Some(s) = size_of(&f) {
+                self.nonzero(&Frac::sum(s))?;
+            } else if !f.is_fixed() && !matches!(surely(&f, &self.conds), Sign::Pos | Sign::Neg) {
                 self.add(Cond::NonZero(f));
             }
         }
@@ -627,6 +640,12 @@ impl Reader {
         let (c, f) = factors(&s)?;
         let mut out = Sum::rat(Rat::int(c.sign().into()));
         for (f, e) in f {
+            if let Some(s) = size_of(&f) {
+                if strict {
+                    self.nonzero(&Frac::sum(s))?;
+                }
+                continue;
+            }
             match surely(&f, &self.conds) {
                 Sign::Pos => continue,
                 Sign::Neg => {

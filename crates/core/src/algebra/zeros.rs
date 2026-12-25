@@ -1038,7 +1038,7 @@ fn between(a: &Rat, b: &Rat) -> Option<Rat> {
 
 impl Set {
     /// Without places where nothing changes
-    fn tidy(&mut self) {
+    pub fn tidy(&mut self) {
         let mut i = 0;
         while i < self.at.len() {
             let next = if i + 1 < self.open.len() { i + 1 } else { 0 };

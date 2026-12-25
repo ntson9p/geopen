@@ -14,7 +14,8 @@ use crate::calculus::{Spots, bound, spots};
 use crate::expr::Expr;
 use crate::function::{Fun, with_doubt};
 use crate::interval::I;
-use crate::limits::Point;
+use crate::graph::tears;
+use crate::limits::{Lim, Point};
 use crate::rational::Q;
 
 /// What was found
@@ -94,7 +95,10 @@ fn truth(e: &Expr, v: K) -> Result<Set, Why> {
             let Some(u) = read() else {
                 return if rd.nowhere { truth(&Expr::Bool(false), v) } else { Err(Why::Hard) };
             };
-            let set = where_true(v, &rd.conds, &u, test, 0).ok_or(Why::Hard)?;
+            let set = match where_true(v, &rd.conds, &u, test, 0) {
+                Some(s) => s,
+                None => return by_engine(l, r, &u, test, v).ok_or(Why::Hard),
+            };
             if disagrees(&set, l, r, test, v) { Err(Why::Mistake) } else { Ok(set) }
         }
         _ => Err(Why::Hard),
@@ -122,6 +126,60 @@ fn where_true(v: K, conds: &[Cond], u: &Frac, test: Test, depth: u32) -> Option<
         where_true(v, &conds, &w, test, depth + 1)
     };
     side(&s, Cond::NonNeg(s.clone()))?.with(&side(&s.neg(), Cond::Pos(s.neg()))?, |a, b| a || b)
+}
+/// Where does the engine see it? This gives decimal numbers, like those of eˣ > 3x.
+fn by_engine(l: &Expr, r: &Expr, u: &Frac, test: Test, v: K) -> Option<Set> {
+    let to = |e: &Expr| super::check::with(e, &name(v), &Expr::Var(0));
+    let f = Fun::new(&bin('-', to(l), to(r)), &Nobody);
+    let far = with_doubt(|| bound(&f.tape, 0)).0.filter(|b| *b < 1e9)?;
+    let (s, t) = with_doubt(|| (spots(&f.tape, 0, -far, far), tears(&f.tape, -far, far, 0.0))).0;
+    if !s.all || s.flat || !t.crowds.is_empty() || s.list.len() + t.list.len() > 64 || !s.list.iter().all(|s| s.sure) || !t.list.iter().all(|t| t.known()) {
+        return None;
+    }
+    let exact = some(&u.n, v, 0).map_or(vec![], |s| s.0);
+    // Places from left to right, and whether it is true there
+    let mut list: Vec<(I, Q, bool)> = s.list.iter().map(|s| (s.p.i, s.p.q, test.of(0))).collect();
+    for t in &t.list {
+        let here = match t.here.lim {
+            Lim::Undefined => false,
+            Lim::At(v) if v.sign() != 0 => test.of(v.sign()),
+            Lim::At(v) if v.width() == 0.0 => test.of(0),
+            _ => return None,
+        };
+        if !list.iter().any(|p| p.0.lo <= t.p.i.hi && t.p.i.lo <= p.0.hi) {
+            list.push((t.p.i, t.p.q, here));
+        }
+    }
+    list.sort_by(|a, b| a.0.lo.total_cmp(&b.0.lo));
+    if list.windows(2).any(|w| w[0].0.hi >= w[1].0.lo) {
+        return None;
+    }
+    let mut set = Set { at: vec![], on: vec![], open: vec![], step: None };
+    for i in 0..=list.len() {
+        let x = match (i.checked_sub(1).and_then(|i| list.get(i)), list.get(i)) {
+            (None, None) => 0.0,
+            (None, Some(b)) => b.0.lo - 1.0,
+            (Some(a), None) => a.0.hi + 1.0,
+            (Some(a), Some(b)) => 0.5 * (a.0.hi + b.0.lo),
+        };
+        let (y, doubt) = with_doubt(|| f.on(Point::at(x), 0));
+        set.open.push(match y {
+            None if !doubt => false,
+            Some((y, true)) if y.sign() != 0 => test.of(y.sign()),
+            _ => return None,
+        });
+        if let Some((p, q, on)) = list.get(i) {
+            let known = exact.iter().find(|z| z.step.is_none() && z.at.interval().is_some_and(|z| z.lo <= p.hi && p.lo <= z.hi));
+            set.at.push(match (known, Rat::of(*q)) {
+                (_, Some(r)) => Frac::rat(r),
+                (Some(z), _) => z.at.clone(),
+                _ => Frac::of(Kernel::Zero(vec![], i as u32, [p.lo.to_bits(), p.hi.to_bits()])),
+            });
+            set.on.push(*on);
+        }
+    }
+    set.tidy();
+    Some(set)
 }
 /// Does the engine find a number for which the answer is another one?
 fn disagrees(set: &Set, l: &Expr, r: &Expr, test: Test, v: K) -> bool {

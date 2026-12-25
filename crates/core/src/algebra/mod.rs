@@ -8,6 +8,7 @@ pub mod deep;
 pub mod derive;
 pub mod form;
 pub mod int;
+pub mod integrate;
 pub mod poly;
 pub mod read;
 pub mod simplify;
@@ -63,33 +64,81 @@ mod tests {
     use crate::doc::Doc;
     use crate::expr::{Expr, Stmt, parse};
 
-    /// Reads a formula in x and writes it again: in a plain form, as a product, and in the deep form.
-    fn forms(src: &str) -> String {
-        alone(|| {
-            let d = Doc::new();
-            let e: Expr = match parse(src, &d).unwrap_or_else(|e| panic!("{src}: {e:?}")).1 {
-                Stmt::Expr(e) | Stmt::Function(_, e) => e,
-                s => panic!("{src}: {s:?}"),
-            };
-            use simplify::{Way, rewrite};
-            let show = |e: Option<Expr>| e.map_or("?".into(), |e| crate::show::formula(&e, &d));
-            format!("{} | {} | {} | {}", show(rewrite(&e, Way::Simple)), show(rewrite(&e, Way::Expand)), show(rewrite(&e, Way::Factor)), show(derive::derivative(&e, &Expr::Var(0), 1)))
+    /// An expression in x where a, b, c and n are letters without a value
+    fn formula_of(src: &str) -> Expr {
+        let mut named = Doc::new();
+        for c in ["a", "b", "c", "n"] {
+            let _ = named.define(&format!("{c} = 1"));
+        }
+        let e: Expr = match parse(src, &named).unwrap_or_else(|e| panic!("{src}: {e:?}")).1 {
+            Stmt::Expr(e) | Stmt::Function(_, e) => e,
+            s => panic!("{src}: {s:?}"),
+        };
+        use crate::expr::Scope;
+        check::change(&e, &mut |e| match e {
+            Expr::Ref(i) => Some(Expr::Letter(named.name(*i).into())),
+            _ => None,
         })
     }
 
-    fn solved(src: &str) -> String {
-        alone(|| {
-            let d = Doc::new();
-            // For now, `==` is an equation.
-            let e: Expr = match parse(&format!("If({src}, 1, 0)"), &d).unwrap_or_else(|e| panic!("{src}: {e:?}")).1 {
-                Stmt::Expr(Expr::Cmd(_, _, v)) | Stmt::Function(_, Expr::Cmd(_, _, v)) => v[0].clone(),
-                s => panic!("{src}: {s:?}"),
-            };
-            match solve::solve(&e, &Expr::Var(0)) {
-                Ok(s) => format!("{}{}", crate::show::formula(&s.e, &d), if s.all { "" } else { " ?" }),
+    /// What a command gives, as a text
+    fn answer(way: &str, src: &str) -> String {
+        use simplify::{Way, rewrite};
+        let d = Doc::new();
+        let x = Expr::Var(0);
+        let show = |e: Option<Expr>| e.map_or("?".into(), |e| crate::show::formula(&e, &d));
+        // An equation is one inside of If.
+        let e = match way {
+            "solve" => match formula_of(&format!("If({src}, 1, 0)")) {
+                Expr::Cmd(_, _, v) => v[0].clone(),
+                e => e,
+            },
+            _ => formula_of(src),
+        };
+        alone(|| match way {
+            "simplify" => show(rewrite(&e, Way::Simple)),
+            "expand" => show(rewrite(&e, Way::Expand)),
+            "factor" => show(rewrite(&e, Way::Factor)),
+            "derivative" => show(derive::derivative(&e, &x, 1)),
+            "integral" => show(integrate::antiderivative(&e, &x)),
+            "solve" => match solve::solve(&e, &x) {
+                Ok(s) => format!("{}{}", show(Some(s.e)), if s.all { "" } else { " ?" }),
                 Err(e) => format!("{e:?}"),
-            }
+            },
+            w => panic!("{w}"),
         })
+    }
+    /// Answers that somebody has looked at. With WRITE, the file is written again, to look at what has changed.
+    #[test]
+    fn known() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/algebra/known.txt");
+        let mut way = String::new();
+        let (mut out, mut bad) = (String::new(), vec![]);
+        for l in std::fs::read_to_string(path).unwrap().lines() {
+            if let Some(w) = l.strip_prefix("## ") {
+                way = w.into();
+                out += &format!("{l}\n");
+                continue;
+            }
+            let (src, old) = l.split_once("  →").unwrap_or((l, ""));
+            if src.trim().is_empty() {
+                out += "\n";
+                continue;
+            }
+            let t = std::time::Instant::now();
+            let new = answer(&way, src.trim());
+            if t.elapsed().as_millis() > 300 {
+                println!("{way} {src}: {:?}", t.elapsed());
+            }
+            if new != old.trim() {
+                bad.push(format!("{way} {}  →  {new}   and not   {}", src.trim(), old.trim()));
+            }
+            out += &format!("{:30}  →  {new}\n", src.trim());
+        }
+        if std::env::var("WRITE").is_ok() {
+            std::fs::write(path, out).unwrap();
+        }
+        assert!(bad.is_empty(), "{} are different:\n{}", bad.len(), bad.join("\n"));
     }
 
     /// A formula made by chance, like those of a school book
@@ -178,6 +227,48 @@ mod tests {
         assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
     }
 
+    /// Antiderivatives of formulas, and of derivatives, which surely have one
+    #[test]
+    fn random_integrals() {
+        use check::Verdict;
+        let d = Doc::new();
+        let show = |e: &Expr| crate::show::formula(e, &d);
+        let (mut bad, mut none, mut open) = (vec![], [0; 2], 0);
+        let x = Expr::Var(0);
+        let mut all = [0; 2];
+        for i in seeds(300) {
+            let mut c = check::Chance(i.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+            let depth = 1 + c.next(3) as u32;
+            let e = formula(&mut c, depth, i % 6 == 0);
+            for way in 0..2 {
+                let e = if way == 0 { Some(e.clone()) } else { alone(|| derive::derivative(&e, &x, 1)) };
+                // Without conditions behind it
+                let Some(e) = e.filter(|e| !matches!(e, Expr::Cmd(..))) else { continue };
+                let t = std::time::Instant::now();
+                let r = alone(|| integrate::antiderivative(&e, &x));
+                let ms = t.elapsed().as_millis();
+                if ms > 400 && std::env::var("SLOW").is_ok() {
+                    println!("{i} {way}: {} {ms} ms {}", show(&e), r.is_some());
+                }
+                all[way] += 1;
+                if std::env::var("NONE").is_ok() {
+                    println!("{i} {way}: {}   →   {}", show(&e), r.as_ref().map_or("?".into(), show));
+                }
+                let Some(r) = r else {
+                    none[way] += 1;
+                    continue;
+                };
+                match check::primitive(&r, &e, &x) {
+                    Verdict::Same => {}
+                    Verdict::Unknown => open += 1,
+                    _ => bad.push(format!("{i} {way}: {}   →   {}", show(&e), show(&r))),
+                }
+            }
+        }
+        println!("{all:?} integrals, {none:?} not found, {open} not compared");
+        assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+    }
+
     #[test]
     fn random_equations() {
         let d = Doc::new();
@@ -215,18 +306,4 @@ mod tests {
         assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
     }
 
-    #[test]
-    fn look2() {
-        for l in std::fs::read_to_string("/tmp/claude-0/s/609365966718/scratchpad/solve.txt").unwrap().lines() {
-            let t = std::time::Instant::now();
-            println!("{l:36} {}  [{} ms]", solved(l), t.elapsed().as_millis());
-        }
-    }
-
-    #[test]
-    fn look() {
-        for l in std::fs::read_to_string("/tmp/claude-0/s/609365966718/scratchpad/forms.txt").unwrap().lines() {
-            println!("{l:36} {}", forms(l));
-        }
-    }
 }
