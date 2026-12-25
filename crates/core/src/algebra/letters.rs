@@ -352,6 +352,10 @@ fn peel(e: &Expr, c: Frac, x: &Expr, conds: Vec<Cond>, out: &mut Vec<Way>) -> Op
                     }
                     '/' if left => c.mul(&w)?,
                     '/' => {
+                        // b/x = 0 is right for every x if b = 0.
+                        if super::deep::vanishes(&c) {
+                            rd.nonzero(&w)?;
+                        }
                         rd.nonzero(&c)?;
                         w.div(&c)?
                     }
@@ -432,7 +436,10 @@ fn peel(e: &Expr, c: Frac, x: &Expr, conds: Vec<Cond>, out: &mut Vec<Way>) -> Op
     };
     match step() {
         Some(next) => next.into_iter().try_for_each(|(e, c)| peel(&e, c, x, rd.conds.clone(), out)),
-        None if rd.nowhere => Some(()),
+        None if rd.nowhere => {
+            out.extend(super::solve::no_way(&rd.conds));
+            Some(())
+        }
         None => None,
     }
 }

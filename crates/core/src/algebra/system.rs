@@ -529,6 +529,9 @@ fn go(mut s: State, vs: &[K], out: &mut Found, depth: u32) -> Option<()> {
             for super::solve::Way { at: by, conds: more, .. } in list {
                 let mut conds = s.conds.clone();
                 generic(&more, vs, out)?;
+                if super::solve::never(&more) {
+                    continue;
+                }
                 conds.extend(more);
                 next(&s, &others, v, by, conds, out)?;
             }

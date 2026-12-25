@@ -794,9 +794,9 @@ Solve(sin(w)/a = k, w)
 Solve(x - a >= 2x, x)
     result44: Solve(x - a >= 2 * x, x)   →  x ≤ −a
 Solve(k = sqrt(1 - v^2/c^2), v)
-    result45: Solve(k = sqrt(1 - v^2 / c^2), v)   →  v = −√(c² − c²k²) ∨ v = √(c² − c²k²), c ≠ 0 ∧ k ≥ 0 ∧ c²k² ≤ c²
+    result45: Solve(k = sqrt(1 - v^2 / c^2), v)   →  v = −√(c² − c²k²) ∨ v = √(c² − c²k²), c ≠ 0 ∧ 0 ≤ k ≤ 1
 Solve(k = 1/sqrt(1 - v^2/c^2), v)
-    result46: Solve(k = 1 / sqrt(1 - v^2 / c^2), v)   →  v = −√(c²k² − c²)/k ∨ v = √(c²k² − c²)/k, k > 0 ∧ c²k ≥ c² ∧ c ≠ 0
+    result46: Solve(k = 1 / sqrt(1 - v^2 / c^2), v)   →  v = −√(c²k² − c²)/k ∨ v = √(c²k² − c²)/k, k ≥ 1 ∧ c ≠ 0
 Solve(x^4 = 5)
     result47: Solve(x^4 = 5)   →  x = −⁴√5 ∨ x = ⁴√5
 
@@ -972,10 +972,10 @@ Solve(x - a >= 2x, x)
     result1: Solve(x - a >= 2 * x, x)   →  x ≤ −a
 
 Solve(k = sqrt(1 - v^2/c^2), v)
-    result1: Solve(k = sqrt(1 - v^2 / c^2), v)   →  v = −√(c² − c²k²) ∨ v = √(c² − c²k²), c ≠ 0 ∧ k ≥ 0 ∧ c²k² ≤ c²
+    result1: Solve(k = sqrt(1 - v^2 / c^2), v)   →  v = −√(c² − c²k²) ∨ v = √(c² − c²k²), c ≠ 0 ∧ 0 ≤ k ≤ 1
 
 Solve(k = 1/sqrt(1 - v^2/c^2), v)
-    result1: Solve(k = 1 / sqrt(1 - v^2 / c^2), v)   →  v = −√(c²k² − c²)/k ∨ v = √(c²k² − c²)/k, k > 0 ∧ c²k ≥ c² ∧ c ≠ 0
+    result1: Solve(k = 1 / sqrt(1 - v^2 / c^2), v)   →  v = −√(c²k² − c²)/k ∨ v = √(c²k² − c²)/k, k ≥ 1 ∧ c ≠ 0
 
 Solve(x^4 = 5)
     result1: Solve(x^4 = 5)   →  x = −⁴√5 ∨ x = ⁴√5
@@ -1116,13 +1116,13 @@ Solve(s = v t + 1/2 a t^2, a)
     result1: Solve(s = v * t + 1 / 2 * a * t^2, a)   →  a = 2s/t² − 2v/t, t ≠ 0
 
 Solve(E = m c^2/sqrt(1-v^2/c^2), v)
-    error unsolved Solve(E = m c^2/sqrt(1-v^2/c^2), v)
+    result1: Solve(E = m * c^2 / sqrt(1 - v^2 / c^2), v)   →  v = −|c|·√(E² − c⁴m²)/|E| ∨ v = |c|·√(E² − c⁴m²)/|E|, c⁴m² ≤ E² ∧ Em > 0 ∧ c ≠ 0
 
 Solve(L = 10 log(10, I/k), I)
     result1: Solve(L = 10 * log(10, I / k), I)   →  I = k·10^(L/10), k ≠ 0
 
 Solve(y = ln(x + sqrt(x^2+1)), x)
-    error unsolved Solve(y = ln(x + sqrt(x^2+1)), x)
+    result1: Solve(y = ln(x + sqrt(x^2 + 1)), x)   →  x = (e^y − e^(−y))/2
 
 Solve(K = P(1 + p/100)^n, p)
     result1: Solve(K = P * (1 + p / 100)^n, p)   →  p = 100((K/P)^(1/n) − 1), 1 + p/100 > 0 ∧ n ≠ 0 ∧ KP > 0
@@ -1291,3 +1291,237 @@ Integral(1/(a + e^x), x)
 
 Integral(1/(1 + a cos(x)), x)
     error nointegral Integral(1/(1 + a cos(x)), x)
+
+Solve(y = x/sqrt(1-x^2), x)
+    result1: Solve(y = x / sqrt(1 - x^2), x)   →  x = y/√(y² + 1)
+
+Solve(y = x/sqrt(1+x^2), x)
+    result1: Solve(y = x / sqrt(1 + x^2), x)   →  x = y/√(1 − y²), −1 < y < 1
+
+Solve(a = sqrt(1-b^2/x^2), x)
+    result1: Solve(a = sqrt(1 - b^2 / x^2), x)   →  x = −√(−b²/(a² − 1)) ∨ x = √(−b²/(a² − 1)), 0 ≤ a < 1 ∧ b ≠ 0
+
+Solve(T = 2pi sqrt(m/k), k)
+    result1: Solve(T = 2 * pi * sqrt(m / k), k)   →  k = 4π²·m/T², T > 0 ∧ m ≠ 0
+
+Solve(F = G m M/r^2, r)
+    result1: Solve(F = G * m * M / r^2, r)   →  r = −√(GMm/F) ∨ r = √(GMm/F), FGMm > 0
+
+Solve(v = sqrt(2 g h), h)
+    result1: Solve(v = sqrt(2 * g * h), h)   →  h = v²/(2g), g ≠ 0 ∧ v ≥ 0
+
+Solve(A = pi r sqrt(r^2+h^2), h)
+    result1: Solve(A = pi * r * sqrt(r^2 + h^2), h)   →  h = −√(A² − π²·r⁴)/(π·|r|) ∨ h = √(A² − π²·r⁴)/(π·|r|), r ≠ 0 ∧ Ar ≥ 0 ∧ π²·r⁴ ≤ A²
+
+Solve(A = pi r^2 + 2pi r h, r)
+    result1: Solve(A = pi * r^2 + 2 * pi * r * h, r)   →  r = −h − √(π²·h² + π·A)/π ∨ r = √(π²·h² + π·A)/π − h, π·h² + A ≥ 0
+
+Solve(Q = m c (a - b), a)
+    result1: Solve(Q = m * c * (a - b), a)   →  a = b + Q/(cm), m ≠ 0 ∧ c ≠ 0
+
+Solve(y = (e^x - e^(-x))/2, x)
+    result1: Solve(y = (e^x - e^(-x)) / 2, x)   →  x = ln(y + √(y² + 1))
+
+Solve(y = (e^x + e^(-x))/2, x)
+    result1: Solve(y = (e^x + e^(-x)) / 2, x)   →  x = ln(y − √(y² − 1)) ∨ x = ln(y + √(y² − 1)), y ≥ 1
+
+Solve(a = sqrt(1-x^2/b^2), x)
+    result1: Solve(a = sqrt(1 - x^2 / b^2), x)   →  x = −√(b² − a²b²) ∨ x = √(b² − a²b²), b ≠ 0 ∧ 0 ≤ a ≤ 1
+
+Solve(t = u/sqrt(1-v^2/c^2), v)
+    result1: Solve(t = u / sqrt(1 - v^2 / c^2), v)   →  v = −|c|·√(t² − u²)/|t| ∨ v = |c|·√(t² − u²)/|t|, t² ≥ u² ∧ tu > 0 ∧ c ≠ 0
+
+Solve(t = u/sqrt(1-v^2/c^2), c)
+    result1: Solve(t = u / sqrt(1 - v^2 / c^2), c)   →  c = −√(t²v²/(t² − u²)) ∨ c = √(t²v²/(t² − u²)), tu > 0 ∧ v ≠ 0 ∧ t² > u²
+
+Solve(L = a sqrt(1-v^2/c^2), v)
+    result1: Solve(L = a * sqrt(1 - v^2 / c^2), v)   →  v = −|c|·√(a² − L²)/|a| ∨ v = |c|·√(a² − L²)/|a|, a ≠ 0 ∧ c ≠ 0 ∧ La ≥ 0 ∧ L² ≤ a²
+
+Solve(x^2/a^2+y^2/b^2=1, y)
+    result1: Solve(x^2 / a^2 + y^2 / b^2 = 1, y)   →  y = −|b|·√(a² − x²)/|a| ∨ y = |b|·√(a² − x²)/|a|, a ≠ 0 ∧ x² ≤ a² ∧ b ≠ 0
+
+Solve(1/R = 1/a + 1/b, a)
+    result1: Solve(1 / R = 1 / a + 1 / b, a)   →  a = Rb/(b − R), R ≠ b ∧ R ≠ 0 ∧ b ≠ 0
+
+Solve(n = a/b, b)
+    result1: Solve(n = a / b, b)   →  b = a/n, n ≠ 0 ∧ a ≠ 0
+
+Solve(V = pi r^2 h, r)
+    result1: Solve(V = pi * r^2 * h, r)   →  r = −√(V/(π·h)) ∨ r = √(V/(π·h)), h ≠ 0 ∧ Vh ≥ 0
+
+Solve(K = P (1 + p/100)^n, p)
+    result1: Solve(K = P * (1 + p / 100)^n, p)   →  p = 100((K/P)^(1/n) − 1), 1 + p/100 > 0 ∧ n ≠ 0 ∧ KP > 0
+
+Solve(K = P (1 + p/100)^n, n)
+    result1: Solve(K = P * (1 + p / 100)^n, n)   →  n = ln(K/P)/ln(p/100 + 1), p > −100 ∧ p ≠ 0 ∧ KP > 0
+
+Solve(K = P e^(r t), t)
+    result1: Solve(K = P * e^(r * t), t)   →  t = ln(K/P)/r, r ≠ 0 ∧ KP > 0
+
+Solve(s = v t + a t^2/2, t)
+    result1: Solve(s = v * t + a * t^2 / 2, t)   →  t = −(v + √(2as + v²))/a ∨ t = (√(2as + v²) − v)/a, a ≠ 0 ∧ 2as + v² ≥ 0
+
+Solve(s = a t^2/2, t)
+    result1: Solve(s = a * t^2 / 2, t)   →  t = −√(2s/a) ∨ t = √(2s/a), a ≠ 0 ∧ as ≥ 0
+
+Solve(U = R I, I)
+    result1: Solve(U = R * I, I)   →  I = U/R, R ≠ 0
+
+Solve(f = 1/(2pi sqrt(L C)), C)
+    result1: Solve(f = 1 / (2 * pi * sqrt(L * C)), C)   →  C = 1/(4π²·Lf²), L ≠ 0 ∧ f > 0
+
+Solve(p = m v/sqrt(1-v^2/c^2), v)
+    result1: Solve(p = m * v / sqrt(1 - v^2 / c^2), v)   →  v = −√(c²p²/(c²m² + p²)) ∧ mp ≤ 0 ∨ v = √(c²p²/(c²m² + p²)) ∧ mp ≥ 0, c ≠ 0 ∧ m ≠ 0
+
+Solve(p = m v/sqrt(1-v^2/c^2), c)
+    result1: Solve(p = m * v / sqrt(1 - v^2 / c^2), c)   →  c = −|v|·|p|/√(p² − m²v²) ∨ c = |v|·|p|/√(p² − m²v²), mpv > 0 ∧ m²v² < p²
+
+Solve(sqrt(x^2+a) = x + b, x)
+    result1: Solve(sqrt(x^2 + a) = x + b, x)   →  x = a/(2b) − b/2, b ≠ 0 ∧ b³ + ab ≥ 0
+
+Solve(sqrt(x^2+a) = b x, x)
+    result1: Solve(sqrt(x^2 + a) = b * x, x)   →  x = −√(a/(b² − 1)) ∧ a²b ≤ 0 ∨ x = √(a/(b² − 1)) ∧ a²b ≥ 0, b ≠ −1 ∧ b ≠ 1 ∧ ab² ≥ a
+
+Solve(sqrt(x^2+a) + x = b, x)
+    result1: Solve(sqrt(x^2 + a) + x = b, x)   →  x = b/2 − a/(2b), b ≠ 0 ∧ b³ + ab ≥ 0
+
+Solve(x sqrt(1-x^2) = a, x)
+    result1: Solve(x * sqrt(1 - x^2) = a, x)   →  x = −√(2 − 2√(1 − 4a²))/2 ∧ −1/2 ≤ a ≤ 0 ∨ x = √(2 − 2√(1 − 4a²))/2 ∧ 0 ≤ a ≤ 1/2 ∨ x = −√(2√(1 − 4a²) + 2)/2 ∧ −1/2 ≤ a ≤ 0 ∨ x = √(2√(1 − 4a²) + 2)/2 ∧ 0 ≤ a ≤ 1/2
+
+Solve(x + sqrt(1-x^2) = a, x)
+    result1: Solve(x + sqrt(1 - x^2) = a, x)   →  x = (a − √(2 − a²))/2 ∧ −1 ≤ a ≤ √2 ∨ x = (a + √(2 − a²))/2 ∧ 1 ≤ a ≤ √2
+
+Solve(sqrt(a x^2+1) = x, x)
+    result1: Solve(sqrt(a * x^2 + 1) = x, x)   →  x = 1/√(1 − a), a < 1
+
+Solve(sqrt(x^2-1) = a - x, x)
+    result1: Solve(sqrt(x^2 - 1) = a - x, x)   →  x = a/2 + 1/(2a), −1 ≤ a < 0 ∨ a ≥ 1
+
+Solve(y = arsinh(x), x)
+    error unsolved Solve(y = arsinh(x), x)
+
+Solve(a x^2 + b^2 + 1 = 0, x)
+    result1: Solve(a * x^2 + b^2 + 1 = 0, x)   →  x = −√(−(b² + 1)/a) ∨ x = √(−(b² + 1)/a), a < 0
+
+Solve(a^2 x^2 + b^2 + 1 = 0, x)
+    result1: Solve(a^2 * x^2 + b^2 + 1 = 0, x)   →  ∅
+
+Solve(a^2 e^x + sqrt(a) = 0, x)
+    result1: Solve(a^2 * e^x + sqrt(a) = 0, x)   →  ∅, a ≠ 0
+
+Solve(a^2 sqrt(x-1) + sqrt(a) = 0, x)
+    result1: Solve(a^2 * sqrt(x - 1) + sqrt(a) = 0, x)   →  ∅, a ≠ 0
+
+Solve(a^2 abs(x) + sqrt(a) = 0, x)
+    result1: Solve(a^2 * abs(x) + sqrt(a) = 0, x)   →  ∅, a ≠ 0
+
+Solve(a^2 x^4 + sqrt(a) = 0, x)
+    result1: Solve(a^2 * x^4 + sqrt(a) = 0, x)   →  ∅, a ≠ 0
+
+Solve(x abs(x) = a, x)
+    error unsolved Solve(x abs(x) = a, x)
+
+Solve(x + sqrt(x^2-1) + abs(x) = a, x)
+    error unsolved Solve(x + sqrt(x^2-1) + abs(x) = a, x)
+
+Solve(x sqrt(x^2-1) = a abs(x), x)
+    result1: Solve(x * sqrt(x^2 - 1) = a * abs(x), x)   →  x = −√(a² + 1) ∧ a ≤ 0 ∨ x = √(a² + 1) ∧ a ≥ 0
+
+Solve(x sqrt(x+1) = a sqrt(x), x)
+    error unsolved Solve(x sqrt(x+1) = a sqrt(x), x)
+
+Solve(sqrt(x)+sqrt(x+a)=b, x)
+    result1: Solve(sqrt(x) + sqrt(x + a) = b, x)   →  x = (b² − a)²/(4b²), b ≠ 0 ∧ b³ + ab ≥ 0 ∧ b³ ≥ ab
+
+Solve(sqrt(x)-sqrt(x+a)=b, x)
+    result1: Solve(sqrt(x) - sqrt(x + a) = b, x)   →  x = (b² − a)²/(4b²), b ≠ 0 ∧ b³ + ab ≤ 0 ∧ b³ ≥ ab
+
+Solve(sqrt(x^2+x)=x+a, x)
+    result1: Solve(sqrt(x^2 + x) = x + a, x)   →  x = −a²/(2a − 1), 0 ≤ a < 1/2 ∨ a ≥ 1
+
+Solve(sqrt(x^2+a x + b)=x, x)
+    result1: Solve(sqrt(x^2 + a * x + b) = x, x)   →  x = −b/a, a ≠ 0 ∧ ab ≤ 0
+
+Solve(sqrt(x^2+a x + b)=c, x)
+    result1: Solve(sqrt(x^2 + a * x + b) = c, x)   →  x = (√(a² + 4c² − 4b) − a)/2 ∨ x = −(a + √(a² + 4c² − 4b))/2, c ≥ 0 ∧ a² + 4c² ≥ 4b
+
+Solve(x^2 = a sqrt(x^2+1), x)
+    result1: Solve(x^2 = a * sqrt(x^2 + 1), x)   →  x = −√(2a² + 2|a|·√(a² + 4))/2 ∨ x = √(2a² + 2|a|·√(a² + 4))/2, a ≥ 0
+
+Solve(x/sqrt(x^2+a^2) = b/c, x)
+    result1: Solve(x / sqrt(x^2 + a^2) = b / c, x)   →  x = −√(a²b²/(c² − b²)) ∧ bc ≤ 0 ∨ x = √(a²b²/(c² − b²)) ∧ bc ≥ 0, b² < c² ∧ a ≠ 0 ∧ c ≠ 0
+
+Solve(E = m c^2/sqrt(1-v^2/c^2), m)
+    result1: Solve(E = m * c^2 / sqrt(1 - v^2 / c^2), m)   →  m = E·|c|·√(c² − v²)/c⁴, c ≠ 0 ∧ c² > v²
+
+Solve(a x^2 + b x + c = 0, x)
+    result1: Solve(a * x^2 + b * x + c = 0, x)   →  x = −(b + √(b² − 4ac))/(2a) ∨ x = (√(b² − 4ac) − b)/(2a), a ≠ 0 ∧ 4ac ≤ b²
+
+Solve(a x^4 + b x^2 + c = 0, x)
+    result1: Solve(a * x^4 + b * x^2 + c = 0, x)   →  x = −√(−2ab − 2a·√(b² − 4ac))/(2|a|) ∧ ab + a·√(b² − 4ac) ≤ 0 ∨ x = √(−2ab − 2a·√(b² − 4ac))/(2|a|) ∧ ab + a·√(b² − 4ac) ≤ 0 ∨ x = −√(2a·√(b² − 4ac) − 2ab)/(2|a|) ∧ ab ≤ a·√(b² − 4ac) ∨ x = √(2a·√(b² − 4ac) − 2ab)/(2|a|) ∧ ab ≤ a·√(b² − 4ac), a ≠ 0 ∧ 4ac ≤ b²
+
+Factor(a^4-2a^2 b^2+b^4)
+    result1: Factor(a^4 - 2 * a^2 * b^2 + b^4)   →  (a − b)²(a + b)²
+
+Factor(a^4+a^2 b^2+b^4)
+    result1: Factor(a^4 + a^2 * b^2 + b^4)   →  (a² − ab + b²)(a² + ab + b²)
+
+Factor(x^4+4y^4)
+    result1: Factor(x^4 + 4 * y^4)   →  (x² − 2xy + 2y²)(x² + 2xy + 2y²)
+
+Factor(x^6-y^6)
+    result1: Factor(x^6 - y^6)   →  (x − y)(x + y)(x² − xy + y²)(x² + xy + y²)
+
+Factor(x^2 y - x y^2)
+    result1: Factor(x^2 * y - x * y^2)   →  xy(x − y)
+
+Factor(8a^3-27b^6)
+    result1: Factor(8 * a^3 - 27 * b^6)   →  −(3b² − 2a)(9b⁴ + 6ab² + 4a²)
+
+Factor(a^2+2a b+b^2-c^2)
+    result1: Factor(a^2 + 2 * a * b + b^2 - c^2)   →  (a + b − c)(a + b + c)
+
+Factor(a^2 b^2 - 5 a b + 6)
+    result1: Factor(a^2 * b^2 - 5 * a * b + 6)   →  (ab − 2)(ab − 3)
+
+Factor(x^12-1)
+    f_1: Factor(x^12 - 1)   →  (x − 1)(x + 1)(x² + 1)(x² − x + 1)(x² + x + 1)(x⁴ − x² + 1)
+
+Solve(-b/a/tanh(x)=0, x)
+    result1: Solve((-b) / a / tanh(x) = 0, x)   →  ∅, b ≠ 0
+
+Solve(b/tanh(x)=0, x)
+    result1: Solve(b / tanh(x) = 0, x)   →  ∅, b ≠ 0
+
+Solve(b/x=0, x)
+    result1: Solve(b / x = 0, x)   →  ∅, b ≠ 0
+
+Solve(b e^x=0, x)
+    result1: Solve(b * e^x = 0, x)   →  ∅, b ≠ 0
+
+Solve(b (x^2+1)=0, x)
+    result1: Solve(b * (x^2 + 1) = 0, x)   →  ∅, b ≠ 0
+
+Solve(b sqrt(x^2+1)=0, x)
+    result1: Solve(b * sqrt(x^2 + 1) = 0, x)   →  ∅, b ≠ 0
+
+Solve(b (e^x+1)=0, x)
+    result1: Solve(b * (e^x + 1) = 0, x)   →  ∅, b ≠ 0
+
+Solve(a x + b y + c z = p, d x + e1 y + f1 z = q, g x + h y + k z = r, x, y, z)
+    result1: Solve(a * x + b * y + c * z = p, d * x + e1 * y + f1 * z = q, g * x + h * y + k * z = r, x, y, z)   →  x = (b·f1·r − bkq − c·e1·r + c·hq + e1·kp − f1·hp)/(a·e1·k − a·f1·h − bdk + b·f1·g + cdh − c·e1·g) ∧ y = (−a·f1·r + akq + cdr − cgq − dkp + f1·gp)/(a·e1·k − a·f1·h − bdk + b·f1·g + cdh − c·e1·g) ∧ z = (a·e1·r − ahq − bdr + bgq + dhp − e1·gp)/(a·e1·k − a·f1·h − bdk + b·f1·g + cdh − c·e1·g), a·e1·k + b·f1·g + cdh ≠ a·f1·h + bdk + c·e1·g
+
+Solve(a x + b y = c, d x + k y = f, x, y)
+    result1: Solve(a * x + b * y = c, d * x + k * y = f, x, y)   →  x = (ck − bf)/(ak − bd) ∧ y = (af − cd)/(ak − bd), ak ≠ bd
+
+Solve(x^2+y^2=r^2, (x-a)^2+y^2=s^2, x, y)
+    result1: Solve(x^2 + y^2 = r^2, (x - a)^2 + y^2 = s^2, x, y)   →  x = (a² + r² − s²)/(2a) ∧ y = −√(−a⁴ + 2a²r² + 2a²s² − r⁴ + 2r²s² − s⁴)/(2|a|) ∨ x = (a² + r² − s²)/(2a) ∧ y = √(−a⁴ + 2a²r² + 2a²s² − r⁴ + 2r²s² − s⁴)/(2|a|), a ≠ 0 ∧ a⁴ + r⁴ + s⁴ ≤ 2a²r² + 2a²s² + 2r²s²
+
+Solve(x^2+y^2=r^2, y = m x + k, x, y)
+    result1: Solve(x^2 + y^2 = r^2, y = m * x + k, x, y)   →  x = −(km + √(m²r² − k² + r²))/(m² + 1) ∧ y = (k − m·√(m²r² − k² + r²))/(m² + 1) ∨ x = (√(m²r² − k² + r²) − km)/(m² + 1) ∧ y = (k + m·√(m²r² − k² + r²))/(m² + 1), m²r² + r² ≥ k²
+
+Solve(x^2+y^2=r^2, (x-a)^2+(y-b)^2=s^2, x, y)
+    error unsolved Solve(x^2+y^2=r^2, (x-a)^2+(y-b)^2=s^2, x, y)
+
+Solve(a = (b x + c)/(d x + k), x)
+    result1: Solve(a = (b * x + c) / (d * x + k), x)   →  x = (c − ak)/(ad − b), ad ≠ b ∧ bk ≠ cd

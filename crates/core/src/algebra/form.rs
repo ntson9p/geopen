@@ -331,6 +331,10 @@ impl Sum {
         let c = self.content();
         if c.is_zero() || c.is_one() { self.clone() } else { self.scale(&c.inv()) }
     }
+    /// The common denominator of all powers of a kernel
+    fn step(&self, k: K) -> i64 {
+        self.0.iter().flat_map(|t| &t.0).filter(|p| p.0 == k).fold(1, |l, p| l / Int::of(l).gcd(&Int::of(p.1.d)).small().unwrap_or(1) * p.1.d)
+    }
     /// The largest product that divides every term
     pub fn common(&self) -> Mono {
         let mut it = self.0.iter();
@@ -616,6 +620,85 @@ impl Rat {
         self.sign() * c.sign()
     }
 }
+/// Is it a x² + b x + c with a discriminant that is no square? A square has a square as its value everywhere, so one place
+/// where it has none is enough. False if there is none to be seen.
+fn no_root(list: &[(Power, Sum)]) -> bool {
+    let d = list.iter().fold(1, |d, (e, _)| d.max(e.d));
+    let mut c = [Sum::zero(), Sum::zero(), Sum::zero()];
+    for (e, s) in list {
+        let i = e.n * d / e.d;
+        if d % e.d != 0 || !(0..=2).contains(&i) {
+            return false;
+        }
+        c[i as usize] = s.clone();
+    }
+    if c[2].is_zero() {
+        return false;
+    }
+    let mut ks: Vec<K> = c.iter().flat_map(Sum::kernels).collect();
+    ks.sort_unstable();
+    ks.dedup();
+    let whole = Sum(c.iter().flat_map(|s| s.0.clone()).collect());
+    let steps: Vec<i64> = ks.iter().map(|k| whole.step(*k)).collect();
+    (0..4).any(|i| {
+        let at = |s: &Sum| -> Option<Rat> {
+            let mut out = Rat::ZERO;
+            for (m, c) in &s.0 {
+                let mut v = c.clone();
+                for (k, e) in m {
+                    let j = ks.iter().position(|j| j == k)?;
+                    let up = e.n * steps[j] / e.d;
+                    if !(0..2000).contains(&up) {
+                        return None;
+                    }
+                    spend(up as usize)?;
+                    v = v.mul(&Rat::int(2 + ((i * 7 + j * 3) % 11) as i64).pow(up as i32));
+                }
+                out = out.add(&v);
+            }
+            Some(out)
+        };
+        let (Some(a), Some(b), Some(c)) = (at(&c[2]), at(&c[1]), at(&c[0])) else { return false };
+        let d = b.mul(&b).sub(&a.mul(&c).mul(&Rat::int(4)));
+        !d.is_zero() && (d.n.root(2).is_none() || d.d.root(2).is_none())
+    })
+}
+/// The factors of a formula in which only one quotient changes from term to term, like a⁴ − 2a²b² + b⁴ with t = a²/b²: they are
+/// those of a polynomial in t, if t is no power of something else. There are no others, because t can take the place of one of
+/// the letters. The outer None is for all other formulas, and for those with a common letter.
+fn in_a_quotient(q: &Sum) -> Option<Option<Vec<(Sum, Power)>>> {
+    let ks = q.kernels();
+    let steps: Vec<i64> = ks.iter().map(|k| q.step(*k)).collect();
+    let up = |m: &Mono| -> Vec<i64> { ks.iter().zip(&steps).map(|(k, s)| m.iter().find(|p| p.0 == *k).map_or(0, |p| p.1.n * s / p.1.d)).collect() };
+    let ups: Vec<Vec<i64>> = q.0.iter().map(|t| up(&t.0)).collect();
+    let way: Vec<i64> = ups.get(1)?.iter().zip(&ups[0]).map(|(a, b)| a - b).collect();
+    let g = way.iter().fold(Int::ZERO, |g, v| g.gcd(&Int::of(*v))).small().filter(|g| *g > 0)?;
+    let way: Vec<i64> = way.iter().map(|v| v / g).collect();
+    let i = way.iter().position(|v| *v != 0)?;
+    let at: Vec<i64> = ups.iter().map(|u| (u[i] - ups[0][i]) / way[i]).collect();
+    if ups.iter().zip(&at).any(|(u, n)| u.iter().zip(&ups[0]).zip(&way).any(|((a, b), w)| a - b != n * w)) || ks.iter().enumerate().any(|(i, _)| ups.iter().all(|u| u[i] > 0)) {
+        return None;
+    }
+    let (low, high) = (*at.iter().min()?, *at.iter().max()?);
+    let mut p: Poly = vec![Int::ZERO; usize::try_from(high - low).ok().filter(|n| *n < 1000)? + 1];
+    for (n, t) in at.iter().zip(&q.0) {
+        p[(n - low) as usize] = t.1.n.clone();
+    }
+    let back = |i: i64, d: i64| -> Option<Mono> {
+        ks.iter().zip(&steps).zip(&way).map(|((k, s), w)| (k, if *w > 0 { w * i } else { -w * (d - i) }, s)).filter(|p| p.1 != 0).map(|(k, n, s)| Some((*k, Power::new(n, *s)?))).collect()
+    };
+    let all = || {
+        let mut out: Vec<(Sum, Power)> = poly::factor(&p)?.1.iter().rev().map(|(p, k)| {
+            let d = p.len() as i64 - 1;
+            let terms = p.iter().enumerate().filter(|c| !c.1.is_zero()).map(|(i, c)| Some((back(i as i64, d)?, Rat::whole(c.clone())))).collect::<Option<_>>()?;
+            Some((Sum::collect(terms).primitive(), Power::int(i64::from(*k))))
+        }).collect::<Option<_>>()?;
+        // x² − a² is (x + a)(x − a), so that x = −a comes before x = a.
+        out.sort_by_key(|f| f.0.0.len());
+        Some(out)
+    };
+    Some(all())
+}
 fn apart(q: &Sum) -> Option<Vec<(Sum, Power)>> {
     if q.as_rat().is_some() {
         return Some(vec![]);
@@ -624,10 +707,19 @@ fn apart(q: &Sum) -> Option<Vec<(Sum, Power)>> {
         let (_, f) = poly::factor(&p)?;
         return f.iter().map(|(p, n)| Some((Sum::from_one(k, p, step)?, Power::int(i64::from(*n))))).collect();
     }
+    if let Some(f) = in_a_quotient(q) {
+        return f;
+    }
     let ks = q.kernels();
     // What does not contain one of the letters comes out first.
     for &k in &ks {
-        let c = q.along(k).into_iter().try_fold(Sum::zero(), |g, c| if g.is_one() { Some(g) } else { gcd(&g, &c.1) })?;
+        let list = q.along(k);
+        // a x + b, where a and b have no common factor: one of two factors would be without x, and so divide a and b.
+        let single = matches!(&list[..], [(e, _), (Power { n: 1, .. }, _)] if e.n == 0) || no_root(&list);
+        let c = list.into_iter().try_fold(Sum::zero(), |g, c| if g.is_one() { Some(g) } else { gcd(&g, &c.1) })?;
+        if c.is_one() && single {
+            return Some(vec![(q.primitive(), Power::ONE)]);
+        }
         if !c.is_one() {
             let mut out = apart(&c)?;
             for (f, n) in apart(&q.div_exact(&c)?.primitive())? {
@@ -641,7 +733,7 @@ fn apart(q: &Sum) -> Option<Vec<(Sum, Power)>> {
     }
     // Kronecker's method: with x, y = xᵃ, z = xᵇ … and exponents that are far enough apart, every product gets its own power
     // of x, and every factor becomes a product of factors in x.
-    let steps: Vec<i64> = ks.iter().map(|k| q.0.iter().flat_map(|t| &t.0).filter(|p| p.0 == *k).fold(1, |l, p| l / Int::of(l).gcd(&Int::of(p.1.d)).small().unwrap_or(1) * p.1.d)).collect();
+    let steps: Vec<i64> = ks.iter().map(|k| q.step(*k)).collect();
     let mut at = vec![];
     let mut size = 1i64;
     for (k, s) in ks.iter().zip(&steps) {
@@ -858,6 +950,45 @@ mod tests {
     use super::*;
     use crate::algebra::alone;
 
+    /// A quadratic formula that is said to have no factors is never a product of two.
+    #[test]
+    fn no_factors() {
+        alone(|| {
+            let (x, a, b) = (letter("x"), letter("a"), letter("b"));
+            let mut r = crate::algebra::check::Chance(7);
+            let (mut seen, mut products) = (0, 0);
+            for _ in 0..3000 {
+                super::super::LEFT.set(3_000_000);
+                let mut some = || {
+                    let mut n = || int(r.next(7) as i64 - 3);
+                    let (i, j, k, l) = (n(), n(), n(), n());
+                    i.add(&j.times(&a).unwrap()).add(&k.times(&b).unwrap()).add(&l.times(&a).unwrap().times(&b).unwrap())
+                };
+                let two = r_is(&mut some, &x);
+                let q = two.0.primitive();
+                if q.is_zero() || q.degree(number_of(Kernel::Letter("x".into()))).n != 2 {
+                    continue;
+                }
+                let list = q.along(number_of(Kernel::Letter("x".into())));
+                if two.1 {
+                    products += 1;
+                    assert!(!no_root(&list), "{q:?}");
+                } else {
+                    seen += usize::from(no_root(&list));
+                }
+            }
+            assert!(seen > 500 && products > 500, "{seen} {products}");
+        });
+    }
+    /// (p x + q)(r x + s), or p x² + q x + r
+    fn r_is(some: &mut impl FnMut() -> Sum, x: &Sum) -> (Sum, bool) {
+        let (p, q, r, s) = (some(), some(), some(), some());
+        if s.0.len() % 2 == 0 {
+            (p.times(x).unwrap().add(&q).times(&r.times(x).unwrap().add(&s)).unwrap(), true)
+        } else {
+            (p.times(x).unwrap().add(&q).times(x).unwrap().add(&r), false)
+        }
+    }
     fn letter(c: &str) -> Sum {
         Sum::kernel(number_of(Kernel::Letter(c.into())))
     }

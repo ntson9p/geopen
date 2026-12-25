@@ -309,7 +309,24 @@ impl Writer<'_> {
             }
         }
         m.retain(|p| !matches!(&*kernel(p.0), Kernel::Base(_)));
-        roots.iter().for_each(|(n, v)| top.push(self.root(*n, &Sum::rat(Rat::whole(v.clone())), 1)));
+        let mut c = c.clone();
+        for (n, v) in &roots {
+            // 10^(7/20) rather than ²⁰√10000000, and 10^(27/20) rather than 10·²⁰√10000000
+            let (j, b) = (1..=v.bits() as u32).rev().find_map(|j| Some((i64::from(j), v.root(j)?))).unwrap_or((1, v.clone()));
+            if *n <= 12 && (*n < 5 || j == 1 || v.bits() <= 10) {
+                top.push(self.root(*n, &Sum::rat(Rat::whole(v.clone())), 1));
+                continue;
+            }
+            let mut e = Rat::frac(j, *n);
+            let (whole, up) = if c.d.is_one() { (c.n.abs(), 1) } else { (c.d.clone(), -1) };
+            if (c.d.is_one() || c.n.abs().is_one())
+                && let Some(m) = (1..=whole.bits() as i32 + 1).find(|m| b.pow(*m as u32) == whole)
+            {
+                e = e.add(&Rat::int(i64::from(m * up)));
+                c = Rat::int(i64::from(c.sign()));
+            }
+            top.push(Expr::Bin('^', bx(rat(&Rat::whole(b))), bx(rat(&e))));
+        }
         // ln(x)/ln(10) = log(x)
         while let Some(j) = m.iter().position(|p| p.1.n < 0 && log_base(p.0).is_some())
             && let Some(i) = m.iter().position(|p| p.1 == Power { n: -m[j].1.n, d: 1 } && matches!(&*kernel(p.0), Kernel::Fn(Func::Ln, _)))

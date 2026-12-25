@@ -58,6 +58,8 @@ pub struct Answer {
 
 /// Longest formula that is put together from other objects
 pub const LONGEST: usize = 3000;
+/// A solution with letters that has more parts than this fills a page and helps nobody.
+const READABLE: usize = 800;
 /// The highest derivative
 const MOST: f64 = 50.0;
 
@@ -562,6 +564,9 @@ fn solutions(v: &[Expr]) -> Result<Answer, Fail> {
         [x] if !others || one => alone(|| solve(&whole, x)),
         _ => alone(|| system(&list, &asked)),
     }.map_err(why)?;
+    if others && size(&s.e) > READABLE {
+        return Err(Fail::Hard);
+    }
     let inequality = one && super::letters::is_inequality(&whole);
     if others && !inequality && !all_fit(&s.e, None, &whole, &names, s.k.as_ref()) {
         return Err(Fail::Mistake);

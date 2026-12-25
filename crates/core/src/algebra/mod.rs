@@ -444,9 +444,11 @@ mod tests {
         for i in seeds(400) {
             let mut c = check::Chance(i.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
             let depth = 2 + c.next(2) as u32;
-            let e = formula(&mut c, depth, false);
+            let roots = i % 4 == 0;
+            let e = if roots { with_roots(&mut c) } else { formula(&mut c, depth, false) };
             // Some of the numbers and of the x become letters.
             let e = check::change(&e, &mut |e| match e {
+                _ if roots => None,
                 Expr::Var(0) | Expr::Num(_) => match c.next(5) {
                     0 => Some(names[1].clone()),
                     1 => Some(names[2].clone()),
@@ -491,12 +493,16 @@ mod tests {
                         Expr::Cmd(_, _, v) => (Some(put(&v[0])), &v[1]),
                         e => (None, e),
                     };
-                    if conds.is_some_and(|c| !is_met(&c)) {
+                    if let Some(c) = conds.filter(|c| !is_met(c)) {
                         open += 1;
+                        // For a = 0, nothing has to be said. But if a ≥ 0 is said, there must be no solution for a < 0.
+                        if roots && !is_open(&c) {
+                            bad.push(format!("{line}   →   {}, but there is a solution", show(&s.e)));
+                        }
                         continue;
                     }
                     let k = s.k.unwrap_or(Expr::Letter("none".into()));
-                    if !(-300..=300).any(|n| is_met(&check::with(&put(e), &k, &Expr::Num(f64::from(n))))) {
+                    if !(-300..=300).any(|n| is_met(&check::with(&put(e), &k, &Expr::Num(f64::from(n))))) && !(roots && is_open(&put(e))) {
                         bad.push(format!("{line}   →   {}", show(&s.e)));
                     }
                 }
@@ -578,6 +584,50 @@ mod tests {
         }
         println!("{all} systems, {hard} too hard, {open} not covered by the conditions");
         assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+    }
+    /// Does one of the conditions leave this place out, like a ≠ 0 for a = 0, or −1 ≤ a < 0 ∨ a > 0?
+    fn is_open(e: &Expr) -> bool {
+        match e {
+            Expr::Bin('∧' | '∨', a, b) => is_open(a) || is_open(b),
+            Expr::Bin('≠' | '<' | '>', a, b) => match (a.eval(&check::Nobody).number(), b.eval(&check::Nobody).number()) {
+                (Some(a), Some(b)) => (a - b).abs() < 1e-9 * (1.0 + a.abs()),
+                _ => true,
+            },
+            _ => false,
+        }
+    }
+    /// The unknown inside and outside of a root
+    fn with_roots(c: &mut check::Chance) -> Expr {
+        let p = |c: &mut check::Chance| ["a", "b", "1", "2", "3", "(a+1)", "(a-b)", "a b", "a^2", "(-a)", "1", "b/2"][c.next(12) as usize];
+        let line = |c: &mut check::Chance| match c.next(5) {
+            0 => "x".to_string(),
+            1 => format!("{} x", p(c)),
+            2 => format!("(x + {})", p(c)),
+            3 => format!("{} abs(x)", p(c)),
+            _ => format!("({} x - {})", p(c), p(c)),
+        };
+        let inside = |c: &mut check::Chance| match c.next(6) {
+            0 => format!("x^2 + {}", p(c)),
+            1 => format!("{} - x^2", p(c)),
+            2 => format!("{} x^2 + {} x + {}", p(c), p(c), p(c)),
+            3 => format!("1 - {}/x^2", p(c)),
+            4 => format!("{} x - {}", p(c), p(c)),
+            _ => format!("1 - x^2/{}", p(c)),
+        };
+        let s = match c.next(8) {
+            0 => format!("sqrt({}) - {}", inside(c), line(c)),
+            1 => format!("{} sqrt({}) + {}", p(c), inside(c), line(c)),
+            2 => format!("({})/sqrt({})", line(c), inside(c)),
+            3 => format!("{} sqrt({})", line(c), inside(c)),
+            4 => format!("sqrt({}) - sqrt({})", line(c), line(c)),
+            5 => format!("({})/sqrt({})", p(c), inside(c)),
+            6 => format!("{} sqrt({}) + {}", line(c), inside(c), p(c)),
+            _ => format!("({})/({} + sqrt({}))", p(c), line(c), inside(c)),
+        };
+        match parse(&format!("Simplify({s})"), &Doc::new()) {
+            Ok((_, Stmt::Expr(Expr::Cmd(_, _, v)) | Stmt::Function(_, Expr::Cmd(_, _, v)))) => v[0].clone(),
+            e => panic!("{s}: {e:?}"),
+        }
     }
     fn is_met(e: &Expr) -> bool {
         use check::{Verdict, equal};

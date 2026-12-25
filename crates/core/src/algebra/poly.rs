@@ -468,12 +468,28 @@ type Factors = (Int, Vec<(Poly, u32)>);
 thread_local! {
     static FACTORS: RefCell<HashMap<Poly, (Factors, usize)>> = RefCell::default();
 }
+/// Is it a xⁿ + b without factors? By a theorem of Capelli, xⁿ − r has none if r is no p-th power for a prime number p that
+/// divides n, and not −4s⁴ if 4 divides n.
+fn is_single(p: &Poly) -> bool {
+    let n = degree(p) as u32;
+    if n < 2 || p[1..n as usize].iter().any(|v| !v.is_zero()) {
+        return false;
+    }
+    let r = Rat::new(p[0].neg(), p[n as usize].clone());
+    let power = |r: &Rat, k: u32| r.n.root(k).is_some() && r.d.root(k).is_some();
+    (2..=n).all(|k| !n.is_multiple_of(k) || (2..k).any(|i| k % i == 0) || !power(&r, k)) && (n % 4 != 0 || !power(&r.div(&Rat::int(-4)), 4))
+}
 fn factor_new(p: &Poly) -> Option<Factors> {
     let c = content(p);
     let p = primitive(p);
     let x = p.iter().position(|v| !v.is_zero())?;
     let mut out = if x > 0 { vec![(poly(&[0, 1]), x as u32)] } else { vec![] };
-    for (q, k) in squarefree(&p[x..].to_vec())? {
+    let rest = p[x..].to_vec();
+    if is_single(&rest) {
+        out.push((rest, 1));
+        return Some((c, out));
+    }
+    for (q, k) in squarefree(&rest)? {
         out.extend(split(&q)?.into_iter().map(|q| (q, k)));
     }
     out.sort_by(|a, b| a.0.len().cmp(&b.0.len()).then_with(|| a.0.cmp(&b.0)));
@@ -600,6 +616,28 @@ mod tests {
         f.iter().fold(vec![c.clone()], |s, (q, k)| mul(&s, &pow(q, *k).unwrap()).unwrap())
     }
 
+    /// The theorem says the same as the long way.
+    #[test]
+    fn two_terms() {
+        alone(|| {
+            let mut single = 0;
+            for n in [2usize, 3, 4, 5, 6, 8, 9, 12] {
+                for a in [1i64, 2, 3, 4, 8, 9, 16, 27] {
+                    for b in (-70..=70).filter(|b| *b != 0) {
+                        if Int::of(a).gcd(&Int::of(b)).is_one() {
+                            super::super::LEFT.set(3_000_000);
+                            let mut p = vec![Int::ZERO; n + 1];
+                            (p[0], p[n]) = (Int::of(b), Int::of(a));
+                            let long = split(&p).unwrap().len() == 1;
+                            assert_eq!(is_single(&p), long, "{a} x^{n} + {b}");
+                            single += usize::from(long);
+                        }
+                    }
+                }
+            }
+            assert!(single > 2000, "{single}");
+        });
+    }
     #[test]
     fn known_factors() {
         alone(|| {

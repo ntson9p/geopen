@@ -593,7 +593,7 @@ fn only_place(conds: &[Cond]) -> Option<(K, Frac)> {
 /// Is there surely no number for one of the letters?
 fn is_impossible(conds: &[Cond]) -> bool {
     let of = |c: &Cond| letter(std::slice::from_ref(c));
-    if conds.iter().any(|c| matches!(c, Cond::Pos(p) if p.as_rat().is_some_and(|r| r.sign() <= 0))) {
+    if never(conds) {
         return true;
     }
     let mut done = vec![];
@@ -609,9 +609,109 @@ fn ranged(l: K, conds: &[Cond], others: &[Cond]) -> Option<Option<Expr>> {
     let full: Vec<Cond> = conds.iter().chain(others).filter(|c| letter(std::slice::from_ref(c)) == Some(l)).cloned().collect();
     region(l, &full, None).filter(|s| s.step.is_none() && s.is_exact()).and_then(|s| s.write(&name(l), None))
 }
-/// a b ≥ 0, a ≠ 0 and b ≠ 0 is a b > 0, and a² b > 0 with a ≠ 0 is b > 0.
-fn stronger(conds: Vec<Cond>) -> Vec<Cond> {
-    let mut conds = conds;
+/// a − √b ≠ 0 and a + √b ≠ 0 is a² − b ≠ 0.
+fn without_roots(conds: &mut Vec<Cond>) {
+    let roots = |s: &Sum| s.kernels().iter().filter(|k| matches!(&*kernel(**k), Kernel::Root(..))).count();
+    let found = |conds: &[Cond]| {
+        let get = |i: usize| if let Cond::NonZero(p) = &conds[i] { Some(p).filter(|p| roots(p) > 0) } else { None };
+        (0..conds.len()).filter_map(|i| Some((i, get(i)?))).find_map(|(i, p)| {
+            (i + 1..conds.len()).filter_map(|j| Some((j, get(j)?))).find_map(|(j, q)| Some((i, j, p.mul(q).filter(|s| roots(s) == 0 && !s.is_zero())?)))
+        })
+    };
+    while let Some((i, j, p)) = found(conds) {
+        let Some((_, f)) = factors(&p) else { return };
+        conds.remove(j);
+        conds.remove(i);
+        for (f, _) in f {
+            let c = Cond::NonZero(f);
+            if !conds.contains(&c) {
+                conds.push(c);
+            }
+        }
+    }
+}
+/// The same condition without factors whose sign is known from the others: a² b > 0 with a ≠ 0 is b > 0. None if there is no
+/// such factor.
+fn without_factors(p: &Sum, others: &[Cond]) -> Option<Sum> {
+    // Several factors at once: a b (a² − b²) ≥ 0 with a² > b²
+    if let Some(r) = others.iter().find_map(|c| if let Cond::Pos(q) = c { p.div_exact(q) } else { None }) {
+        return Some(r);
+    }
+    let (c, f) = factors(p)?;
+    let mut sign = c.sign();
+    let mut left = Sum::one();
+    let mut less = false;
+    for (f, e) in f {
+        let known = others.iter().find_map(|c| match c {
+            Cond::NonZero(q) if q.primitive() == f.primitive() => Some(0),
+            Cond::Pos(q) if q.primitive() == f.primitive() => Some(ratio_sign(q, &f)?),
+            _ => None,
+        });
+        let n = match known {
+            Some(s) if s != 0 && e.d == 1 => {
+                sign *= if e.n % 2 == 0 { 1 } else { s };
+                0
+            }
+            Some(0) if e.d == 1 => e.n % 2,
+            _ => {
+                let f = if e.d == 1 { f.pow(e.n as u32)? } else { Sum(vec![(vec![(f.0.first()?.0.first()?.0, e)], Rat::ONE)]) };
+                left = left.times(&f)?;
+                continue;
+            }
+        };
+        less |= n != e.n;
+        if n > 0 {
+            left = left.times(&f)?;
+        }
+    }
+    if less { Some(if sign < 0 { left.neg() } else { left }) } else { None }
+}
+/// The sign of p/q for two sums that differ only by a number
+fn ratio_sign(p: &Sum, q: &Sum) -> Option<i32> {
+    Some(p.0.last()?.1.sign() * q.0.last()?.1.sign())
+}
+/// a b ≥ 0, a ≠ 0 and b ≠ 0 is a b > 0, and a² b > 0 with a ≠ 0 is b > 0. The others are said somewhere else.
+fn stronger(mut conds: Vec<Cond>, others: &[Cond]) -> Vec<Cond> {
+    let others: Vec<Cond> = others.iter().filter(|c| !conds.contains(c)).cloned().collect();
+    let others = if others.is_empty() { others } else { stronger(others, &[]) };
+    // What one of them has become can help another one.
+    for _ in 0..4 {
+        let next = stronger_once(conds.clone(), &others);
+        if next == conds {
+            break;
+        }
+        conds = next;
+    }
+    conds
+}
+fn stronger_once(mut conds: Vec<Cond>, others: &[Cond]) -> Vec<Cond> {
+    without_roots(&mut conds);
+    let mut i = 0;
+    while i < conds.len() {
+        let c = conds.remove(i);
+        let own = conds.len();
+        conds.extend(others.iter().cloned());
+        let new = match &c {
+            Cond::Pos(p) => without_factors(p, &conds).map(Cond::Pos),
+            Cond::NonNeg(p) => without_factors(p, &conds).map(Cond::NonNeg),
+            _ => None,
+        };
+        let c = new.unwrap_or(c);
+        // a b² ≥ 0 says nothing new after a ≥ 0.
+        let follows = |p: &Sum| conds.iter().any(|d| matches!(d, Cond::NonNeg(q) | Cond::Pos(q) if p.div_exact(q).is_some_and(|r| surely(&r, &conds).at_least_0())));
+        let known = match &c {
+            Cond::NonNeg(p) if follows(p) => true,
+            Cond::Pos(p) | Cond::NonNeg(p) => p.as_rat().is_some_and(|r| r.sign() > 0),
+            // m² + c² is not 0 if m is not.
+            Cond::NonZero(p) => matches!(surely(p, &conds), Sign::Pos | Sign::Neg),
+            Cond::Power(..) => false,
+        };
+        conds.truncate(own);
+        if !known {
+            conds.insert(i, c);
+            i += 1;
+        }
+    }
     let alike = |p: &Sum, q: &Sum| p.primitive() == q.primitive();
     for i in 0..conds.len() {
         let (Cond::NonNeg(p) | Cond::Pos(p)) = &conds[i] else { continue };
@@ -629,7 +729,7 @@ fn stronger(conds: Vec<Cond>) -> Vec<Cond> {
 /// be said about ln(a) ≠ 0.
 pub(super) fn said(mut conds: Vec<Cond>, others: &[Cond]) -> Vec<Expr> {
     let mut out = vec![];
-    conds = stronger(conds);
+    conds = stronger(conds, others);
     while !conds.is_empty() {
         let l = letter(&conds[..1]);
         let (same, rest): (Vec<Cond>, Vec<Cond>) = conds.into_iter().partition(|c| l.is_some() && letter(std::slice::from_ref(c)) == l);
@@ -725,8 +825,30 @@ fn with_letters(e: &Expr, x: &Expr, v: K, bases: &[Expr], k: &Expr) -> Result<So
                 }
                 places.push(at.clone());
                 let e = turn.and_then(|t| in_turns(&at, t, k, &all_conds)).unwrap_or_else(|| short_form(&at, &all_conds));
-                let e = short.filter(|s| cost(s) < cost(&e)).unwrap_or(e);
+                let e = short.filter(|s| cost(s) <= cost(&e)).unwrap_or(e);
                 parts.push((bin('≡', x.clone(), e), all_conds));
+            }
+        }
+        // x = b for a ≥ 0 and x = b for a ≤ 0
+        let mut i = 0;
+        while i < parts.len() {
+            let split = |p: &Cond, q: &Cond| match (p, q) {
+                (Cond::NonNeg(p), Cond::NonNeg(q) | Cond::Pos(q)) | (Cond::Pos(p), Cond::NonNeg(q)) => *p == q.neg(),
+                _ => false,
+            };
+            let other = (i + 1..parts.len()).find_map(|j| {
+                let (p, q) = (&parts[i], &parts[j]);
+                let own: Vec<&Cond> = p.1.iter().filter(|c| !q.1.contains(c)).collect();
+                let theirs: Vec<&Cond> = q.1.iter().filter(|c| !p.1.contains(c)).collect();
+                (p.0 == q.0 && own.len() == 1 && theirs.len() == 1 && split(own[0], theirs[0])).then(|| (j, own[0].clone()))
+            });
+            match other {
+                Some((j, c)) => {
+                    parts.remove(j);
+                    places.remove(j);
+                    parts[i].1.retain(|d| *d != c);
+                }
+                None => i += 1,
             }
         }
         // x = −a/2, but only for a = 0: then x = a says it already.
@@ -809,6 +931,8 @@ fn in_front(u: &Frac, turn: K) -> bool {
     e0.n == 0 && arc && half
 }
 pub(super) fn short_form(u: &Frac, conds: &[Cond]) -> Expr {
+    // With a b² ≤ b², a ≠ 1 and b ≠ 0, |a − 1| is 1 − a.
+    let conds = &[conds, &stronger(conds.to_vec(), &[])].concat();
     let mut v = forms(u, conds);
     v.insert(0, Writer(conds).frac(u));
     v.into_iter().min_by_key(cost).unwrap_or(Expr::Num(0.0))
@@ -870,6 +994,16 @@ fn of_powers(c: &[(Power, Frac)]) -> Option<Powers> {
     };
     Some((g, list.into_iter().map(|u| (u, rd.conds.clone())).collect()))
 }
+/// No solution, but only for a ≠ 0: a²x² + √a = 0 is right for every x if a = 0. With a condition that never holds, this
+/// is not shown as a solution, and still a ≠ 0 is said.
+pub(super) fn no_way(conds: &[Cond]) -> Option<Way> {
+    let never = Cond::Pos(Sum::rat(Rat::int(-1)));
+    conds.iter().any(|c| matches!(c, Cond::NonZero(_))).then(|| Way { at: Frac::int(0), conds: conds.iter().cloned().chain([never]).collect(), e: None })
+}
+/// Is one of the conditions never true?
+pub(super) fn never(conds: &[Cond]) -> bool {
+    conds.iter().any(|c| matches!(c, Cond::Pos(p) if p.as_rat().is_some_and(|r| r.sign() <= 0)))
+}
 /// The solutions for y itself
 fn of_roots((g, list): Powers) -> Option<Vec<Way>> {
     let single = list.len() == 1;
@@ -884,6 +1018,10 @@ fn of_roots((g, list): Powers) -> Option<Vec<Way>> {
         let none = g % 2 == 0 && surely(&u.n.mul(&u.d)?, &rd.conds) == Sign::NonPos;
         if g % 2 == 0 && rd.not_negative(&u).is_none() {
             if rd.nowhere {
+                // a x² + 1 = 0 has no solution for a = 0 either.
+                if !(single && matches!(surely(&u.n, &[]), Sign::Pos | Sign::Neg)) {
+                    out.extend(no_way(&rd.conds));
+                }
                 continue;
             }
             return None;
@@ -893,8 +1031,8 @@ fn of_roots((g, list): Powers) -> Option<Vec<Way>> {
             continue;
         }
         let r = root(g as u32, &u, &rd.conds)?;
-        // √(E/m) is shorter than √(Em)/|m|.
-        let e = single.then(|| Writer(&rd.conds).frac(&u)).filter(|e| matches!(e, Expr::Bin('/', ..))).map(|e| match g {
+        // √(E/m) is shorter than √(Em)/|m|, but √a/2 is better than √(a/4).
+        let e = (single && u.d.as_rat().is_none()).then(|| Writer(&rd.conds).frac(&u)).filter(|e| matches!(e, Expr::Bin('/', ..))).map(|e| match g {
             2 => Expr::Fn(Func::Sqrt, vec![e]),
             3 => Expr::Fn(Func::Cbrt, vec![e]),
             n => Expr::Fn(Func::Root, vec![Expr::Num(n as f64), e]),
@@ -930,30 +1068,58 @@ fn tangent(f: &Sum, a: K, b: K) -> Option<(K, Sum)> {
     }
     Some((t, out))
 }
+/// Adds all solutions of u = 0, or a condition that there are none
+fn solutions_of(u: &Frac, conds: &[Cond], v: K, turn: Option<K>, depth: u32, out: &mut Vec<Way>) -> Option<()> {
+    let mut rd = Reader { conds: conds.to_vec(), nowhere: false };
+    let (with, without): (Vec<_>, Vec<_>) = factors(&u.n)?.1.into_iter().partition(|f| depends(&Frac::sum(f.0.clone()), v));
+    for (f, _) in &without {
+        rd.nonzero(&Frac::sum(f.clone()))?;
+    }
+    // If nothing of the unknown is left, this is 0 for some letters and all numbers. So this is no solution, but it says
+    // for which letters there are others.
+    if with.is_empty() && !without.iter().all(|f| f.0.is_fixed()) {
+        out.extend(no_way(&rd.conds));
+    }
+    for (f, _) in &with {
+        for mut w in formulas(f, v, turn, depth + 1)? {
+            let more = std::mem::replace(&mut w.conds, rd.conds.clone());
+            w.conds.extend(more.into_iter().filter(|c| !rd.conds.contains(c)));
+            out.push(w);
+        }
+    }
+    Some(())
+}
+/// A √s + B = 0 is A² s = B², where A and B do not have the same sign.
+fn by_square(f: &Sum, k: K, s: &Sum, v: K, turn: Option<K>, depth: u32) -> Option<Vec<Way>> {
+    let (p, q) = match &f.along(k)[..] {
+        [(z, q), (Power::ONE, p)] if z.n == 0 => (p.clone(), q.clone()),
+        _ => return None,
+    };
+    let mut all = vec![];
+    solutions_of(&Frac::sum(p.mul(&p)?.mul(s)?.sub(&q.mul(&q)?)), &[], v, turn, depth, &mut all)?;
+    let mut out = vec![];
+    for w in all {
+        if never(&w.conds) {
+            out.push(w);
+            continue;
+        }
+        let mut rd = Reader { conds: w.conds.clone(), nowhere: false };
+        let mut fits = || {
+            let (p, q) = (into_sum(&p, v, &w.at, &mut rd)?, into_sum(&q, v, &w.at, &mut rd)?);
+            rd.not_same_sign(&p, &q)
+        };
+        match fits() {
+            Some(()) => out.push(Way { conds: rd.conds, ..w }),
+            None if rd.nowhere => out.extend(no_way(&w.conds)),
+            None => return None,
+        }
+    }
+    Some(out)
+}
 /// |x − a| = |x − b|, aˣ = bˣ and √(x + a) = x
 fn two_kinds(f: &Sum, a: K, b: K, v: K, turn: Option<K>, depth: u32) -> Option<Vec<Way>> {
     let mut out: Vec<Way> = vec![];
-    // All solutions of u = 0, or a condition that there are none
-    let mut add = |u: &Frac, conds: &[Cond]| -> Option<()> {
-        let mut rd = Reader { conds: conds.to_vec(), nowhere: false };
-        let (with, without): (Vec<_>, Vec<_>) = factors(&u.n)?.1.into_iter().partition(|f| depends(&Frac::sum(f.0.clone()), v));
-        for (f, _) in &without {
-            rd.nonzero(&Frac::sum(f.clone()))?;
-        }
-        // If nothing of the unknown is left, this is 0 for some letters and all numbers. So this is no solution, but it says
-        // for which letters there are others.
-        if with.is_empty() && !without.iter().all(|f| f.0.is_fixed()) {
-            out.push(Way { at: Frac::int(0), conds: rd.conds.iter().cloned().chain([Cond::Pos(Sum::rat(Rat::int(-1)))]).collect(), e: None });
-        }
-        for (f, _) in &with {
-            for mut w in formulas(f, v, turn, depth + 1)? {
-                let more = std::mem::replace(&mut w.conds, rd.conds.clone());
-                w.conds.extend(more.into_iter().filter(|c| !rd.conds.contains(c)));
-                out.push(w);
-            }
-        }
-        Some(())
-    };
+    let mut add = |u: &Frac, conds: &[Cond]| solutions_of(u, conds, v, turn, depth, &mut out);
     let coef = |k: K| {
         let p = f.along(k);
         match &p[..] {
@@ -979,8 +1145,10 @@ fn two_kinds(f: &Sum, a: K, b: K, v: K, turn: Option<K>, depth: u32) -> Option<V
             }
             add(&p.sub(q)?.sub(&ln(&r)?)?, &[])?;
         }
-        (Kernel::Root(n, s), _) if b == v => return with_root(f, a, *n, s, v, turn, depth),
-        (_, Kernel::Root(n, s)) if a == v => return with_root(f, b, *n, s, v, turn, depth),
+        (Kernel::Root(n, s), _) if b == v && s.along(v).last().is_some_and(|c| c.0 == Power::ONE) => return with_root(f, a, *n, s, v, turn, depth),
+        (_, Kernel::Root(n, s)) if a == v && s.along(v).last().is_some_and(|c| c.0 == Power::ONE) => return with_root(f, b, *n, s, v, turn, depth),
+        (Kernel::Root(2, s), _) => return by_square(f, a, s, v, turn, depth),
+        (_, Kernel::Root(2, s)) => return by_square(f, b, s, v, turn, depth),
         _ => return None,
     }
     Some(out)
@@ -1008,6 +1176,7 @@ fn with_root(f: &Sum, k: K, n: u32, s: &Sum, v: K, turn: Option<K>, depth: u32) 
             w.conds.iter().for_each(|c| if !r.conds.contains(c) { r.conds.push(c.clone()) });
             if n % 2 == 0 && r.not_negative(&w.at).is_none() {
                 if r.nowhere {
+                    out.extend(no_way(&r.conds));
                     continue;
                 }
                 return None;
@@ -1030,6 +1199,13 @@ pub fn formulas(f: &Sum, v: K, turn: Option<K>, depth: u32) -> Option<Vec<Way>> 
             Some(t) => t,
             None => return two_kinds(f, a, b, v, turn, depth),
         },
+        // x, |x| and a root
+        [_, _, _] => {
+            let k = *ks.iter().find(|k| matches!(&*kernel(**k), Kernel::Root(2, _)))?;
+            let Kernel::Root(_, s) = &*kernel(k) else { return None };
+            let plain = |k: K| k == v || matches!(&*kernel(k), Kernel::Abs(s) if *s == Sum::kernel(v));
+            return if ks.iter().all(|j| *j == k || plain(*j)) { by_square(f, k, s, v, turn, depth) } else { None };
+        }
         _ => return None,
     };
     let c: Vec<(Power, Frac)> = f.along(k).into_iter().map(|(e, c)| (e, Frac::sum(c))).collect();
@@ -1122,6 +1298,7 @@ pub fn formulas(f: &Sum, v: K, turn: Option<K>, depth: u32) -> Option<Vec<Way>> 
         };
         let Some((u, all)) = inner() else {
             if rd.nowhere {
+                out.extend(no_way(&rd.conds));
                 continue;
             }
             return None;

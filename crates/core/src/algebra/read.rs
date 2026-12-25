@@ -131,6 +131,7 @@ pub fn surely(s: &Sum, conds: &[Cond]) -> Sign {
         match sign {
             s if odd => s,
             Sign::Pos | Sign::Neg => Sign::Pos,
+            _ if conds.iter().any(|c| matches!(c, Cond::NonZero(q) if *q == Sum::kernel(k))) => Sign::Pos,
             _ => Sign::NonNeg,
         }
     };
@@ -724,7 +725,10 @@ impl Reader {
         Some(())
     }
     fn sign(&mut self, u: &Frac, strict: bool) -> Option<()> {
-        let s = u.n.mul(&u.d)?;
+        self.sign_of_product(&[&u.n, &u.d], strict)
+    }
+    fn sign_of_product(&mut self, parts: &[&Sum], strict: bool) -> Option<()> {
+        let s = parts.iter().try_fold(Sum::one(), |a, b| a.mul(b))?;
         match surely(&s, &self.conds) {
             Sign::Pos => return Some(()),
             Sign::NonNeg | Sign::Zero if !strict => return Some(()),
@@ -734,16 +738,47 @@ impl Reader {
             _ => {}
         }
         // x³ ≥ 0 is x ≥ 0, and x²(x − 1) > 0 is x − 1 > 0 and x ≠ 0.
-        let (c, f) = factors(&s)?;
-        let mut out = Sum::rat(Rat::int(c.sign().into()));
-        let mut even = vec![];
-        for (f, e) in f {
-            if let Some(s) = size_of(&f) {
-                if strict {
-                    self.nonzero(&Frac::sum(s))?;
+        // Every part for itself: the factors of a product would have to be found again.
+        let mut out = Sum::one();
+        let mut todo = vec![];
+        for p in parts.iter().rev() {
+            let (c, f) = factors(p)?;
+            if c.sign() < 0 {
+                out = out.neg();
+            }
+            todo.extend(f.into_iter().rev());
+        }
+        let mut list: Vec<(Sum, Power)> = vec![];
+        while let Some((f, e)) = todo.pop() {
+            let inner = if let [(m, _)] = &f.0[..]
+                && let [(k, _)] = m[..]
+            {
+                match &*kernel(k) {
+                    // √a and |a| have the sign of a², and ∛a that of a.
+                    Kernel::Root(n, s) if !s.is_fixed() => Some((s.clone(), if n % 2 == 0 { Power::int(2) } else { e })),
+                    Kernel::Abs(s) if !s.is_fixed() => Some((s.clone(), Power::int(2))),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if let Some((s, e)) = inner {
+                let (c, more) = factors(&s)?;
+                if c.sign() < 0 && e.n % 2 == 1 {
+                    out = out.neg();
+                }
+                for (f, n) in more.into_iter().rev() {
+                    todo.push((f, n.mul(e)?));
                 }
                 continue;
             }
+            match list.iter_mut().find(|l| l.0 == f) {
+                Some(l) => l.1 = l.1.add(e)?,
+                None => list.push((f, e)),
+            }
+        }
+        let mut even = vec![];
+        for (f, e) in list {
             if let Some(b) = base_of(&f) {
                 if strict {
                     self.positive(&b)?;
@@ -752,6 +787,7 @@ impl Reader {
             }
             match surely(&f, &self.conds) {
                 Sign::Pos => continue,
+                Sign::NonNeg if self.conds.contains(&Cond::NonZero(f.clone())) => continue,
                 Sign::Neg => {
                     if e.n % 2 == 1 {
                         out = out.neg();
@@ -759,16 +795,6 @@ impl Reader {
                     continue;
                 }
                 _ => {}
-            }
-            // ∛x > 0 is x > 0.
-            let mut f = f;
-            while let [(m, _)] = &f.0[..]
-                && let [(k, _)] = m[..]
-                && let Kernel::Root(n, s) = &*kernel(k)
-                && n % 2 == 1
-                && !s.is_fixed()
-            {
-                f = s.clone();
             }
             let single = |f: &Sum, e: Power| Sum(f.0.iter().map(|(m, c)| (m.iter().map(|p| (p.0, e)).collect(), c.clone())).collect());
             if e.d > 1 {
@@ -784,6 +810,15 @@ impl Reader {
         // (a − b)² ≥ 0 says nothing, but a²(a − 1) ≥ 0 is right for a = 0, too.
         if out.as_rat().is_none_or(|r| r.sign() < 0) {
             for f in even {
+                // a²(1 − a) ≥ 0 is 1 − a ≥ 0, because this is right for a = 0 as well.
+                if let [(m, _)] = &f.0[..]
+                    && let [(k, _)] = m[..]
+                    && matches!(&*kernel(k), Kernel::Var(_) | Kernel::Letter(_))
+                    && !out.kernels().iter().any(|j| *j != k && super::zeros::has(*j, k))
+                    && surely(&Sum(out.0.iter().filter(|t| t.0.iter().all(|p| p.0 != k)).cloned().collect()), &self.conds).at_least_0()
+                {
+                    continue;
+                }
                 out = out.mul(&f)?.mul(&f)?;
             }
         }
@@ -800,6 +835,10 @@ impl Reader {
     }
     pub fn not_negative(&mut self, u: &Frac) -> Option<()> {
         self.sign(u, false)
+    }
+    /// u v ≤ 0
+    pub fn not_same_sign(&mut self, u: &Frac, v: &Frac) -> Option<()> {
+        self.sign_of_product(&[&u.n.neg(), &u.d, &v.n, &v.d], false)
     }
 
     pub fn read(&mut self, e: &Expr) -> Option<Frac> {
