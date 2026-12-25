@@ -203,7 +203,8 @@ Where an equation has no exact solution, like `cos(x) = x`, the solutions are de
 Every result is compared with the numbers that the calculation of graphs gives before it is shown.
 
 A condition such as `x ≠ 1` or `a ≠ 0` belongs to the result. Outside of it, the result says nothing: `Solve(a x = 1, x)` gives
-x = 1/a for a ≠ 0. A result in braces has several cases, each with its condition behind it: `Derivative(If(x < 1, x^2, 2x - 1))`
+x = 1/a for a ≠ 0. Other conditions say everything: `Solve(a x^2 = a^2, x)` gives x = −√a ∧ a > 0 ∨ x = √a ∧ a > 0 ∨ a = 0,
+so that every x is a solution for a = 0, and there is none for a < 0. A result in braces has several cases, each with its condition behind it: `Derivative(If(x < 1, x^2, 2x - 1))`
 is {2x, x < 1; 2}, where the last case is for all other x.
 
 A decimal number that is typed is exact: `0.1 x` is x/10. A length that was measured in the drawing is not, so results with it

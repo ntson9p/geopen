@@ -1303,3 +1303,12 @@ Derivative(If(n = 0, ln(x), x^n/n), x)  →  {(1/x, x > 0), n = 0; (x^(n − 1),
 Simplify(If(a > 0, sqrt(a^2 x^2), a < 0, sqrt(a^2)*x, x))  →  {|ax|, a > 0; −ax, a < 0; x}
 Simplify(If(a > 0, abs(a), a < 0, abs(a) + a, 3))  →  {a, a > 0; 0, a < 0; 3}
 Simplify(If(a = 2, a x, x/x))   →  {ax, a = 2; (1, x ≠ 0)}
+Solve(sqrt(x^2 + a) = x - a, x)  →  x = (a − 1)/2 ∧ a ≤ −1 ∨ a = 0 ∧ x ≥ 0
+Solve(sqrt(x^2 - a) = x + 2a, x)  →  x = −a − 1/4 ∧ a ≥ 1/4 ∨ a = 0 ∧ x ≥ 0
+Solve(sqrt(a x^2 + a) = a x, x)  →  x = √(1/(a − 1)) ∧ a > 1 ∨ a = 0
+Solve(a x^2 = a^2, x)           →  x = −√a ∧ a > 0 ∨ x = √a ∧ a > 0 ∨ a = 0
+Solve(a x^2 = 1, x)             →  x = −√(1/a) ∨ x = √(1/a), a > 0
+Solve(a sin(x) = a sqrt(a), x)  →  x = arcsin(√a) + 2kπ ∧ 0 < a ≤ 1 ∨ x = π − arcsin(√a) + 2kπ ∧ 0 < a ≤ 1 ∨ a = 0, k ∈ ℤ
+Solve(a b x^2 = a, x)           →  x = −√(1/b) ∨ x = √(1/b), a ≠ 0 ∧ b > 0
+Solve(tan(e^(a-x)) = tan(e^2), x)  →  x = a − ln(π·k + e²), k > −e²/π, k ∈ ℤ
+Solve(tan(a x^2) = tan(3), x)   →  x = −√((π·k + 3)/a) ∨ x = √((π·k + 3)/a), a ≠ 0 ∧ π·ak + 3a ≥ 0, k ∈ ℤ

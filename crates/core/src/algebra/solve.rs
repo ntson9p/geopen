@@ -595,6 +595,39 @@ pub fn together(mut parts: Vec<(Expr, Vec<Cond>)>, must: Vec<Cond>, assumed: &[E
     let assumed: Vec<Expr> = assumed.iter().filter_map(new).filter(|a| !last.contains(a)).collect();
     only(all('∧', assumed.into_iter().chain(last).collect()), e)
 }
+/// Numbers for a letter that were left out, although the conditions of the solutions say something else: behind
+/// x = (a − 1)/2, a ≤ −1 nobody sees that a = 0 was not looked at. With a ≠ 0 it can be seen.
+fn left_out(parts: &[(Expr, Vec<Cond>)], must: &[Cond]) -> Option<Vec<(K, Frac)>> {
+    let mut out: Vec<(K, Frac)> = vec![];
+    for c in must.iter().filter(|_| !parts.is_empty()) {
+        let (Cond::NonZero(u), own) = (c, std::slice::from_ref(c)) else { continue };
+        let Some(l) = letter(own) else { continue };
+        let Some(holes) = region(l, own, None).filter(|s| s.step.is_none()) else { continue };
+        // ln(a) ≠ 0 leaves out a = 1, and a = 0 is no matter of it.
+        for p in holes.at.into_iter().filter(|p| put(&Frac::sum(u.clone()), l, p).is_ok_and(|z| z.is_zero())) {
+            // aˣ is a function only for a > 0, so nobody asks for a = 0.
+            let asked: Vec<Cond> = must.iter().filter(|c| !matches!(c, Cond::NonZero(_)) && letter(std::slice::from_ref(c)) == Some(l)).cloned().collect();
+            let mut seen = !asked.is_empty() && region(l, &asked, None).is_none_or(|s| s.has(&p) != Some(true));
+            for (_, q) in parts {
+                let all: Vec<Cond> = q.iter().chain(must).filter(|c| letter(std::slice::from_ref(c)) == Some(l)).cloned().collect();
+                // Without a range, all of them are written as they are.
+                let Some(s) = region(l, &all, None).filter(|s| s.step.is_none() && s.is_exact()) else {
+                    seen = true;
+                    break;
+                };
+                let mut hole = false;
+                for (i, a) in s.at.iter().enumerate() {
+                    hole |= order(a, &p)? == 0 && s.open[i] && s.open[i + 1];
+                }
+                seen |= hole;
+            }
+            if !seen && !out.iter().any(|o| o.0 == l && o.1 == p) {
+                out.push((l, p));
+            }
+        }
+    }
+    Some(out)
+}
 /// Conditions that hold only for one number: −3a² ≥ 0 for a = 0
 fn only_place(conds: &[Cond]) -> Option<(K, Frac)> {
     let l = letter(conds)?;
@@ -919,6 +952,35 @@ fn with_letters(e: &Expr, x: &Expr, v: K, bases: &[Expr], k: &Expr) -> Result<So
         // x^a = 2 has two solutions if a = 2, so it is said that only the positive ones are looked for.
         if parts.is_empty() && !bases.is_empty() {
             return None;
+        }
+        parts.retain(|p| !is_impossible(&[&p.1[..], &must].concat()));
+        // Not x and the k of x = 2kπ
+        let own = super::check::letters(e);
+        let others: Vec<(K, Frac)> = left_out(&parts, &must)?.into_iter().filter(|o| o.0 != v && own.contains(&name(o.0))).collect();
+        let mut more = vec![];
+        for (l, p) in &others {
+            let a = name(*l);
+            let s = solve(&super::check::with(e, &a, &neat(p)), x).ok()?;
+            if s.k.as_ref().is_some_and(|n| n != k) {
+                return None;
+            }
+            turns |= s.k.is_some();
+            let mut all = vec![bin('≡', a, neat(p))];
+            match s.e {
+                Expr::Bool(false) => continue,
+                Expr::Cmd(_, _, v) if v.last() == Some(&Expr::Bool(false)) => continue,
+                Expr::Bool(true) => {}
+                Expr::Cmd(_, _, v) => all.extend(v.into_iter().rev()),
+                e => all.push(e),
+            }
+            more.push((super::simplify::all('∧', all)?, vec![]));
+        }
+        if !more.is_empty() {
+            let here = |c: &Cond| letter(std::slice::from_ref(c)).is_some_and(|l| others.iter().any(|o| o.0 == l));
+            let (own, rest): (Vec<Cond>, Vec<Cond>) = must.into_iter().partition(here);
+            must = rest;
+            parts.iter_mut().for_each(|p| own.iter().for_each(|c| if !p.1.contains(c) { p.1.push(c.clone()) }));
+            parts.extend(more);
         }
         Some(together(parts, must, bases))
     };
