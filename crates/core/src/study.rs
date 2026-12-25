@@ -692,10 +692,23 @@ pub fn closest(f: &Fun, p: V3) -> Option<V3> {
     {
         return Some(v3(p.x, y, 0.0));
     }
-    let far = |x: f64| hypot(x - p.x, f.tape.val(x) - p.y);
-    let mut r = far(defined(f, p.x)?);
+    // Surely no farther away than this
+    let far = |x: f64| {
+        let j = f.tape.jet(I::at(x), 1);
+        if j.is_none() || !j.def || !j.c[0].is_finite() { f64::INFINITY } else { hypot(x - p.x, j.c[0].sub(I::at(p.y)).mag()) }
+    };
+    let wide = (-30..60).flat_map(|k| [1.0, -1.0].map(|s| p.x + s * 2f64.powi(k)));
+    let mut r = wide.chain([p.x]).map(far).fold(f64::INFINITY, f64::min);
+    if !r.is_finite() {
+        let x = defined(f, p.x)?;
+        r = hypot(x - p.x, f.tape.val(x) - p.y);
+        doubt(r.is_finite());
+        if !r.is_finite() {
+            return None;
+        }
+    }
     // Beyond that distance there is nothing nearer.
-    for _ in 0..12 {
+    for _ in 0..40 {
         let even = (0..=200).map(|i| f64::from(i) / 100.0 - 1.0);
         let steep = (0..60).flat_map(|k| [1.0, -1.0].map(|s| s * 0.6f64.powi(k)));
         let k = even.chain(steep).map(|k| far(p.x + r * k)).filter(|d| d.is_finite()).fold(r, f64::min);
@@ -715,9 +728,15 @@ pub fn closest(f: &Fun, p: V3) -> Option<V3> {
     doubt(ends.crowds.is_empty() && !ends.list.iter().any(|s| s.doubt));
     // How close the graph comes to `p` at an end that does not belong to it
     let open = ends.list.iter().flat_map(|s| s.sides.map(|k| if let Lim::At(y) = k.lim { hypot(s.x() - p.x, y.mid() - p.y) } else { f64::INFINITY })).fold(f64::INFINITY, f64::min);
-    let ends = ends.list.iter().map(|s| Spot { p: s.p, sure: s.here.sure });
-    let all = s.list.iter().copied().chain(ends).filter_map(|s| on(&f.tape, &s));
-    let all = all.filter_map(|(v, sure)| if let Value::Point(p) = v { Some((p, sure)) } else { None });
+    // Where the graph surely has no point there is nothing to look at.
+    let ends = ends.list.iter().filter(|s| !(s.here.lim == Lim::Undefined && s.here.sure)).map(|s| Spot { p: s.p, sure: s.here.sure });
+    let all = s.list.iter().copied().chain(ends).filter_map(|s| {
+        if let Some((Value::Point(p), sure)) = on(&f.tape, &s) {
+            return Some((p, sure));
+        }
+        doubt(false);
+        None
+    });
     // Closer than the best one so far, or that one is all there is.
     let (q, sure) = all.min_by(|a, b| a.0.dist(p).total_cmp(&b.0.dist(p)))?;
     // At an open end the graph comes ever closer, but no point is the closest one.
@@ -985,6 +1004,12 @@ mod tests {
             ("ClosestPoint((-3, 0.5), 1/If(2x>=0.1, cos(x), 0.1x))", "(0.05, 1.001251)"),
             ("ClosestPoint((-3, 0.5), If(x>=0.05, 1/cos(x), 10/x))", "(0.05, 1.001251)"),
             ("ClosestPoint((0, 0), If(x>1, x))", "-"),
+            // Huge values beside the point
+            ("ClosestPoint((-3, 0.5), exp(x^8)-x)", "(-0.711517, 1.779409)"),
+            ("ClosestPoint((-3, 0.5), exp(x^8)-If(x<=0.1, x))", "(-0.711517, 1.779409)"),
+            ("ClosestPoint((30, 0.5), exp(exp(x)))", "(0.429058, 4.645088)"),
+            ("ClosestPoint((0, 0), If(abs(x-1000.123)<0.0001, x))", "-"),
+            ("ClosestPoint((0, 0), If(abs(x-1000.125)<=0.0625, x))", "(1000.0625, 1000.0625)"),
             // Values that no number of the machine can hold
             ("Extremum(exp(exp(10))/(x^4+x), -2, 2)", "-?"),
             ("Extremum(exp(exp(10))*(x^2-1))", "-?"),

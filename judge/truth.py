@@ -53,12 +53,17 @@ def over(a, b):
     global HUGE
     HUGE |= bool(abs(b) > 1e12)
     return a / b
+def tangent(v):
+    global HUGE
+    y = v.tan()
+    HUGE |= bool(abs(y) > 1e12)
+    return y
 def inverse(v): return NAN if v == 0 else over(arb(1), v)
 def same(v): return v / v if v == 0 or not v.is_finite() else arb(1)
 def positive(v, f, eq=False):
     return f(v) if less(arb(0), v, eq) else NAN
 ENV = dict(arb=arb, times=times, inverse=inverse, over=over, same=same, NAN=NAN, less=less, power=power, root=root, sign=sign,
-    sin=arb.sin, cos=arb.cos, tan=arb.tan, exp=arb.exp, sinh=arb.sinh, cosh=arb.cosh, tanh=arb.tanh, atan=arb.atan, abs=abs,
+    sin=arb.sin, cos=arb.cos, tan=tangent, exp=arb.exp, sinh=arb.sinh, cosh=arb.cosh, tanh=arb.tanh, atan=arb.atan, abs=abs,
     ln=lambda v: positive(v, arb.log), log=lambda v: positive(v, lambda v: v.log() / arb(10).log()), sqrt=lambda v: positive(v, arb.sqrt, True),
     asin=lambda v: v.asin() if less(abs(v), arb(1), True) else NAN, acos=lambda v: v.acos() if less(abs(v), arb(1), True) else NAN,
     floor=lambda v: whole(v, False), ceil=lambda v: whole(v, True), cbrt=lambda v: root(v, 3),

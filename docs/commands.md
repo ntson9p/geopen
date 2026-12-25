@@ -161,7 +161,8 @@ result without a mark is proven in all digits that are shown, and no other one w
 `sin(1/x)` right beside 0. An open circle is a point that is missing, a filled one belongs to the graph.
 
 A graph ends where the formula has no value: `sqrt(x)` for x < 0, `1/x` at 0, `x^2/x` at 0 as well. A power with a variable
-in the exponent needs a positive base, or the base 0 and a positive exponent.
+in the exponent needs a positive base, or the base 0 and a positive exponent. So does one with a fraction in it, such as
+`x^(1/3)`; the roots `cbrt(x)` and `root(5, x)` have values for negative numbers, too.
 
 ## Choosing
 

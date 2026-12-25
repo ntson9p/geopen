@@ -74,7 +74,7 @@ def at(q, r, f, ok=lambda x: True):
         if not ok(x): raise ValueError
         y = f(x.b)
         # tan(x) at π/2 has no value, and so has 0·tan(x).
-        if not y.is_finite(): raise Unsure
+        if not y.is_finite(): raise Hole
         return N(None, y)
     return g
 plus, minus = both(lambda a, b: a + b, lambda a, b: a + b), both(lambda a, b: a - b, lambda a, b: a - b)
@@ -198,12 +198,13 @@ class Judge:
         side = 1 if name == "UpperSum" else -1
         if v is None: self.notes.append("no sum"); return
         ctx.prec = 500
-        out = arb(0)
+        out, open_end = arb(0), False
         for k in range(n):
             l = a + k * h
             m = 40
             x = [l] + [l + h * Q(i, m) + s * h for i in range(m + 1) for s in (-Q(1, 2 ** 40), -Q(1, 2 ** 150), 0, Q(1, 2 ** 150), Q(1, 2 ** 40)) if 0 < i < m or (s > 0 if i == 0 else s < 0)] + [l + h]
             y = [self.f(p) for p in x]
+            open_end |= y[0] is None or y[-1] is None
             # Single missing points do not count.
             if any(p is None and q is None for p, q in zip(y, y[5:])): ctx.prec = PREC; return self.fail(src, "gap", v[0]) if not doubt else None
             ok = [(float(side * w), i) for i, w in enumerate(y) if w not in (None, UNKNOWN) and w.rad() < 1e-15]
@@ -223,7 +224,8 @@ class Judge:
         ctx.prec = PREC
         t = out * arb(h.numerator) / arb(h.denominator)
         # Samples miss a little of a wild curve, but never find too much.
-        rough = 1e-2 if doubt or side * (arb(v[0]) - t) > 0 else 1e-8
+        # Even less of one that goes to its limit as slowly as atan(ln(x)) at 0.
+        rough = (1e-1 if open_end else 1e-2) if doubt or side * (arb(v[0]) - t) > 0 else 1e-8
         if not close(arb(v[0]), t, rough, rough): self.fail(src, v[0], t)
 
     def grid(self):
