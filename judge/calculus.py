@@ -3,7 +3,7 @@
 wrong: called certain, but not one
 lost:  there is one, but it is missing in a list that was called complete
 usage: cargo run --release --example judge -- calculus < judge/cases.txt | python judge/calculus.py"""
-import json, multiprocessing, random, sys, time
+import json, math, multiprocessing, random, sys, time
 from flint import arb, ctx
 import truth
 from truth import ev, UNKNOWN
@@ -86,7 +86,9 @@ def judge(c):
                 low = lambda x: (y := t.raw(x)) is not None and abs(y) < 1e-12
                 # A short piece can lie between the places looked at so far.
                 fine = (a + (b - a) * (i + .5) / 40000 for i in range(40000))
-                if not any(low(arb(x)) and low(arb(x) + 1e-9) and low(arb(x) - 1e-9) for l in (xs, fine) for x in l): bad.append(("wrong", "flat"))
+                # Or right beside a whole number: round(10^4 sqrt(x)) is 0 up to 10^-9.
+                beside = (n + s * 10.0 ** -k for n in range(math.ceil(a), math.floor(b) + 1) for s in (-1, 1) for k in range(3, 14))
+                if not any(low(arb(x)) and low(arb(x) + e) and low(arb(x) - e) for l, e in ((xs, 1e-9), (fine, 1e-9), (beside, 1e-15)) for x in l): bad.append(("wrong", "flat"))
                 continue
             if not all_: notes.append("incomplete"); continue
             s = [t.sign(arb(x), d) for x in xs]

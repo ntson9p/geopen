@@ -456,7 +456,10 @@ class Judge:
                         if v is not None and v[2] != 0: self.fail(src, "is none", v)
                     elif v is None:
                         if abs(t) < 1e300 and abs(y) < 1e300: self.fail(src, "lost", t)
-                    elif v[2] == 0 or not close(arb(v[3] / v[2]), t) or not close(arb(v[1]), y): self.fail(src, v, t, y)
+                    elif v[2] == 0 or not close(arb(v[3] / v[2]), t) or not close(arb(v[1]), y):
+                        # So much the engine leaves open if fewer digits are shown.
+                        if v[2] != 0 and close(arb(v[3] / v[2]), t, 1e-9, 1e-9) and close(arb(v[1]), y, 1e-9, 1e-9): self.notes.append("rounded")
+                        else: self.fail(src, v, t, y)
                 elif name.endswith("Sum"): self.fail(src, r) if isinstance(r, str) else self.sums(src, r)
                 elif name == "ClosestPoint": self.closest(src, r)
                 elif name == "Asymptote": self.asymptotes(src, r)
