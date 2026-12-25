@@ -4,6 +4,7 @@
 //! [`crate::interval`] finds the same values for it as for what was asked.
 
 pub mod check;
+pub mod command;
 pub mod deep;
 pub mod derive;
 pub mod form;
@@ -13,6 +14,7 @@ pub mod poly;
 pub mod read;
 pub mod simplify;
 pub mod solve;
+pub mod system;
 pub mod write;
 pub mod zeros;
 
@@ -32,6 +34,11 @@ thread_local! {
 pub(crate) fn spend(n: usize) -> Option<()> {
     LEFT.set(LEFT.get().checked_sub(n.max(1))?);
     Some(())
+}
+
+/// Work with long numbers, where nothing can be given up on the way. The next [`spend`] sees it.
+pub(crate) fn burn(n: usize) {
+    LEFT.set(LEFT.get().saturating_sub(n));
 }
 
 /// Something that would be nice to have, but must not take all the steps that are left
@@ -64,49 +71,26 @@ mod tests {
     use crate::doc::Doc;
     use crate::expr::{Expr, Stmt, parse};
 
-    /// An expression in x where a, b, c and n are letters without a value
-    fn formula_of(src: &str) -> Expr {
-        let mut named = Doc::new();
-        for c in ["a", "b", "c", "n"] {
-            let _ = named.define(&format!("{c} = 1"));
-        }
-        let e: Expr = match parse(src, &named).unwrap_or_else(|e| panic!("{src}: {e:?}")).1 {
-            Stmt::Expr(e) | Stmt::Function(_, e) => e,
-            s => panic!("{src}: {s:?}"),
-        };
-        use crate::expr::Scope;
-        check::change(&e, &mut |e| match e {
-            Expr::Ref(i) => Some(Expr::Letter(named.name(*i).into())),
-            _ => None,
-        })
-    }
-
     /// What a command gives, as a text
     fn answer(way: &str, src: &str) -> String {
-        use simplify::{Way, rewrite};
         let d = Doc::new();
-        let x = Expr::Var(0);
-        let show = |e: Option<Expr>| e.map_or("?".into(), |e| crate::show::formula(&e, &d));
-        // An equation is one inside of If.
-        let e = match way {
-            "solve" => match formula_of(&format!("If({src}, 1, 0)")) {
-                Expr::Cmd(_, _, v) => v[0].clone(),
-                e => e,
-            },
-            _ => formula_of(src),
+        let name = match way {
+            "integral" => "Integral",
+            "system" => "Solve",
+            w => w,
         };
-        alone(|| match way {
-            "simplify" => show(rewrite(&e, Way::Simple)),
-            "expand" => show(rewrite(&e, Way::Expand)),
-            "factor" => show(rewrite(&e, Way::Factor)),
-            "derivative" => show(derive::derivative(&e, &x, 1)),
-            "integral" => show(integrate::antiderivative(&e, &x)),
-            "solve" => match solve::solve(&e, &x) {
-                Ok(s) => format!("{}{}", show(Some(s.e)), if s.all { "" } else { " ?" }),
-                Err(e) => format!("{e:?}"),
-            },
-            w => panic!("{w}"),
-        })
+        let line = if way == "command" { src.into() } else { format!("{name}({})", src.replace(" & ", ", ")) };
+        match parse(&line, &d) {
+            Ok((_, Stmt::Expr(e) | Stmt::Function(_, e))) => {
+                let Expr::Cmd(op, _, v) = &e else { panic!("{e:?}") };
+                match command::answer(*op, v, &d) {
+                    Ok(a) => format!("{}{}", if a.sure { "" } else { "≈ " }, a.text(&d)),
+                    Err(command::Fail::Undefined) => "?".into(),
+                    Err(e) => format!("{e:?}"),
+                }
+            }
+            e => format!("{e:?}"),
+        }
     }
     /// Answers that somebody has looked at. With WRITE, the file is written again, to look at what has changed.
     #[test]
@@ -285,6 +269,9 @@ mod tests {
             if !e.has_vars() {
                 continue;
             }
+            if std::env::var("TRACE").is_ok() {
+                println!("{i}: {}", show(&e));
+            }
             let t = std::time::Instant::now();
             let s = alone(|| solve::solve(&e, &Expr::Var(0)));
             let ms = t.elapsed().as_millis();
@@ -306,4 +293,161 @@ mod tests {
         assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
     }
 
+    /// Equations with letters: where the conditions hold, no solution may be missing.
+    #[test]
+    fn random_letters() {
+        let d = Doc::new();
+        let show = |e: &Expr| crate::show::formula(e, &d);
+        let x = Expr::Var(0);
+        let names = [x.clone(), Expr::Letter("a".into()), Expr::Letter("b".into())];
+        let (mut bad, mut hard, mut all, mut open) = (vec![], 0, 0, 0);
+        for i in seeds(400) {
+            let mut c = check::Chance(i.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+            let depth = 2 + c.next(2) as u32;
+            let e = formula(&mut c, depth, false);
+            // Some of the numbers and of the x become letters.
+            let e = check::change(&e, &mut |e| match e {
+                Expr::Var(0) | Expr::Num(_) => match c.next(5) {
+                    0 => Some(names[1].clone()),
+                    1 => Some(names[2].clone()),
+                    _ => None,
+                },
+                _ => None,
+            });
+            let l = check::letters(&e);
+            if !l.contains(&x) || l.len() < 2 {
+                continue;
+            }
+            let at: Vec<Expr> = names.iter().map(|_| {
+                let v = Expr::Num(c.next(9) as f64 - 4.0);
+                if c.next(3) == 0 { Expr::Bin('/', Box::new(v), Box::new(Expr::Num(2.0 + c.next(2) as f64))) } else { v }
+            }).collect();
+            let put = |e: &Expr| names.iter().zip(&at).fold(e.clone(), |e, (n, v)| check::with(&e, n, v));
+            // 0⁰ is 1 only for whole numbers in the exponent, not for letters.
+            let mut zero = false;
+            check::change(&put(&e), &mut |e| {
+                zero |= matches!(e, Expr::Bin('^', b, _) if b.eval(&check::Nobody).number() == Some(0.0));
+                None
+            });
+            let Some(r) = alone(|| simplify::rewrite(&put(&e), simplify::Way::Simple)).filter(|_| !zero) else { continue };
+            let e = Expr::Bin('≡', Box::new(e), Box::new(r));
+            all += 1;
+            let line = format!("{i}: {} at {}", show(&e), at.iter().map(&show).collect::<Vec<_>>().join(", "));
+            if std::env::var("TRACE").is_ok() {
+                println!("{line}");
+            }
+            let t = std::time::Instant::now();
+            let s = alone(|| solve::solve(&e, &x));
+            let ms = t.elapsed().as_millis();
+            if ms > 400 && std::env::var("SLOW").is_ok() {
+                println!("{line} {ms} ms {}", s.is_ok());
+            }
+            if std::env::var("NONE").is_ok() {
+                println!("{line}   →   {}", match &s { Ok(s) => show(&s.e), Err(w) => format!("{w:?}") });
+            }
+            match s {
+                Ok(s) => {
+                    let (conds, e) = match &s.e {
+                        Expr::Cmd(_, _, v) => (Some(put(&v[0])), &v[1]),
+                        e => (None, e),
+                    };
+                    if conds.is_some_and(|c| !is_met(&c)) {
+                        open += 1;
+                        continue;
+                    }
+                    let k = s.k.unwrap_or(Expr::Letter("none".into()));
+                    if !(-60..=60).any(|n| is_met(&check::with(&put(e), &k, &Expr::Num(f64::from(n))))) {
+                        bad.push(format!("{line}   →   {}", show(&s.e)));
+                    }
+                }
+                Err(solve::Why::Mistake) => bad.push(line),
+                Err(_) => hard += 1,
+            }
+        }
+        println!("{all} equations with letters, {hard} too hard, {open} not covered by the conditions");
+        assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+    }
+
+    /// Two equations with a solution that is known before
+    #[test]
+    fn random_systems() {
+        let d = Doc::new();
+        let show = |e: &Expr| crate::show::formula(e, &d);
+        let (x, y) = (Expr::Var(0), Expr::Var(1));
+        let a = Expr::Letter("a".into());
+        let (mut bad, mut hard, mut all, mut open) = (vec![], 0, 0, 0);
+        for i in seeds(300) {
+            let mut c = check::Chance(i.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+            let number = |c: &mut check::Chance| {
+                let v = Expr::Num(c.next(9) as f64 - 4.0);
+                if c.next(4) == 0 { Expr::Bin('/', Box::new(v), Box::new(Expr::Num(2.0 + c.next(2) as f64))) } else { v }
+            };
+            let at = [number(&mut c), number(&mut c), number(&mut c)];
+            let lettered = c.next(2) == 0;
+            let put = |e: &Expr| check::with(&check::with(&check::with(e, &x, &at[0]), &y, &at[1]), &a, &at[2]);
+            let one = |c: &mut check::Chance| {
+                let depth = 1 + c.next(2) as u32;
+                let e = formula(c, depth, false);
+                // Some of the x become y.
+                let e = check::change(&e, &mut |e| (*e == x).then(|| if c.next(2) == 0 { x.clone() } else { y.clone() }));
+                let e = match c.next(3) {
+                    0 => Expr::Bin('+', Box::new(e), Box::new(if c.next(2) == 0 { x.clone() } else { y.clone() })),
+                    _ => e,
+                };
+                let e = check::change(&e, &mut |e| (lettered && matches!(e, Expr::Num(_)) && c.next(4) == 0).then(|| a.clone()));
+                let r = alone(|| simplify::rewrite(&put(&e), simplify::Way::Simple))?;
+                Some(Expr::Bin('≡', Box::new(e), Box::new(r)))
+            };
+            let (Some(l), Some(r)) = (one(&mut c), one(&mut c)) else { continue };
+            let (la, lb) = (check::letters(&l), check::letters(&r));
+            if ![&x, &y].iter().all(|v| la.contains(v) || lb.contains(v)) {
+                continue;
+            }
+            all += 1;
+            let line = format!("{i}: {} & {} at {}, {}, {}", show(&l), show(&r), show(&at[0]), show(&at[1]), show(&at[2]));
+            if std::env::var("TRACE").is_ok() {
+                println!("{line}");
+            }
+            let t = std::time::Instant::now();
+            let s = alone(|| system::system(&[l, r], &[x.clone(), y.clone()]));
+            let ms = t.elapsed().as_millis();
+            if ms > 400 && std::env::var("SLOW").is_ok() {
+                println!("{line} {ms} ms {}", s.is_ok());
+            }
+            if std::env::var("NONE").is_ok() {
+                println!("{line}   →   {}", match &s { Ok(s) => show(&s.e), Err(w) => format!("{w:?}") });
+            }
+            match s {
+                Ok(s) => {
+                    // Is the known solution one of them?
+                    fn covered(c: &Expr, x: &[Expr], put: &dyn Fn(&Expr) -> Expr) -> bool {
+                        match c {
+                            Expr::Bin('∧', a, b) => covered(a, x, put) && covered(b, x, put),
+                            c => check::letters(c).iter().any(|l| x.contains(l)) || is_met(&put(c)),
+                        }
+                    }
+                    if let Expr::Cmd(_, _, v) = &s.e && !covered(&v[0], &[x.clone(), y.clone()], &put) {
+                        open += 1;
+                    } else if !is_met(&put(&s.e)) {
+                        bad.push(format!("{line}   →   {}", show(&s.e)));
+                    }
+                }
+                Err(solve::Why::Mistake) => bad.push(line),
+                Err(_) => hard += 1,
+            }
+        }
+        println!("{all} systems, {hard} too hard, {open} not covered by the conditions");
+        assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+    }
+    fn is_met(e: &Expr) -> bool {
+        use check::{Verdict, equal};
+        match e {
+            Expr::Bin('∨', a, b) => is_met(a) || is_met(b),
+            Expr::Bin('∧', a, b) => is_met(a) && is_met(b),
+            Expr::Bin('≡', a, b) => equal(a, b) != Verdict::Other,
+            Expr::Bin('≈', a, b) => matches!((a.eval(&check::Nobody).number(), b.eval(&check::Nobody).number()), (Some(a), Some(b)) if (a - b).abs() < 1e-9 * (1.0 + a.abs())),
+            Expr::Cmd(_, _, v) => is_met(&v[0]) && is_met(&v[1]),
+            e => e.eval(&check::Nobody) != crate::value::Value::Bool(false),
+        }
+    }
 }

@@ -1,5 +1,6 @@
 //! Human-readable values.
 
+use crate::algebra::command::{Fail, answer};
 use crate::expr::{Expr, Func, Id, Scope, show_num};
 use crate::math::*;
 use crate::ops::{Kind, Op};
@@ -120,6 +121,7 @@ pub fn value(v: &Value, d: usize) -> String {
         Value::Curve { runs, closed: true } => number(runs.iter().map(|r| polygon_area(r)).sum(), d),
         Value::Curve { .. } => String::new(),
         Value::Function(f) => f.text.clone(),
+        Value::Formula(f) => f.text.clone(),
         Value::Sphere { c, r } => format!(
             "{} + {} + {} = {}",
             square("x", c.x, d), square("y", c.y, d), square("z", c.z, d), number(r * r, d)
@@ -153,6 +155,9 @@ impl Scope for Named<'_> {
     }
     fn name(&self, id: Id) -> &str {
         self.0.name(id)
+    }
+    fn exact(&self, id: Id, left: &mut usize) -> Result<Expr, Fail> {
+        self.0.exact(id, left)
     }
     fn var(&self) -> &str {
         self.0.var()
@@ -237,7 +242,8 @@ fn write(e: &Expr, s: &dyn Scope) -> Part {
         Expr::Big(r) => Part { minus: r.sign() < 0, ..Part::new(format!("{}/{}", r.n.abs(), r.d), 3) },
         Expr::Pi => Part::new("π", 6),
         Expr::E => Part::new("e", 6),
-        Expr::Var(_) => Part::new(s.var(), 6),
+        Expr::Var(0) => Part::new(s.var(), 6),
+        Expr::Var(i) => Part::new(if *i == 1 { "y" } else { "z" }, 6),
         Expr::Deg(a) => Part::new(format!("{}°", at(a, 6)), 5),
         Expr::Ref(i) => s.value(*i).number().map_or_else(|| Part::new(s.name(*i), 6), slider),
         Expr::Neg(a) => write(a, s).neg(),
@@ -364,12 +370,17 @@ fn write(e: &Expr, s: &dyn Scope) -> Part {
         Expr::Lambda(a) => write(a, s),
         Expr::Cmd(Op::If, _, v) if v.len() == 2 => Part::new(format!("{}, {}", all(&v[1]), all(&v[0])), 0),
         Expr::Cmd(Op::If, _, v) => {
+            // A piece can have a condition of its own.
             let part = |p: &[Expr]| match p {
-                [c, a] => format!("{}, {}", all(a), all(c)),
-                _ => all(&p[0]),
+                [c, a] => format!("{}, {}", at(a, 1), all(c)),
+                _ => at(&p[0], 1),
             };
             Part::new(format!("{{{}}}", v.chunks(2).map(part).collect::<Vec<_>>().join("; ")), 6)
         }
+        Expr::Cmd(op, _, v) if op.is_algebra() => match answer(*op, v, s) {
+            Ok(a) => write(&a.e, s),
+            Err(_) => Part::new("?", 6),
+        },
         Expr::Cmd(..) | Expr::Tuple(_) | Expr::Fn(Func::X | Func::Y | Func::Z, _) => e.eval(s).number().map_or_else(|| Part::new(e.show(s), 6), slider),
         Expr::Fn(f, v) => Part::new(format!("{}({})", word(*f), v.iter().map(all).collect::<Vec<_>>().join(", ")), 6),
     }

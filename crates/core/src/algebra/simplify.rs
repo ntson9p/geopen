@@ -57,6 +57,14 @@ pub fn compared(p: &Sum, op: char) -> Expr {
 }
 pub fn cond(c: &Cond) -> Expr {
     match c {
+        // ln(a) ≠ 0
+        Cond::NonZero(p) if let [(m, _)] = &p.0[..]
+            && let [(k, _)] = m[..]
+            && let Kernel::Fn(Func::Ln, u) = &*kernel(k)
+            && let Some(d) = u[0].sub(&Frac::int(1)) =>
+        {
+            compared(&d.n, '≠')
+        }
         Cond::NonZero(p) => compared(p, '≠'),
         Cond::NonNeg(p) => compared(p, '≥'),
         Cond::Pos(p) => compared(p, '>'),
@@ -69,7 +77,7 @@ pub fn cond(c: &Cond) -> Expr {
 }
 
 /// The only letter of some conditions
-fn letter(conds: &[Cond]) -> Option<K> {
+pub fn letter(conds: &[Cond]) -> Option<K> {
     let mut out = vec![];
     fn look(u: &[&Sum], out: &mut Vec<K>) {
         for k in u.iter().flat_map(|s| s.kernels()) {
@@ -101,8 +109,18 @@ pub fn name(k: K) -> Expr {
     }
 }
 
+/// Is it known exactly, or are there only the first digits?
+pub fn equals(p: &Frac) -> char {
+    if super::zeros::is_rough(p) { '≈' } else { '≡' }
+}
 /// A number in its shortest form
 pub fn neat(p: &Frac) -> Expr {
+    // Digits of 3 − t², where t is known only by its digits
+    if super::zeros::is_rough(p)
+        && let Some(i) = p.interval()
+    {
+        return Expr::Near(i.best());
+    }
     forms(p, &[]).into_iter().min_by_key(cost).unwrap_or(Expr::Num(0.0))
 }
 /// Steps of a length: 2kπ, kπ/2
@@ -159,7 +177,7 @@ impl Set {
                 let next = (i + 1) % len;
                 let after = self.open[next];
                 if self.on[i] && !self.open[i] && !after {
-                    parts.push(bin('≡', x.clone(), number(&self.at[i])));
+                    parts.push(bin(equals(&self.at[i]), x.clone(), number(&self.at[i])));
                 }
                 if !after || self.open[i] && self.on[i] {
                     continue;
@@ -182,7 +200,7 @@ impl Set {
         while i <= len {
             if !self.open[i] {
                 if i < len && self.on[i] && !self.open[i + 1] {
-                    parts.push(bin('≡', x.clone(), number(&self.at[i])));
+                    parts.push(bin(equals(&self.at[i]), x.clone(), number(&self.at[i])));
                 }
                 i += 1;
                 continue;

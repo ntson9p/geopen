@@ -29,7 +29,7 @@ pub enum Sign {
 }
 
 impl Sign {
-    pub fn neg(self) -> Sign {
+    pub fn other(self) -> Sign {
         match self {
             Sign::Neg => Sign::Pos,
             Sign::NonPos => Sign::NonNeg,
@@ -43,7 +43,7 @@ impl Sign {
             (Sign::Zero, _) | (_, Sign::Zero) => Sign::Zero,
             (Sign::Unknown, _) | (_, Sign::Unknown) => Sign::Unknown,
             (Sign::Pos, s) | (s, Sign::Pos) => s,
-            (Sign::Neg, s) | (s, Sign::Neg) => s.neg(),
+            (Sign::Neg, s) | (s, Sign::Neg) => s.other(),
             (Sign::NonNeg, s) | (s, Sign::NonNeg) => s,
             _ => Sign::NonNeg,
         }
@@ -110,7 +110,12 @@ pub fn surely(s: &Sum, conds: &[Cond]) -> Sign {
     let factor = |k: K, e: Power| {
         let odd = e.d % 2 == 1 && e.n % 2 == 1;
         let sign = match &*kernel(k) {
-            Kernel::Pi | Kernel::Base(_) | Kernel::Exp(_) => Sign::Pos,
+            Kernel::Pi | Kernel::Base(_) => Sign::Pos,
+            // x to the power of π is 0 at 0.
+            Kernel::Exp(_) => match base_of(&Sum::kernel(k)).and_then(|b| b.n.mul(&b.d)) {
+                Some(b) if surely(&b, conds) != Sign::Pos => Sign::NonNeg,
+                _ => Sign::Pos,
+            },
             Kernel::Abs(_) => Sign::NonNeg,
             Kernel::Root(n, _) if n % 2 == 0 => Sign::NonNeg,
             Kernel::Root(_, u) => surely(u, conds),
@@ -598,6 +603,16 @@ fn size_of(f: &Sum) -> Option<Sum> {
         _ => None,
     }
 }
+/// What must be positive so that a power is not 0: x for x to the power of π
+pub fn base_of(f: &Sum) -> Option<Frac> {
+    match &f.0[..] {
+        [(m, _)] if m.len() == 1 => match &*kernel(m[0].0) {
+            Kernel::Exp(u) => super::write::under_log(u).map(|p| p.1).filter(|b| !b.is_fixed()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
 impl Reader {
     fn gone<T>(&mut self) -> Option<T> {
         self.nowhere = true;
@@ -620,6 +635,8 @@ impl Reader {
             // |x| ≠ 0 is x ≠ 0.
             if let Some(s) = size_of(&f) {
                 self.nonzero(&Frac::sum(s))?;
+            } else if let Some(b) = base_of(&f) {
+                self.positive(&b)?;
             } else if !f.is_fixed() && !matches!(surely(&f, &self.conds), Sign::Pos | Sign::Neg) {
                 self.add(Cond::NonZero(f));
             }
@@ -643,6 +660,12 @@ impl Reader {
             if let Some(s) = size_of(&f) {
                 if strict {
                     self.nonzero(&Frac::sum(s))?;
+                }
+                continue;
+            }
+            if let Some(b) = base_of(&f) {
+                if strict {
+                    self.positive(&b)?;
                 }
                 continue;
             }
@@ -673,7 +696,7 @@ impl Reader {
                 out = out.mul(&f)?;
             } else if strict {
                 self.nonzero(&Frac::sum(f))?;
-            } else {
+            } else if !self.conds.contains(&Cond::NonZero(f.clone())) {
                 out = out.mul(&f)?.mul(&f)?;
             }
         }

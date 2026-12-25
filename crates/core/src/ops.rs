@@ -26,6 +26,8 @@ pub enum Kind {
     Angle,
     Curve,
     Function,
+    /// The result of algebra with letters: a formula, or the solutions of an equation
+    Formula,
 }
 
 impl Kind {
@@ -49,6 +51,7 @@ impl Kind {
             Kind::Angle => "angle",
             Kind::Curve => "curve",
             Kind::Function => "function",
+            Kind::Formula => "formula",
         }
     }
 }
@@ -109,7 +112,7 @@ impl Ty {
             }
             Ty::Fx => matches!(k, K::Function | K::Line | K::Conic),
             Ty::Fn => k == K::Function,
-            Ty::X => !matches!(k, K::Num | K::Angle | K::Bool | K::Function),
+            Ty::X => !matches!(k, K::Num | K::Angle | K::Bool | K::Function | K::Formula),
         }
     }
 }
@@ -141,6 +144,18 @@ ops! {
     Locus, Polyline, Net,
     Root, Extremum, Inflection, AsymptoteF, Meet, TangentF, TangentAt, TangentParF,
     Integral, AreaF, LowerSum, UpperSum, RectangleSum, TrapezoidalSum,
+    Simplify, Expand, Factor, Derivative, Antiderivative, Solve,
+}
+
+/// Commands that get formulas instead of values. The parser reads what is in their brackets in another way.
+pub const ALGEBRA: &[(&str, Op)] = &[
+    ("Simplify", Op::Simplify), ("Expand", Op::Expand), ("Factor", Op::Factor), ("Derivative", Op::Derivative), ("Integral", Op::Antiderivative),
+    ("Solve", Op::Solve),
+];
+impl Op {
+    pub fn is_algebra(self) -> bool {
+        ALGEBRA.iter().any(|a| a.1 == self)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -356,10 +371,18 @@ const ALIASES: &[(&str, &str)] = &[
     ("Bisector", "AngleBisector"), ("Circumcircle", "Circle"), ("Circumcentre", "Circumcenter"), ("Incentre", "Incenter"),
     ("Orthocentre", "Orthocenter"), ("Enlarge", "Dilate"), ("Intersection", "Intersect"), ("CrossSection", "Section"),
     ("RegularPolygon", "Polygon"), ("CommonPerp", "PerpendicularLine"), ("CommonPerpendicular", "PerpendicularLine"), ("Foot", "Projection"),
+    ("Factorise", "Factor"), ("Factorize", "Factor"), ("Antiderivative", "Integral"), ("Solutions", "Solve"),
 ];
+
+/// The command for algebra with this name
+pub fn algebra(name: &str) -> Option<Op> {
+    let name = ALIASES.iter().find(|a| a.0.eq_ignore_ascii_case(name)).map_or(name, |a| a.1);
+    ALGEBRA.iter().find(|a| a.0.eq_ignore_ascii_case(name)).map(|a| a.1)
+}
 
 pub fn is_cmd(name: &str) -> bool {
     name.eq_ignore_ascii_case("polygon")
+        || algebra(name).is_some()
         || name.eq_ignore_ascii_case("polyline")
         || CMDS.iter().any(|c| c.name.eq_ignore_ascii_case(name))
         || ALIASES.iter().any(|a| a.0.eq_ignore_ascii_case(name))
@@ -421,6 +444,7 @@ pub fn cmd_name(op: Op, kinds: &[Kind]) -> &'static str {
         Op::AxisY => "yAxis",
         Op::AxisZ => "zAxis",
         Op::PlaneXY => "xOyPlane",
+        op if op.is_algebra() => ALGEBRA.iter().find(|a| a.1 == op).map_or("", |a| a.0),
         Op::Section => "Section",
         _ => {
             let fits = |c: &&Cmd| c.op == op && c.args.len() == kinds.len() && c.args.iter().zip(kinds).all(|(t, &k)| t.accepts(k));
@@ -1099,6 +1123,8 @@ fn compute(op: Op, a: &[Value], st: [f64; 3]) -> Option<Value> {
     let f = |i: usize| v(i)?.plane();
     match op {
         Op::Free | Op::Expr | Op::Locus => None,
+        // They need formulas, not values.
+        Op::Simplify | Op::Expand | Op::Factor | Op::Derivative | Op::Antiderivative | Op::Solve => None,
         Op::Dot | Op::Cross => {
             let (Value::Vector { at, v: a }, Value::Vector { v: b, .. }) = (v(0)?, v(1)?) else { return None };
             if op == Op::Dot { Some(Value::num(a.dot(*b))) } else { Some(Value::Vector { at: *at, v: a.cross(*b) }) }

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::algebra::command::{Fail, answer, by_equation, closed, number};
 use crate::expr::*;
 use crate::function::{Fun, with_doubt};
 use crate::json::{Json, ObjW};
@@ -139,6 +140,38 @@ impl Scope for Doc {
     fn digits(&self) -> usize {
         self.digits
     }
+    fn var_of(&self, id: Id) -> &str {
+        self.get(id).map_or("x", Node::var)
+    }
+    fn exact(&self, id: Id, left: &mut usize) -> Result<Expr, Fail> {
+        let n = self.get(id).ok_or(Fail::Undefined)?;
+        match (n.op, n.kind, n.args.first()) {
+            (Op::Free, Kind::Num, _) => Ok(Expr::Num(n.st[0])),
+            (Op::Free, Kind::Angle, _) => Ok(Expr::Deg(Box::new(Expr::Num(in_degrees(n.st[0]))))),
+            (Op::Expr, Kind::Function, Some(e)) => closed(e, &Within(self, n.var()), left),
+            (Op::Expr, Kind::Num | Kind::Angle | Kind::Bool, Some(e)) => closed(e, self, left),
+            (op, _, _) if op.is_algebra() => {
+                let a = answer(op, &n.args, self)?;
+                Ok(a.e)
+            }
+            (Op::Expr, Kind::Line | Kind::Conic, Some(e)) if let Some(f) = closed(e, self, left).ok().and_then(|e| by_equation(&e)) => Ok(f),
+            (_, Kind::Line | Kind::Conic, _) => {
+                let [a, b, c] = crate::study::numbers(self.value(id)).ok_or(Fail::Undefined)?.map(|v| Box::new(Expr::Near(v)));
+                let x = || Box::new(Expr::Var(0));
+                let square = Expr::Bin('*', a, Box::new(Expr::Bin('^', x(), Box::new(Expr::Num(2.0)))));
+                let line = Expr::Bin('+', Box::new(Expr::Bin('*', b, x())), c);
+                Ok(Expr::Bin('+', Box::new(square), Box::new(line)))
+            }
+            _ => number(self.value(id)),
+        }
+    }
+}
+
+/// An angle in degrees: a short number, if it means the same angle
+fn in_degrees(v: f64) -> f64 {
+    let d = v * 180.0 / PI;
+    let r = (d * 1e9).round() / 1e9;
+    if r * PI / 180.0 == v || (r - d).abs() < 1e-12 * d.abs() { r } else { d }
 }
 
 /// Everything needed to create an object except its name.
@@ -368,6 +401,7 @@ impl Doc {
                 None => Value::Undef,
             },
             Op::Locus => self.locus(n).unwrap_or(Value::Undef),
+            op if op.is_algebra() => same_kind(Expr::Cmd(op, n.kind, n.args.clone()).eval(self), n.kind),
             op => {
                 let a: Vec<Value> = n.args.iter().map(|e| e.eval(self)).collect();
                 match eval(op, &a, n.st) {
@@ -627,6 +661,8 @@ impl Doc {
             Kind::Vector => &["u", "v", "w"],
             Kind::Plane => &["p", "q", "r", "s"],
             Kind::Angle => &["α", "β", "γ", "δ", "ε", "ζ", "η", "θ", "ι", "κ", "λ", "μ", "ν", "ρ", "σ", "τ", "φ", "χ", "ψ", "ω"],
+            // A letter would have a meaning in the next formula.
+            Kind::Num if def.op.is_algebra() => &["result"],
             Kind::Num | Kind::Bool => &["a", "b", "c", "d", "k", "m", "n"],
             Kind::Polygon if def.op == Op::Face => &["face"],
             Kind::Polygon => &["poly"],
@@ -656,6 +692,7 @@ impl Doc {
             }
             Kind::Text => &["text"],
             Kind::Function => &["f", "g", "h", "p", "q", "r", "s"],
+            Kind::Formula => &["result"],
             _ => &["f", "g", "h", "i", "j", "l", "m", "n"],
         };
         let long = letters.len() == 1;
@@ -1091,10 +1128,7 @@ impl Doc {
             (Op::Free, Kind::Num) => show_num(n.st[0]),
             (Op::Free, Kind::Bool) => (n.st[0] != 0.0).to_string(),
             (Op::Free, Kind::Angle) => {
-                // Prefer a short number of degrees that means the same angle.
-                let d = n.st[0] * 180.0 / PI;
-                let r = (d * 1e9).round() / 1e9;
-                format!("{}°", show_num(if r * PI / 180.0 == n.st[0] || (r - d).abs() < 1e-12 * d.abs() { r } else { d }))
+                format!("{}°", show_num(in_degrees(n.st[0])))
             }
             (Op::Free, Kind::Text) => {
                 let mut s = String::from("\"");
@@ -1359,6 +1393,7 @@ fn same_kind(v: Value, k: Kind) -> Value {
         Value::Polygon(_) => matches!(k, Kind::Polygon | Kind::Curve),
         Value::Curve { .. } => k == Kind::Curve,
         Value::Function(_) => k == Kind::Function,
+        Value::Formula(_) => k == Kind::Formula,
         Value::Sphere { .. } => k == Kind::Sphere,
         Value::Solid(_) => k == Kind::Solid,
         Value::Text { .. } => k == Kind::Text,

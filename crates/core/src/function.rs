@@ -4,6 +4,7 @@
 use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 
+use crate::algebra::command::{Fail, answer};
 use crate::expr::{Error, Expr, Func, Scope, err};
 use crate::calculus::close_range;
 use crate::formula::{MAX, Op, Tape};
@@ -175,6 +176,7 @@ pub fn check(e: &Expr, s: &dyn Scope) -> Result<(), Error> {
         Expr::Fn(Func::X | Func::Y | Func::Z, _) | Expr::Tuple(_) if e.has_vars() => err("infunction", e.show(s)),
         Expr::Fn(_, v) => all(v),
         Expr::Cmd(ops::Op::If, _, v) => all(v),
+        Expr::Cmd(op, ..) if op.is_algebra() => Ok(()),
         Expr::Cmd(..) if e.has_vars() => err("infunction", e.show(s)),
         Expr::Letter(c) => err("unknown", &**c),
         _ => Ok(()),
@@ -405,6 +407,16 @@ impl Code<'_> {
                 }
                 self.ops.push(Op::If((v.len() / 2).min(255) as u8, v.len() % 2 == 1));
             }
+            Expr::Cmd(op, _, v) if op.is_algebra() && e.has_vars() => match answer(*op, v, self.s) {
+                Ok(a) => {
+                    doubt(a.sure);
+                    self.num(&a.e);
+                }
+                Err(why) => {
+                    doubt(why == Fail::Undefined);
+                    self.undef();
+                }
+            },
             Expr::Ref(i) if let Value::Function(f) = self.s.value(*i) => self.ops.extend_from_slice(&f.tape.ops),
             _ if e.has_vars() => self.undef(),
             _ => self.number(e.eval(self.s).number()),

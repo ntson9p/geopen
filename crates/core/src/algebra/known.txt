@@ -428,14 +428,14 @@ sin(ln(x))                      →  x·sin(ln(x))/2 − x·cos(ln(x))/2
 abs(x)                          →  x·|x|/2
 abs(x-1)                        →  |x − 1|(x − 1)/2
 x*abs(x)                        →  x²·|x|/3
-abs(x^2-1)                      →  ?
+abs(x^2-1)                      →  Hard
 sinh(x)                         →  cosh(x)
 cosh(x)^2                       →  x/2 + sinh(2x)/4
 tanh(x)                         →  ln(cosh(x))
-e^(-x^2)                        →  ?
-sin(x)/x                        →  ?
-e^x/x                           →  ?
-x^x                             →  ?
+e^(-x^2)                        →  Hard
+sin(x)/x                        →  Hard
+e^x/x                           →  Hard
+x^x                             →  Hard
 x^pi                            →  x^(π + 1)/(π + 1)
 (x+1/x)^2                       →  x³/3 + 2x − 1/x
 (x-1)*(x+2)                     →  x³/3 + x²/2 − 2x
@@ -508,7 +508,7 @@ sin(2x)*e^(sin(x)^2)            →  e^(sin²(x))
 2x+3==7                         →  x = 2
 x^2==2                          →  x = −√2 ∨ x = √2
 x^2-5x+6==0                     →  x = 2 ∨ x = 3
-x^2+x+1==0                      →  false
+x^2+x+1==0                      →  ∅
 x^2-x-1==0                      →  x = (1 − √5)/2 ∨ x = (1 + √5)/2
 x^3-x-1==0                      →  x ≈ 1.32
 x^3==8                          →  x = 2
@@ -518,10 +518,10 @@ x^3-3x+1==0                     →  x ≈ −1.88 ∨ x ≈ 0.35 ∨ x ≈ 1.53
 x^3+3x^2+3x-1==0                →  x = ∛2 − 1
 1/x==x                          →  x = −1 ∨ x = 1
 (x^2-1)/(x-1)==0                →  x = −1
-(x^2-1)/(x-1)==2                →  false
-(x^2-x)/(x^2-1)==1/2            →  false
+(x^2-1)/(x-1)==2                →  ∅
+(x^2-x)/(x^2-1)==1/2            →  ∅
 sqrt(x)==3                      →  x = 9
-sqrt(x)==-1                     →  false
+sqrt(x)==-1                     →  ∅
 sqrt(x+1)==x-1                  →  x = 3
 sqrt(2x+3)==x                   →  x = 3
 sqrt(x)+sqrt(x+5)==5            →  x = 4
@@ -546,31 +546,31 @@ ln(x+1)+ln(x-1)==ln(3)          →  x = 2
 log(2,x)+log(4,x)==3            →  x = 4
 log(2,x)==log(2,3x-4)           →  x = 2
 log(x)==2                       →  x = 100
-sin(x)==0                       →  x = kπ
-sin(x)==1/2                     →  x = π/6 + 2kπ ∨ x = 5π/6 + 2kπ
-sin(x)==1/3                     →  x = arcsin(1/3) + 2kπ ∨ x = π − arcsin(1/3) + 2kπ
-sin(x)==2                       →  false
-cos(x)==0                       →  x = π/2 + kπ
-cos(x)==1                       →  x = 2kπ
-cos(2x)==1/2                    →  x = −π/6 + kπ ∨ x = π/6 + kπ
-tan(x)==1                       →  x = π/4 + kπ
-tan(x)==sqrt(3)                 →  x = π/3 + kπ
-2sin(x)^2+sin(x)-1==0           →  x = −π/2 + 2kπ ∨ x = π/6 + 2kπ ∨ x = 5π/6 + 2kπ
-2cos(x)^2+3sin(x)-3==0          →  x = π/6 + 2kπ ∨ x = π/2 + 2kπ ∨ x = 5π/6 + 2kπ
-sin(x)+cos(x)==1                →  x = 2kπ ∨ x = π/2 + 2kπ
-sin(x)+cos(x)==0                →  x = −π/4 + kπ
-sqrt(3)*sin(x)+cos(x)==1        →  x = 2kπ ∨ x = 2π/3 + 2kπ
-sin(2x)==sin(x)                 →  x = −π/3 + 2kπ ∨ x = kπ ∨ x = π/3 + 2kπ
-sin(2x)==cos(x)                 →  x = π/6 + 2kπ ∨ x = π/2 + kπ ∨ x = 5π/6 + 2kπ
-cos(2x)==sin(x)                 →  x = −π/2 + 2kπ ∨ x = π/6 + 2kπ ∨ x = 5π/6 + 2kπ
-sin(x)==cos(x)                  →  x = π/4 + kπ
-sin(x)*cos(x)==1/4              →  x = π/12 + kπ ∨ x = 5π/12 + kπ
-sin(x)^2==3/4                   →  x = −π/3 + kπ ∨ x = π/3 + kπ
-cot(x)==1                       →  x = π/4 + kπ
-sin(3x)==sin(x)                 →  x = kπ ∨ x = π/4 + kπ/2
+sin(x)==0                       →  x = kπ, k ∈ ℤ
+sin(x)==1/2                     →  x = π/6 + 2kπ ∨ x = 5π/6 + 2kπ, k ∈ ℤ
+sin(x)==1/3                     →  x = arcsin(1/3) + 2kπ ∨ x = π − arcsin(1/3) + 2kπ, k ∈ ℤ
+sin(x)==2                       →  ∅
+cos(x)==0                       →  x = π/2 + kπ, k ∈ ℤ
+cos(x)==1                       →  x = 2kπ, k ∈ ℤ
+cos(2x)==1/2                    →  x = −π/6 + kπ ∨ x = π/6 + kπ, k ∈ ℤ
+tan(x)==1                       →  x = π/4 + kπ, k ∈ ℤ
+tan(x)==sqrt(3)                 →  x = π/3 + kπ, k ∈ ℤ
+2sin(x)^2+sin(x)-1==0           →  x = −π/2 + 2kπ ∨ x = π/6 + 2kπ ∨ x = 5π/6 + 2kπ, k ∈ ℤ
+2cos(x)^2+3sin(x)-3==0          →  x = π/6 + 2kπ ∨ x = π/2 + 2kπ ∨ x = 5π/6 + 2kπ, k ∈ ℤ
+sin(x)+cos(x)==1                →  x = 2kπ ∨ x = π/2 + 2kπ, k ∈ ℤ
+sin(x)+cos(x)==0                →  x = −π/4 + kπ, k ∈ ℤ
+sqrt(3)*sin(x)+cos(x)==1        →  x = 2kπ ∨ x = 2π/3 + 2kπ, k ∈ ℤ
+sin(2x)==sin(x)                 →  x = −π/3 + 2kπ ∨ x = kπ ∨ x = π/3 + 2kπ, k ∈ ℤ
+sin(2x)==cos(x)                 →  x = π/6 + 2kπ ∨ x = π/2 + kπ ∨ x = 5π/6 + 2kπ, k ∈ ℤ
+cos(2x)==sin(x)                 →  x = −π/2 + 2kπ ∨ x = π/6 + 2kπ ∨ x = 5π/6 + 2kπ, k ∈ ℤ
+sin(x)==cos(x)                  →  x = π/4 + kπ, k ∈ ℤ
+sin(x)*cos(x)==1/4              →  x = π/12 + kπ ∨ x = 5π/12 + kπ, k ∈ ℤ
+sin(x)^2==3/4                   →  x = −π/3 + kπ ∨ x = π/3 + kπ, k ∈ ℤ
+cot(x)==1                       →  x = π/4 + kπ, k ∈ ℤ
+sin(3x)==sin(x)                 →  x = kπ ∨ x = π/4 + kπ/2, k ∈ ℤ
 asin(x)==pi/6                   →  x = 1/2
 atan(x)==1                      →  x = tan(1)
-acos(x)==4                      →  false
+acos(x)==4                      →  ∅
 x==cos(x)                       →  x ≈ 0.74
 e^x==3x                         →  x ≈ 0.62 ∨ x ≈ 1.51
 x*sin(x)==1                     →  Range
@@ -578,18 +578,18 @@ x*e^x==0                        →  x = 0
 x*ln(x)==0                      →  x = 1
 x^x==1                          →  x = 1
 (x^2-2)*(e^x-3x)==0             →  x = −√2 ∨ x ≈ 0.62 ∨ x = √2 ∨ x ≈ 1.51
-x==x                            →  true
+x==x                            →  ℝ
 x/x==1                          →  x ≠ 0
 sqrt(x)^2==x                    →  x ≥ 0
-x==x+1                          →  false
-sin(x)^2+cos(x)^2==1            →  true
+x==x+1                          →  ∅
+sin(x)^2+cos(x)^2==1            →  ℝ
 x^2>4                           →  x < −2 ∨ x > 2
 x^2<=4                          →  −2 ≤ x ≤ 2
 x^2<4                           →  −2 < x < 2
 x^2-2x+1>0                      →  x ≠ 1
 x^2-2x+1<=0                     →  x = 1
-x^2+1>0                         →  true
-x^2+1<0                         →  false
+x^2+1>0                         →  ℝ
+x^2+1<0                         →  ∅
 (x-1)/(x+2)>=0                  →  x < −2 ∨ x ≥ 1
 1/x<1                           →  x < 0 ∨ x > 1
 sqrt(x+2)<x                     →  x > 2
@@ -600,10 +600,10 @@ abs(x)>x                        →  x < 0
 ln(x)<=1                        →  0 < x ≤ e
 ln(x-1)>0                       →  x > 2
 log(1/2,x)>2                    →  0 < x < 1/4
-sin(x)>1/2                      →  π/6 + 2kπ < x < 5π/6 + 2kπ
-sin(x)>=0                       →  2kπ ≤ x ≤ π + 2kπ
-cos(x)<1                        →  x ≠ 2kπ
-tan(x)>1                        →  π/4 + kπ < x < π/2 + kπ
+sin(x)>1/2                      →  π/6 + 2kπ < x < 5π/6 + 2kπ, k ∈ ℤ
+sin(x)>=0                       →  2kπ ≤ x ≤ π + 2kπ, k ∈ ℤ
+cos(x)<1                        →  x ≠ 2kπ, k ∈ ℤ
+tan(x)>1                        →  π/4 + kπ < x < π/2 + kπ, k ∈ ℤ
 x^3-x-1>0                       →  x > 1.32…
 x^3>=x                          →  −1 ≤ x ≤ 0 ∨ x ≥ 1
 x!=2                            →  x ≠ 2
@@ -618,23 +618,23 @@ sinh(x)==1                      →  x = ln(1 + √2)
 cosh(x)==2                      →  x = ln(2 − √3) ∨ x = ln(2 + √3)
 x^(2/3)==4                      →  x = 8
 x^3==-2                         →  x = −∛2
-sin(pi*x)==0                    →  x = k
-sin(2x+pi/3)==1/2               →  x = −π/12 + kπ ∨ x = π/4 + kπ
-sqrt(sin(x))==0                 →  x = kπ
-ln(sin(x))==0                   →  x = π/2 + 2kπ
-sin(x)/cos(x)==0                →  x = kπ
-1/sin(x)==1                     →  x = π/2 + 2kπ
-(1-cos(x))/sin(x)==0            →  false
-abs(sin(x))==1/2                →  x = −π/6 + kπ ∨ x = π/6 + kπ
+sin(pi*x)==0                    →  x = k, k ∈ ℤ
+sin(2x+pi/3)==1/2               →  x = −π/12 + kπ ∨ x = π/4 + kπ, k ∈ ℤ
+sqrt(sin(x))==0                 →  x = kπ, k ∈ ℤ
+ln(sin(x))==0                   →  x = π/2 + 2kπ, k ∈ ℤ
+sin(x)/cos(x)==0                →  x = kπ, k ∈ ℤ
+1/sin(x)==1                     →  x = π/2 + 2kπ, k ∈ ℤ
+(1-cos(x))/sin(x)==0            →  ∅
+abs(sin(x))==1/2                →  x = −π/6 + kπ ∨ x = π/6 + kπ, k ∈ ℤ
 abs(x)==x                       →  x ≥ 0
 abs(x-2)==2-x                   →  x ≤ 2
 abs(x)+abs(x-1)==1              →  0 ≤ x ≤ 1
 abs(x)+abs(x-1)>1               →  x < 0 ∨ x > 1
-cos(3x)==cos(x)                 →  x = kπ/2
-sin(x)+sin(2x)+sin(3x)==0       →  x = −2π/3 + 2kπ ∨ x = kπ/2 ∨ x = 2π/3 + 2kπ
-tan(x)^2==3                     →  x = −π/3 + kπ ∨ x = π/3 + kπ
-tan(2x)==tan(x)                 →  x = kπ
-sin(x)<cos(x)                   →  −3π/4 + 2kπ < x < π/4 + 2kπ
+cos(3x)==cos(x)                 →  x = kπ/2, k ∈ ℤ
+sin(x)+sin(2x)+sin(3x)==0       →  x = −2π/3 + 2kπ ∨ x = kπ/2 ∨ x = 2π/3 + 2kπ, k ∈ ℤ
+tan(x)^2==3                     →  x = −π/3 + kπ ∨ x = π/3 + kπ, k ∈ ℤ
+tan(2x)==tan(x)                 →  x = kπ, k ∈ ℤ
+sin(x)<cos(x)                   →  −3π/4 + 2kπ < x < π/4 + 2kπ, k ∈ ℤ
 sqrt(x-1)*(x-5)==0              →  x = 1 ∨ x = 5
 sqrt(4-x^2)>x                   →  −2 ≤ x < √2
 (x+1)^3==27                     →  x = 2
@@ -647,18 +647,284 @@ sqrt(x)<3                       →  0 ≤ x < 9
 5^(x^2-3x)==1/25                →  x = 1 ∨ x = 2
 log(3,x^2-1)==1                 →  x = −2 ∨ x = 2
 2^(x+1)+2^(x-1)==10             →  x = 2
-x^2==-4                         →  false
+x^2==-4                         →  ∅
 x*(x+1)*(x+2)==0                →  x = −2 ∨ x = −1 ∨ x = 0
-2sin(x)==sqrt(2)                →  x = π/4 + 2kπ ∨ x = 3π/4 + 2kπ
-cos(x)^2-sin(x)^2==0            →  x = π/4 + kπ/2
+2sin(x)==sqrt(2)                →  x = π/4 + 2kπ ∨ x = 3π/4 + 2kπ, k ∈ ℤ
+cos(x)^2-sin(x)^2==0            →  x = π/4 + kπ/2, k ∈ ℤ
 e^x>3x                          →  x < 0.62… ∨ x > 1.51…
 x>cos(x)                        →  x > 0.74…
 ln(x)<=x/2                      →  x > 0
-2^x!=x                          →  true
+2^x!=x                          →  ℝ
 sin(x)<x                        →  x > 0
-x^x>=x                          →  Hard
-tan(x)>=x                       →  Hard
+x^x>=x                          →  Range
+tan(x)>=x                       →  Range
 sqrt(x)+ln(x)>0                 →  x > 0.49…
 (x^2-2)*(e^x-3x)>0              →  x < −√2 ∨ 0.62… < x < √2 ∨ x > 1.51…
 (e^x-x-2)/(x-1)<=0              →  x ≤ −1.84… ∨ 1 < x ≤ 1.15…
-e^x!=x                          →  true
+e^x!=x                          →  ℝ
+
+## system
+x+y==3 & x-y==1                 →  x = 2 ∧ y = 1
+2x+3y==7 & 4x-y==0              →  x = 1/2 ∧ y = 2
+x+y==1 & x+y==2                 →  ∅
+x+y==1 & 2x+2y==2               →  y = 1 − x
+x+y+z==6 & x-y==0 & y+z==4      →  x = 2 ∧ y = 2 ∧ z = 2
+x+2y-z==1 & 2x-y+z==3 & 3x+y==4  →  y = 4 − 3x ∧ z = 7 − 5x
+x+y==a & x-y==b                 →  x = (a + b)/2 ∧ y = (a − b)/2
+a*x+y==1 & x+y==2               →  x = −1/(a − 1) ∧ y = (2a − 1)/(a − 1), a ≠ 1
+x^2+y^2==25 & y==x+1            →  x = −4 ∧ y = −3 ∨ x = 3 ∧ y = 4
+x^2+y^2==25 & x*y==12           →  x = −4 ∧ y = −3 ∨ x = −3 ∧ y = −4 ∨ x = 3 ∧ y = 4 ∨ x = 4 ∧ y = 3
+x^2+y^2==1 & x+y==2             →  ∅
+x^2+y^2==4 & (x-1)^2+y^2==4     →  x = 1/2 ∧ y = −√15/2 ∨ x = 1/2 ∧ y = √15/2
+x^2+y==3 & x+y^2==5             →  x ≈ −2.39 ∧ y ≈ −2.72 ∨ x ≈ −0.77 ∧ y ≈ 2.4 ∨ x = 1 ∧ y = 2 ∨ x ≈ 2.16 ∧ y ≈ −1.68
+x^2-y^2==5 & x+y==5             →  x = 3 ∧ y = 2
+x*y==0 & x+y==1                 →  x = 0 ∧ y = 1 ∨ x = 1 ∧ y = 0
+x*y==1 & x^2+y^2==2             →  x = −1 ∧ y = −1 ∨ x = 1 ∧ y = 1
+x*y+x+y==5 & x^2+y^2==5         →  x = 1 ∧ y = 2 ∨ x = 2 ∧ y = 1
+x^2+x*y==6 & y^2+x*y==3         →  x = −2 ∧ y = −1 ∨ x = 2 ∧ y = 1
+x^3+y^3==9 & x+y==3             →  x = 1 ∧ y = 2 ∨ x = 2 ∧ y = 1
+1/x+1/y==3/4 & x+y==6           →  x = 2 ∧ y = 4 ∨ x = 4 ∧ y = 2
+sqrt(x)+sqrt(y)==5 & x+y==13    →  x = 4 ∧ y = 9 ∨ x = 9 ∧ y = 4
+2^x+2^y==12 & x+y==5            →  x = 2 ∧ y = 3 ∨ x = 3 ∧ y = 2
+2^x*3^y==12 & 2^y*3^x==18       →  x = 2 ∧ y = 1
+log(2,x)+log(2,y)==3 & x+y==6   →  x = 2 ∧ y = 4 ∨ x = 4 ∧ y = 2
+x/y==2 & x+y==6                 →  x = 4 ∧ y = 2
+x/y==2 & y==0                   →  ∅
+x^2==4 & y^2==9                 →  x = −2 ∧ y = −3 ∨ x = −2 ∧ y = 3 ∨ x = 2 ∧ y = −3 ∨ x = 2 ∧ y = 3
+x*y==6 & y*z==12 & x*z==8       →  x = −2 ∧ y = −3 ∧ z = −4 ∨ x = 2 ∧ y = 3 ∧ z = 4
+x+y+z==6 & x*y+y*z+z*x==11 & x*y*z==6  →  x = 1 ∧ y = 2 ∧ z = 3 ∨ x = 1 ∧ y = 3 ∧ z = 2 ∨ x = 2 ∧ y = 1 ∧ z = 3 ∨ x = 2 ∧ y = 3 ∧ z = 1 ∨ x = 3 ∧ y = 1 ∧ z = 2 ∨ x = 3 ∧ y = 2 ∧ z = 1
+x^2+y^2+z^2==1 & x==y & y==z    →  x = −√3/3 ∧ y = −√3/3 ∧ z = −√3/3 ∨ x = √3/3 ∧ y = √3/3 ∧ z = √3/3
+x+y==3                          →  y = 3 − x
+x^2+y^2==0                      →  x = 0 ∧ y = 0
+x^2==y & y^2==x                 →  x = 0 ∧ y = 0 ∨ x = 1 ∧ y = 1
+x^2+y^2==2 & x^2-y^2==0         →  x = −1 ∧ y = −1 ∨ x = −1 ∧ y = 1 ∨ x = 1 ∧ y = −1 ∨ x = 1 ∧ y = 1
+y==x^2 & y==2x-1                →  x = 1 ∧ y = 1
+y==x^3-x & y==x                 →  x = −√2 ∧ y = −√2 ∨ x = 0 ∧ y = 0 ∨ x = √2 ∧ y = √2
+abs(x)+y==3 & x-y==1            →  x = 2 ∧ y = 1
+sin(x)+y==1 & y==1              →  Hard
+x+y==2 & x*y==5                 →  ∅
+x^2+y^2==9 & x+2y==3            →  x = −9/5 ∧ y = 12/5 ∨ x = 3 ∧ y = 0
+x^2+3x*y==10 & y==x-1           →  x = −5/4 ∧ y = −9/4 ∨ x = 2 ∧ y = 1
+x^2+y^2==25                     →  y = −√(25 − x²) ∨ y = √(25 − x²), −5 ≤ x ≤ 5
+x^2+y^2+1==0                    →  ∅
+x^2+4y^2==0 & x+z==1            →  x = 0 ∧ y = 0 ∧ z = 1
+x+y==3 & x*y==2 & x>y           →  x = 2 ∧ y = 1
+x+y==3 & x*y==2 & x>5           →  ∅
+a*x+b*y==1 & x-y==0             →  x = 1/(a + b) ∧ y = 1/(a + b), a + b ≠ 0
+x^2+y==1 & x+y^2==1             →  x = −(1 + √5)/2 ∧ y = −(1 + √5)/2 ∨ x = 0 ∧ y = 1 ∨ x = (√5 − 1)/2 ∧ y = (√5 − 1)/2 ∨ x = 1 ∧ y = 0
+x+y+z==0 & x-y+z==2 & x+y-z==4  →  x = 3 ∧ y = −1 ∧ z = −2
+x+y+z==1 & x+y+z==2 & x-y==0    →  ∅
+2x+y-z==3 & x-y+z==0 & 3x-2y+z==1  →  x = 1 ∧ y = 1 ∧ z = 0
+x/2+y/3==4 & x/4-y/6==0         →  x = 4 ∧ y = 6
+sqrt(2)*x+y==1 & x-sqrt(2)*y==0  →  x = √2/3 ∧ y = 1/3
+x-y==1 & x^2-y^2==5             →  x = 3 ∧ y = 2
+x^3-y^3==7 & x-y==1             →  x = −1 ∧ y = −2 ∨ x = 2 ∧ y = 1
+x^4+y^4==17 & x+y==3            →  x = 1 ∧ y = 2 ∨ x = 2 ∧ y = 1
+x^2-x*y+y^2==3 & x+2y==3        →  x = (6 − √57)/7 ∧ y = (15 + √57)/14 ∨ x = (6 + √57)/7 ∧ y = (15 − √57)/14
+(x-1)*(y-2)==0 & x+y==5         →  x = 1 ∧ y = 4 ∨ x = 3 ∧ y = 2
+e^x*e^y==e^3 & x-y==1           →  x = 2 ∧ y = 1
+3^x-2^y==1 & 3^x+2^y==17        →  x = 2 ∧ y = 3
+x^2+y^2==5 & x^2*y^2==4         →  x = −2 ∧ y = −1 ∨ x = −2 ∧ y = 1 ∨ x = −1 ∧ y = −2 ∨ x = −1 ∧ y = 2 ∨ x = 1 ∧ y = −2 ∨ x = 1 ∧ y = 2 ∨ x = 2 ∧ y = −1 ∨ x = 2 ∧ y = 1
+x+1/y==2 & y+1/x==2             →  x = 1 ∧ y = 1
+abs(x)+abs(y)==1 & x-y==0       →  x = −1/2 ∧ y = −1/2 ∨ x = 1/2 ∧ y = 1/2
+x-y==2 & x>=y & x*y==0          →  x = 0 ∧ y = −2 ∨ x = 2 ∧ y = 0
+x*y==12                         →  y = 12/x, x ≠ 0
+x^2-y^2==0                      →  y = −x ∨ y = x
+x^2+y^2==25 & z==x+y            →  y = −√(25 − x²) ∧ z = x − √(25 − x²) ∨ y = √(25 − x²) ∧ z = x + √(25 − x²), −5 ≤ x ≤ 5
+sqrt(x)-sqrt(y)==1 & sqrt(x)+sqrt(y)==5  →  x = 9 ∧ y = 4
+ln(x)+ln(y)==0 & ln(x)-ln(y)==2  →  x = e ∧ y = e⁻¹
+1/x+1/y==5 & 1/x-1/y==1         →  x = 1/3 ∧ y = 1/2
+2/(x+1)+3/(y-1)==2 & 1/(x+1)-1/(y-1)==1/6  →  x = 1 ∧ y = 4
+a*x*y==0 & x==1                 →  x = 1 ∧ y = 0, a ≠ 0
+x*y==a & x==y                   →  x = −√a ∧ y = −√a ∨ x = √a ∧ y = √a, a ≥ 0
+y^x==1/9 & x==2                 →  Hard
+(-2)^x==y & x==2                →  Hard
+a*x+b*y==c & x-y==0             →  x = c/(a + b) ∧ y = c/(a + b), a + b ≠ 0
+x+y==s & x*y==p                 →  x = (s − √(s² − 4p))/2 ∧ y = (s + √(s² − 4p))/2 ∨ x = (s + √(s² − 4p))/2 ∧ y = (s − √(s² − 4p))/2, s² ≥ 4p
+
+## command
+Solve(x^2 = 2)                  →  x = −√2 ∨ x = √2
+Solve(x^2 = 2, x)               →  x = −√2 ∨ x = √2
+Solve(x^2 - 2)                  →  x = −√2 ∨ x = √2
+Solve(t^2 = 4)                  →  t = −2 ∨ t = 2
+Solve(a x + b = 0)              →  x = −b/a, a ≠ 0
+Solve(a x + b = 0, a)           →  a = −b/x, x ≠ 0
+Solve(a x^2 + b x + c = 0)      →  x = −(b + √(b² − 4ac))/(2a) ∨ x = (√(b² − 4ac) − b)/(2a), a ≠ 0 ∧ 4ac ≤ b²
+Solve(a x^2 + b x + c = 0, x)   →  x = −(b + √(b² − 4ac))/(2a) ∨ x = (√(b² − 4ac) − b)/(2a), a ≠ 0 ∧ 4ac ≤ b²
+Solve(a + b = 3, a - b = 1)     →  a = 2 ∧ b = 1
+Solve(a + b = 3, a)             →  a = 3 − b
+Solve(a + b = 3)                →  Unknown
+Solve({x + y = 3, x - y = 1}, {x, y})  →  x = 2 ∧ y = 1
+Solve({x + y = 3, x - y = 1})   →  x = 2 ∧ y = 1
+Solve(x + y = 3 && x - y = 1)   →  x = 2 ∧ y = 1
+Solve(x^2 > 4)                  →  x < −2 ∨ x > 2
+Solve(x^2 > 4, x < 5)           →  x < −2 ∨ 2 < x < 5
+Solve(1 < x^2 < 9)              →  −3 < x < −1 ∨ 1 < x < 3
+Solve(!(x > 2))                 →  x ≤ 2
+Solve(!(x > 2 || x < 1))        →  1 ≤ x ≤ 2
+Solve(sin(x) = 1/2, 0 <= x <= 2pi)  →  x = π/6 ∨ x = 5π/6
+Solve(sin(x) = 1/2 && 0 <= x && x <= 2pi)  →  x = π/6 ∨ x = 5π/6
+Solve(cos(2x) = 1/2, 0 <= x < 2pi)  →  x = π/6 ∨ x = 5π/6 ∨ x = 7π/6 ∨ x = 11π/6
+Solve(x sin(x) = 1)             →  Range
+Solve(x sin(x) = 1, 0 < x < 10)  →  x ≈ 1.11 ∨ x ≈ 2.77 ∨ x ≈ 6.44 ∨ x ≈ 9.32
+Solve((-2)^x = 4)               →  Hard
+Solve(x^x = 1/4)                →  Hard
+Solve(x^x = 4)                  →  x = 2
+Solve(x^x = 27)                 →  x = 3
+Solve(x^a = 8, x)               →  x = 8^(1/a), x > 0 ∧ a ≠ 0
+Solve(K = P (1 + r)^n, r)       →  r = (K/P)^(1/n) − 1, 1 + r > 0 ∧ P ≠ 0 ∧ n ≠ 0 ∧ KP > 0
+Solve(K = P (1 + r)^n, n)       →  n = ln(K/P)/ln(r + 1), P ≠ 0 ∧ r > −1 ∧ r ≠ 0 ∧ KP > 0
+Solve(K = P (1 + r)^2, r)       →  r = −1 − √(KP)/P ∨ r = √(KP)/P − 1, P ≠ 0 ∧ KP ≥ 0
+Solve(sin(x) = a)               →  x = arcsin(a) + 2kπ ∨ x = π − arcsin(a) + 2kπ, −1 ≤ a ≤ 1, k ∈ ℤ
+Solve(sin(x) = 2a)              →  x = arcsin(2a) + 2kπ ∨ x = π − arcsin(2a) + 2kπ, −1/2 ≤ a ≤ 1/2, k ∈ ℤ
+Solve(cos(x) = a)               →  x = −arccos(a) + 2kπ ∨ x = arccos(a) + 2kπ, −1 ≤ a ≤ 1, k ∈ ℤ
+Solve(tan(x) = a)               →  x = arctan(a) + kπ, k ∈ ℤ
+Solve(sin(2x + b) = a, x)       →  x = (arcsin(a) − b)/2 + kπ ∨ x = (π − b − arcsin(a))/2 + kπ, −1 ≤ a ≤ 1, k ∈ ℤ
+Solve(sin(w x + b) = a, x)      →  x = (2π·k − b + arcsin(a))/w ∨ x = (2π·k − b − arcsin(a) + π)/w, w ≠ 0 ∧ −1 ≤ a ≤ 1, k ∈ ℤ
+Solve(a sin(x) = b, x)          →  x = arcsin(b/a) + 2kπ ∨ x = π − arcsin(b/a) + 2kπ, a ≠ 0 ∧ a² ≥ b², k ∈ ℤ
+Solve(sin(x + b) = 1/2, x)      →  x = π/6 − b + 2kπ ∨ x = 5π/6 − b + 2kπ, k ∈ ℤ
+Solve(cos(x + b) = 1, x)        →  x = −b + 2kπ, k ∈ ℤ
+Solve(cos(x)^2 = a)             →  x = −arccos(√a) + kπ ∨ x = arccos(√a) + kπ, 0 ≤ a ≤ 1, k ∈ ℤ
+Solve(sin(k x) = 0, x)          →  x = π·n/k, k ≠ 0, n ∈ ℤ
+Solve(m x^2 = k, x)             →  x = −√(k/m) ∨ x = √(k/m), m ≠ 0 ∧ km ≥ 0
+Solve(a x^3 = b, x)             →  x = ∛(b/a), a ≠ 0
+Solve(x^2 = 8a, x)              →  x = −2√(2a) ∨ x = 2√(2a), a ≥ 0
+Solve(x^2 = a/4, x)             →  x = −√a/2 ∨ x = √a/2, a ≥ 0
+Solve(3^(2x) = a)               →  x = log(3, a)/2, a > 0
+Solve(e^(2x) - a e^x = 0, x)    →  x = ln(a), a > 0
+Solve(log(x) = a)               →  x = 10^a
+Solve(sqrt(x - a) = b, x)       →  x = b² + a, b ≥ 0
+Solve(a/x + b = c, x)           →  x = a/(c − b), b ≠ c ∧ a ≠ 0
+Solve(P = U^2/R, U)             →  U = −√(PR) ∨ U = √(PR), PR ≥ 0 ∧ R ≠ 0
+Solve(P = I^2 R, I)             →  I = −√(P/R) ∨ I = √(P/R), R ≠ 0 ∧ PR ≥ 0
+Solve(v^2 = v0^2 + 2 a s, v)    →  v = −√(2as + v0²) ∨ v = √(2as + v0²), 2as + v0² ≥ 0
+Solve(a_1 + (n - 1) d = u, n)   →  n = −a_1/d + 1 + u/d, d ≠ 0
+Solve(S = n (a + b)/2, n)       →  n = 2S/(a + b), a + b ≠ 0
+Solve(a sin(x) + b cos(x) = 0, x)  →  x = −arctan(b/a) + kπ, a ≠ 0, k ∈ ℤ
+Solve(tan(2x) = a, x)           →  x = arctan(a)/2 + kπ/2, k ∈ ℤ
+Solve(sin(x)^2 = a)             →  x = −arcsin(√a) + kπ ∨ x = arcsin(√a) + kπ, 0 ≤ a ≤ 1, k ∈ ℤ
+Solve(sin(x)^2 = 1/4)           →  x = −π/6 + kπ ∨ x = π/6 + kπ, k ∈ ℤ
+Solve(sin(x + b)^2 = 1/4, x)    →  x = π/6 − b + 2kπ ∨ x = 5π/6 − b + 2kπ ∨ x = −b − π/6 + 2kπ ∨ x = −b − 5π/6 + 2kπ, k ∈ ℤ
+Solve(sin(x + b)^2 = 1, x)      →  x = π/2 − b + 2kπ ∨ x = −b − π/2 + 2kπ, k ∈ ℤ
+Solve(x^3 = 8a, x)              →  x = 2∛a
+Solve(x^6 = a, x)               →  x = −a^(1/6) ∨ x = a^(1/6), a ≥ 0
+Solve(a^(2x) - 3a^x + 2 = 0, x)  →  x = ln(2)/ln(a) ∨ x = 0, a > 0 ∧ a ≠ 1
+Solve(x1 + x2 = -b/a, x1)       →  x1 = −x2 − b/a, a ≠ 0
+Solve((x/2)^ln(5) = 0)          →  x = 0
+Solve(x^pi = 0)                 →  x = 0
+Solve(a x = 0, x)               →  x = 0, a ≠ 0
+Solve(a = 0, x)                 →  false, a ≠ 0
+Solve(a^x = -1)                 →  false, a > 0
+Solve(a^a = -1, x)              →  Hard
+Solve(P(x) = 2)                 →  Err(Error { key: "unknown", detail: "P" })
+Solve(f(x + 1) = 2)             →  Err(Error { key: "unknown", detail: "f" })
+Solve(P(x + 1) = 2, x)          →  x = 2/P − 1, P ≠ 0
+Solve(sqrt(x) = a)              →  x = a², a ≥ 0
+Solve(|x| = a)                  →  x = −a ∨ x = a, a ≥ 0
+Solve(|x - a| = b, x)           →  x = a − b ∨ x = a + b, b ≥ 0
+Solve(ln(x) = a)                →  x = e^a
+Solve(a^2 + b^2 = c^2, c)       →  c = −√(a² + b²) ∨ c = √(a² + b²)
+Solve(1/R = 1/a + 1/b, R)       →  R = ab/(a + b), a + b ≠ 0 ∧ a ≠ 0 ∧ b ≠ 0
+Solve(V = 4/3 pi r^3, r)        →  r = ∛(3V/(4π))
+Solve(T = 2 pi sqrt(l/g), l)    →  l = T²g/(4π²), g ≠ 0 ∧ T ≥ 0
+Solve(y = (a x + b)/(c x + d), x)  →  x = (b − dy)/(cy − a), cy ≠ a ∧ ad ≠ bc
+Solve(x^4 - 2 a x^2 + 1 = 0, x)  →  x = −√(a + √(a² − 1)) ∨ x = √(a + √(a² − 1)) ∨ x = −√(a − √(a² − 1)) ∨ x = √(a − √(a² − 1)), a ≥ 1
+Solve(a x > b, x)               →  Hard
+Solve(x^2 > a, x)               →  Hard
+Solve(m x^2 - 2x + 1 = 0, m)    →  m = 2/x − 1/x², x ≠ 0
+Solve(x sin(x) > 1, 0 < x < 10)  →  1.11… < x < 2.77… ∨ 6.44… < x < 9.32…
+Solve(x sin(x) >= 0, -4 <= x <= 4)  →  −π ≤ x ≤ π
+Solve(x sin(x) = 0, 0 <= x <= 10)  →  x = 0 ∨ x = π ∨ x = 2π ∨ x = 3π
+Solve(sin(x) > 1/2, 0 <= x <= 2pi)  →  π/6 < x < 5π/6
+Solve(tan(x) = 2, -pi < x < pi)  →  x = arctan(2) − π ∨ x = arctan(2)
+Solve(sin(x) = 0, x > 0)        →  Range
+Solve(sin(x) = 1/2, cos(x) > 0)  →  x = π/6 + 2kπ, k ∈ ℤ
+Solve(2sin(x)^2 - 3sin(x) + 1 = 0, 0 <= x <= 2pi)  →  x = π/6 ∨ x = π/2 ∨ x = 5π/6
+Solve(sin(x) = cos(x) || x = 1, 0 <= x <= 5)  →  x = π/4 ∨ x = 1 ∨ x = 5π/4
+Solve(e^x = 3x, x < 1)          →  x ≈ 0.62
+Solve(sin(x) = x/10, 0 <= x <= 10)  →  x = 0 ∨ x ≈ 2.85 ∨ x ≈ 7.07 ∨ x ≈ 8.42
+Solve(sin(x) + sin(sqrt(2) x) = 1, 0 <= x <= 10)  →  x ≈ 0.44 ∨ x ≈ 2.12
+Solve(sin(1/x) = 0, 0.1 <= x <= 1)  →  x ≈ 0.11 ∨ x ≈ 0.16 ∨ x ≈ 0.32
+Solve(sin(1/x) = 0, 0 <= x <= 1)  →  Hard
+Solve(sin(x°) = 1/2)            →  x = 30 + 360k ∨ x = 150 + 360k, k ∈ ℤ
+Solve(tan(x°) = 1, 0 <= x < 360)  →  x = 45 ∨ x = 225
+Solve(If(x < 0, -x, x^2) = 4)   →  x = −4 ∨ x = 2
+Solve(If(x < 1, x + 1, x^2 - 2) > 1)  →  0 < x < 1 ∨ x > √3
+Solve(x = 3)                    →  x = 3
+Solve(1 = 2)                    →  ∅
+Solve(1 < 2)                    →  ℝ
+Solve(y = 2x + 1, x)            →  x = (y − 1)/2
+Solve(v = s/t, t)               →  t = s/v, v ≠ 0 ∧ s ≠ 0
+Solve(F = m a, a)               →  a = F/m, m ≠ 0
+Solve(E = m c^2, c)             →  c = −√(E/m) ∨ c = √(E/m), m ≠ 0 ∧ Em ≥ 0
+Solve(1/f = 1/g + 1/b, f)       →  f = bg/(b + g), b + g ≠ 0 ∧ g ≠ 0 ∧ b ≠ 0
+Solve(A = pi r^2, r)            →  r = −√(A/π) ∨ r = √(A/π), A ≥ 0
+Solve(V = 4/3 pi r^3, r)        →  r = ∛(3V/(4π))
+Solve(s = 1/2 g t^2, t)         →  t = −√(2s/g) ∨ t = √(2s/g), g ≠ 0 ∧ gs ≥ 0
+Solve(e^(k t) = 2, t)           →  t = ln(2)/k, k ≠ 0
+Solve(2^x = b)                  →  x = log(2, b), b > 0
+Solve(a^x = 8)                  →  x = ln(8)/ln(a), a > 0 ∧ a ≠ 1
+Solve(ln(x) = c)                →  x = e^c
+Solve(sin(x) = a)               →  x = arcsin(a) + 2kπ ∨ x = π − arcsin(a) + 2kπ, −1 ≤ a ≤ 1, k ∈ ℤ
+Solve(x^2 + p x + q = 0)        →  x = −(p + √(p² − 4q))/2 ∨ x = (√(p² − 4q) − p)/2, p² ≥ 4q
+Solve(x^3 - 3x + 1 = 0)         →  x ≈ −1.88 ∨ x ≈ 0.35 ∨ x ≈ 1.53
+Solve(x^5 - x - 1 = 0)          →  x ≈ 1.17
+Solve(e^x = 3x)                 →  x ≈ 0.62 ∨ x ≈ 1.51
+Solve(ln(x) = 2 - x)            →  x ≈ 1.56
+Solve(cos(x) = x)               →  x ≈ 0.74
+Solve(x^2 = 2^x)                →  x ≈ −0.77 ∨ x = 2 ∨ x = 4
+Simplify((a^2 - b^2)/(a - b))   →  a + b, a ≠ b
+Simplify(sqrt(a^2 b))           →  √(a²b)
+Simplify(a/b + b/a)             →  a/b + b/a
+Simplify(2a + 3b - a + b)       →  a + 4b
+Simplify(ab + ba)               →  2ab
+Simplify(x_1 + 2x_1)            →  3x_1
+Expand((a + b)^3)               →  a³ + 3a²b + 3ab² + b³
+Expand((x + a)(x - a))          →  x² − a²
+Expand((a + b + c)^2)           →  a² + 2ab + 2ac + b² + 2bc + c²
+Expand((x + h)^2 - x^2)         →  2hx + h²
+Factor(a^2 - 2ab + b^2)         →  (a − b)²
+Factor(x^2 + (a + b) x + a b)   →  (x + a)(x + b)
+Factor(a x + a y)               →  a(x + y)
+Factor(x^3 y - x y^3)           →  xy(x − y)(x + y)
+Factor(360)                     →  2³·3²·5
+Factor(x^4 - 1)                 →  (x − 1)(x + 1)(x² + 1)
+Derivative(x^3)                 →  3x²
+Derivative(x^3, 2)              →  6x
+Derivative(x^3, x)              →  3x²
+Derivative(x^3, x, 2)           →  6x
+Derivative(5t^2)                →  10t
+Derivative(5t^2, t)             →  10t
+Derivative(a x^2 + b x + c)     →  2ax + b
+Derivative(a x^2 + b x + c, a)  →  x²
+Derivative(a t^2 + b t)         →  Unknown
+Derivative(x^2 y^3, y)          →  3x²y²
+Derivative(x^n)                 →  nx^(n − 1), x > 0
+Derivative(sin(a x + b))        →  a·cos(ax + b)
+Derivative(e^x, 10)             →  e^x
+Derivative(sin(x), 21)          →  cos(x)
+Derivative(1/x, 8)              →  40320/x⁹
+Derivative(ln(x), 7)            →  720/x⁷, x > 0
+Derivative(x^2, 0)              →  x²
+Derivative(x^2, 1.5)            →  ?
+Derivative(3)                   →  0
+Derivative(sqrt(2) x)           →  √2
+Integral(x^2)                   →  x³/3
+Integral(a x^2 + b x + c)       →  ax³/3 + bx²/2 + cx
+Integral(x^n)                   →  x^(n + 1)/(n + 1), n ≠ −1
+Integral(t^2)                   →  t³/3
+Integral(x y^2, y)              →  xy³/3
+Integral(sin(a x))              →  −cos(ax)/a, a ≠ 0
+Integral(e^(k t), t)            →  e^(kt)/k, k ≠ 0
+Integral(1/(x^2 + a^2))         →  arctan(x/a)/a, a ≠ 0
+Integral(a^x)                   →  a^x/ln(a), a > 0 ∧ a ≠ 1
+Simplify(Derivative(x^2/(x + 1)))  →  x(x + 2)/(x + 1)²
+Factor(Derivative(a x^3 - a x))  →  a(3x² − 1)
+Expand(Integral((x + 1)^2))     →  x³/3 + x² + x + 1/3
+Simplify(If(x < 0, x^2/x, 2x + x))  →  {(x, x ≠ 0), x < 0; 3x}
+Expand(1 + If(x < 0, x, (x + 1)^2))  →  {x + 1, x < 0; x² + 2x + 2}
+Simplify(sin(30°))              →  1/2
+Simplify(1/0)                   →  ?
+Simplify(1.5 + 1/3)             →  11/6
+Simplify(sqrt(x - 100)^2)       →  x − 100, x ≥ 100
+Simplify(ln(e^x - 1000))        →  ln(e^x − 1000)

@@ -19,7 +19,7 @@ pub fn vanishes(u: &Frac) -> bool {
         _ => false,
     };
     if u.n.kernels().iter().all(plain) {
-        return false;
+        return is_zero_of(&u.n).unwrap_or(false);
     }
     // Numbers that are surely not 0 need no other form.
     if u.is_fixed() && u.interval().is_some_and(|i| i.sign() != 0) {
@@ -30,6 +30,13 @@ pub fn vanishes(u: &Frac) -> bool {
         Some(d.is_zero() || pythagoras(&d, Func::Cos)?.is_zero())
     };
     same().unwrap_or(false)
+}
+/// Is it a polynomial in a zero of another one, which divides it?
+fn is_zero_of(s: &Sum) -> Option<bool> {
+    let (k, p, _, 1) = s.in_one()? else { return None };
+    let Kernel::Zero(f, ..) = &*kernel(k) else { return None };
+    use super::poly::{div_exact, primitive};
+    Some(f.len() > 1 && div_exact(&primitive(&p), &primitive(f)).is_some())
 }
 /// Are both the same wherever they have a value?
 pub fn same(a: &Frac, b: &Frac) -> bool {

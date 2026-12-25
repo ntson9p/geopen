@@ -758,6 +758,24 @@ fn invert(k: K, c: &Frac, v: K, depth: u32) -> Option<Vec<One>> {
     };
     let one = Frac::int(1);
     match &*kernel(k) {
+        Kernel::Exp(u) if sign == 0 => match super::write::under_log(u) {
+            // x to the power of π is 0 at 0.
+            Some((_, b, w)) if depends(&b, v) => {
+                let mut out = vec![];
+                for z in solve(&b, c)? {
+                    if z.step.as_ref().is_some_and(|t| !repeats(&w, v, t)) {
+                        return None;
+                    }
+                    match put(&w, v, &z.at) {
+                        Ok(w) if sign_of(&w)? > 0 => add(&mut out, z)?,
+                        Err(false) => return None,
+                        _ => {}
+                    }
+                }
+                Some(out)
+            }
+            _ => Some(vec![]),
+        },
         Kernel::Exp(u) => if sign > 0 { solve(u, &ln(c)?) } else { Some(vec![]) },
         Kernel::Root(n, s) => if sign < 0 && n % 2 == 0 { Some(vec![]) } else { solve(&Frac::sum(s.clone()), &c.pow(*n as i32)?) },
         Kernel::Abs(s) => {
@@ -1079,6 +1097,32 @@ impl Set {
             return Some(());
         }
         None
+    }
+    /// The first and the last place, if nothing outside of them belongs to it
+    pub fn ends(&self) -> Option<(Frac, Frac)> {
+        let whole = self.step.is_some() || *self.open.first()? || *self.open.last()?;
+        if whole { None } else { Some((self.at.first()?.clone(), self.at.last()?.clone())) }
+    }
+    /// Without steps, but only right between two places
+    pub fn unrolled(&self, from: &Frac, to: &Frac) -> Option<Set> {
+        let Some(step) = &self.step else { return Some(self.clone()) };
+        let (a, b, t) = (from.interval()?, to.interval()?, step.interval()?);
+        let (lo, hi) = (self.at.first()?.interval()?, self.at.last()?.interval()?);
+        let (first, last) = (((a.lo - hi.hi) / t.lo).floor() - 1.0, ((b.hi - lo.lo) / t.lo).ceil() + 1.0);
+        if last - first > 500.0 || (last - first) * self.at.len() as f64 > 500.0 {
+            return None;
+        }
+        let mut s = Set { at: vec![], on: vec![], open: vec![], step: None };
+        for n in first as i64..=last as i64 {
+            let by = step.scale(&Rat::int(n));
+            for p in &self.at {
+                s.at.push(p.add(&by)?);
+            }
+            s.on.extend(&self.on);
+            s.open.extend(&self.open);
+        }
+        s.open.push(self.open[0]);
+        Some(s)
     }
     /// The truth about a place between those of the set, seen from the number of places below it
     fn side(&self, i: usize) -> bool {

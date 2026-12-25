@@ -182,6 +182,8 @@ pub struct Writer<'a>(pub &'a [Cond]);
 
 /// A product of powers, also negative ones
 type Signed = Vec<(K, Power)>;
+/// A number, a product of powers, and powers of sums
+type Parts = (Rat, Signed, Vec<(Sum, i64)>);
 
 impl Writer<'_> {
     /// The root of a number or formula with a power: √u, ∛u², u^(3/4)
@@ -574,7 +576,7 @@ impl Writer<'_> {
         if u.is_zero() {
             return Some(Expr::Num(0.0));
         }
-        let split = |s: &Sum| -> Option<(Rat, Signed, Vec<(Sum, i64)>)> {
+        let split = |s: &Sum| -> Option<Parts> {
             let (mut c, f) = if deep && !s.is_fixed() {
                 factors(s)?
             } else {
@@ -693,7 +695,11 @@ impl Writer<'_> {
             c = c.neg();
             s.0 = s.0.neg();
         }
-        sums.sort_by(|a, b| b.1.signum().cmp(&a.1.signum()).then_with(|| cost(&self.sum(&a.0)).cmp(&cost(&self.sum(&b.0)))));
+        sums.sort_by(|a, b| b.1.signum().cmp(&a.1.signum()).then_with(|| cost(&self.sum(&a.0)).cmp(&cost(&self.sum(&b.0)))).then_with(|| {
+            // (x + a)(x + b)
+            let t = |s: &Sum| crate::show::formula(&self.sum(s), &super::check::Nobody).replace(['−', '-'], "");
+            t(&a.0).cmp(&t(&b.0))
+        }));
         Some(self.product(&c, &m, &sums))
     }
 }
@@ -713,10 +719,13 @@ fn put_in(n: &Int, sum: Expr, product: Expr) -> Expr {
 }
 /// The logarithm that stands in every term of an exponent, what is under it, and the rest
 pub fn under_log(u: &Frac) -> Option<(K, Frac, Frac)> {
-    let (k, v) = u.n.common().into_iter().find_map(|(k, e)| match &*kernel(k) {
-        Kernel::Fn(Func::Ln, v) if e == Power::ONE => Some((k, v[0].clone())),
+    let common = u.n.common();
+    let find = |fixed: bool| common.iter().find_map(|(k, e)| match &*kernel(*k) {
+        Kernel::Fn(Func::Ln, v) if *e == Power::ONE && v[0].is_fixed() == fixed => Some((*k, v[0].clone())),
         _ => None,
-    })?;
+    });
+    // ln(5)·ln(x) belongs to x to the power of ln(5).
+    let (k, v) = find(false).or_else(|| find(true))?;
     Some((k, v, Frac { n: u.n.div_exact(&Sum::kernel(k))?, d: u.d.clone() }))
 }
 /// The number under a logarithm that can be a base

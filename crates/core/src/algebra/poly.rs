@@ -646,7 +646,7 @@ mod tests {
             assert_eq!(ends(&[-2, 0, 1]).len(), 2);
             assert_eq!(ends(&[0, -1, 0, 1]).len(), 3);
             for (a, b) in ends(&[0, -1, 0, 1]) {
-                assert!(a == b || a < b);
+                assert!(a <= b);
             }
             // Two zeros that are close together: (1000x − 1)(1000x − 2)(x² − 2)
             let p = mul(&mul(&poly(&[-1, 1000]), &poly(&[-2, 1000])).unwrap(), &poly(&[-2, 0, 1])).unwrap();

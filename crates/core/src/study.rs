@@ -132,6 +132,21 @@ fn slope(l: &Line) -> Option<(F, F)> {
     Some((F::meant(m, 0.0), F::meant(l.p.y - m * l.p.x, l.p.y.abs() + (m * l.p.x).abs())))
 }
 
+/// The numbers a, b and c of a line or a parabola y = ax² + bx + c
+pub fn numbers(v: &Value) -> Option<[f64; 3]> {
+    match v {
+        Value::Line(l) if l.ext == Extent::Line => slope(l).map(|_| {
+            let m = l.d.y / l.d.x;
+            [0.0, m, l.p.y - m * l.p.x]
+        }),
+        Value::Conic(c) if function(v).is_some() => {
+            let k = c.u.y.signum() / (4.0 * c.a);
+            Some([k, -2.0 * k * c.c.x, k * c.c.x * c.c.x + c.c.y])
+        }
+        _ => None,
+    }
+}
+
 /// A graph, a line or a parabola as a function
 pub fn function(v: &Value) -> Option<Arc<Fun>> {
     let ops = match v {

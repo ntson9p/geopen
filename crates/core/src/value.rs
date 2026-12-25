@@ -417,6 +417,15 @@ pub enum Value {
     Function(Arc<Fun>),
     /// A number with the area it belongs to
     Area(Arc<Area>),
+    /// A formula with letters, or the solutions of an equation. It has no place in the figure.
+    Formula(Arc<Formula>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Formula {
+    pub e: crate::expr::Expr,
+    /// As it is written by hand
+    pub text: String,
 }
 
 /// The area between a graph and the x-axis or another graph, or bars
@@ -468,7 +477,7 @@ impl Value {
                 && c.arc.is_none_or(|(s, w)| s.is_finite() && w.is_finite())
         };
         match self {
-            Value::Undef | Value::Bool(_) | Value::Function(_) => true,
+            Value::Undef | Value::Bool(_) | Value::Function(_) | Value::Formula(_) => true,
             Value::Num(n) => n.v.is_finite() && n.at.is_none_or(V3::is_finite),
             Value::Area(a) => a.v.is_finite() && a.at.is_finite() && a.from.is_finite() && a.to.is_finite(),
             Value::Text { at, .. } => at.is_finite(),

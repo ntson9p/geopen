@@ -2,8 +2,10 @@
 
 use std::sync::Arc;
 
+use crate::algebra::check::letters;
+use crate::algebra::command::{Fail, answer, number};
 use crate::algebra::int::Rat;
-use crate::function::{Fun, check};
+use crate::function::{Fun, check, doubt};
 use crate::math::*;
 use crate::ops::{Kind, Op, Out, cmd_name, eval, find_cmd, out_kind, wants_index};
 use crate::value::*;
@@ -113,9 +115,17 @@ pub trait Scope {
     fn var(&self) -> &str {
         "x"
     }
+    /// The letter of the variable of another function
+    fn var_of(&self, _: Id) -> &str {
+        "x"
+    }
     /// Decimals of values
     fn digits(&self) -> usize {
         2
+    }
+    /// The object as a formula without other objects in it. `left` counts how much can still be written.
+    fn exact(&self, id: Id, _left: &mut usize) -> Result<Expr, Fail> {
+        number(self.value(id))
     }
 }
 
@@ -138,8 +148,14 @@ impl Scope for Within<'_> {
     fn var(&self) -> &str {
         self.1
     }
+    fn var_of(&self, id: Id) -> &str {
+        self.0.var_of(id)
+    }
     fn digits(&self) -> usize {
         self.0.digits()
+    }
+    fn exact(&self, id: Id, left: &mut usize) -> Result<Expr, Fail> {
+        self.0.exact(id, left)
     }
 }
 
@@ -211,6 +227,8 @@ impl Expr {
             Expr::Var(_) => true,
             Expr::Deg(a) | Expr::Neg(a) | Expr::Not(a) | Expr::Call(_, _, a) => a.has_vars(),
             Expr::Bin(_, a, b) => a.has_vars() || b.has_vars(),
+            // The solutions of an equation in x are no function of x.
+            Expr::Cmd(_, Kind::Formula, _) => false,
             Expr::Fn(_, v) | Expr::Tuple(v) | Expr::Cmd(_, _, v) => v.iter().any(Expr::has_vars),
             _ => false,
         }
@@ -224,6 +242,7 @@ impl Expr {
             Expr::Var(i) => *i > 0,
             Expr::Deg(a) | Expr::Neg(a) | Expr::Not(a) | Expr::Call(_, _, a) => a.has_other_vars(),
             Expr::Bin(_, a, b) => a.has_other_vars() || b.has_other_vars(),
+            Expr::Cmd(_, Kind::Formula, _) => false,
             Expr::Fn(_, v) | Expr::Tuple(v) | Expr::Cmd(_, _, v) => v.iter().any(Expr::has_other_vars),
             _ => false,
         }
@@ -275,22 +294,25 @@ impl Expr {
             Expr::Deg(_) => K::Angle,
             Expr::Bool(_) => K::Bool,
             Expr::Not(a) => match a.kind(s)? {
-                K::Bool => K::Bool,
+                k @ (K::Bool | K::Formula) => k,
                 k => return err("type", format!("! {}", k.name())),
             },
             Expr::Ref(i) => s.kind(*i),
             Expr::Lambda(_) => K::Function,
             Expr::Call(_, _, a) => match a.kind(s)? {
+                K::Formula => K::Formula,
                 k if nums(k) => K::Num,
                 k => return err("type", k.name()),
             },
             Expr::Neg(a) => match a.kind(s)? {
-                k if vecs(k) || nums(k) => k,
+                k if vecs(k) || nums(k) || k == K::Formula => k,
                 k => return err("type", k.name()),
             },
             Expr::Bin(op, a, b) => {
                 let (x, y) = (a.kind(s)?, b.kind(s)?);
                 match op {
+                    // What has a formula in it is one.
+                    _ if [(x, y), (y, x)].iter().any(|p| p.0 == K::Formula && (nums(p.1) || matches!(p.1, K::Formula | K::Bool))) => K::Formula,
                     '∧' | '∨' if x == K::Bool && y == K::Bool => K::Bool,
                     '<' | '>' | '≤' | '≥' | '≡' | '≠' if nums(x) && nums(y) => {
                         // `α > 30` instead of `α > 30°` would compare with 30 radians. In a function like
@@ -322,17 +344,20 @@ impl Expr {
                 }
             }
             Expr::Fn(f, v) => {
+                let mut formula = false;
                 for a in v {
                     let k = a.kind(s)?;
                     let ok = match f {
                         Func::X | Func::Y | Func::Z => vecs(k),
-                        _ => nums(k),
+                        _ => nums(k) || k == K::Formula,
                     };
                     if !ok {
                         return err("type", k.name());
                     }
+                    formula |= k == K::Formula;
                 }
                 match f {
+                    _ if formula => K::Formula,
                     Func::Asin | Func::Acos | Func::Atan => K::Angle,
                     _ => K::Num,
                 }
@@ -553,6 +578,11 @@ impl Expr {
                     None => 0.0,
                 };
                 Some(Value::Point(v3(num(&v[0])?, num(v.get(1)?)?, z)))
+            }
+            Expr::Cmd(op, k, v) if op.is_algebra() => {
+                let a = answer(*op, v, s).map_err(|f| doubt(f == Fail::Undefined)).ok()?;
+                doubt(a.sure);
+                if *k == Kind::Formula { a.value(*k, s) } else { a.e.calc(s, at) }
             }
             Expr::Cmd(op, _, v) => {
                 let a: Vec<Value> = v.iter().map(|e| e.calc(s, at).unwrap_or(Value::Undef)).collect();
@@ -909,7 +939,7 @@ fn lex(src: &str) -> Result<Vec<Tok>, Error> {
                     continue;
                 }
                 '|' | '√' | '∛' => ch,
-                '+' | '-' | '*' | '/' | '^' | '(' | ')' | ',' | ';' | '=' | ':' | '°' => ch,
+                '+' | '-' | '*' | '/' | '^' | '(' | ')' | '{' | '}' | ',' | ';' | '=' | ':' | '°' => ch,
                 '<' | '>' | '≤' | '≥' | '≠' | '∧' | '∨' | '!' => ch,
                 '¬' => '!',
                 _ => return err("syntax", ch),
@@ -993,6 +1023,9 @@ struct Parser<'a> {
     missing: Option<String>,
     /// In the conditions of `If(x = 1, 2, x)`, a single `=` compares.
     equal: bool,
+    /// Inside of a command for algebra, letters without a meaning stay letters. These do even if they have one:
+    /// the unknowns of an equation.
+    free: Option<Vec<String>>,
 }
 
 const HIGHEST: usize = 400;
@@ -1011,7 +1044,7 @@ fn parser<'a>(src: &str, s: &'a dyn Scope, var: Option<&str>) -> Result<Parser<'
     if src.len() > 100_000 {
         return err("syntax", "too long");
     }
-    Ok(Parser { t: lex(src)?, i: 0, s, depth: 0, high: 0, var: var.map(String::from), bars: 0, missing: None, equal: false })
+    Ok(Parser { t: lex(src)?, i: 0, s, depth: 0, high: 0, var: var.map(String::from), bars: 0, missing: None, equal: false, free: None })
 }
 
 /// The letter in a function or an equation that has no meaning yet: `a` in `f(x) = a x^2`.
@@ -1096,7 +1129,7 @@ impl Parser<'_> {
         }
         if self.eat('=') {
             let r = self.expr()?;
-            if e == Expr::Var(1) && r.only_x() && number(self.s, &r) && self.eat(',') {
+            if e == Expr::Var(1) && r.only_x() && is_number(self.s, &r) && self.eat(',') {
                 // `y = x^2, 0 <= x < 2`
                 let e = self.part(r)?;
                 self.end()?;
@@ -1105,7 +1138,7 @@ impl Parser<'_> {
             self.end()?;
             return if e.has_vars() || r.has_vars() { Ok((name, Stmt::Equation(e, r))) } else { err("equation", src) };
         }
-        if e.only_x() || self.var.is_some() && number(self.s, &e) {
+        if e.only_x() || self.var.is_some() && is_number(self.s, &e) {
             // `f(x) = x^2, 0 <= x < 3`
             if self.eat(',') {
                 e = self.part(e)?;
@@ -1115,7 +1148,15 @@ impl Parser<'_> {
                 Kind::Num | Kind::Angle => check(&e, self.s)?,
                 k => return err("type", k.name()),
             }
-            return Ok((name, Stmt::Function(self.var.clone().unwrap_or("x".into()), e)));
+            // With s(t) = 5t², `Derivative(s)` is a function of t as well.
+            let same = match &e {
+                Expr::Cmd(op, _, v) if op.is_algebra() => match v.first() {
+                    Some(Expr::Call(i, _, a)) if **a == Expr::Var(0) => self.s.var_of(*i),
+                    _ => "x",
+                },
+                _ => "x",
+            };
+            return Ok((name, Stmt::Function(self.var.clone().unwrap_or(same.into()), e)));
         }
         self.end()?;
         if e.has_vars() {
@@ -1357,7 +1398,7 @@ impl Parser<'_> {
     }
 
     fn is_num(&self, e: &Expr) -> bool {
-        number(self.s, e)
+        is_number(self.s, e)
     }
 
     /// Reads what follows the name of a built-in function: `(x)`, `^2(x)` or `2x`.
@@ -1407,7 +1448,7 @@ impl Parser<'_> {
             return None;
         }
         let var = |c: char| self.var.as_ref().map_or(('x'..='z').contains(&c), |v| v.chars().eq([c]));
-        let known = |c: char| var(c) || matches!(c, 'e' | 'π') || self.s.lookup(&c.to_string()).is_some_and(|i| matches!(self.s.kind(i), Kind::Num | Kind::Angle));
+        let known = |c: char| var(c) || matches!(c, 'e' | 'π') || self.loose() || self.s.lookup(&c.to_string()).is_some_and(|i| matches!(self.s.kind(i), Kind::Num | Kind::Angle));
         let one = |c: &[char]| c.iter().map(char::to_string).collect::<Vec<_>>();
         for k in 1..c.len() {
             let end: String = c[k..].iter().collect();
@@ -1418,7 +1459,7 @@ impl Parser<'_> {
                 return Some(v);
             }
         }
-        let fits = c.iter().any(|&c| var(c)) && (c.iter().all(|&c| known(c)) || c.len() == 2 && var(c[1]));
+        let fits = c.iter().any(|&c| var(c)) && (c.iter().all(|&c| known(c)) || c.len() == 2 && var(c[1])) || self.loose() && c.len() <= if call { 2 } else { 4 };
         fits.then(|| one(&c))
     }
 
@@ -1430,7 +1471,7 @@ impl Parser<'_> {
         let letters = rest.trim_start_matches(|c: char| c.is_ascii_digit());
         let digits = &rest[..rest.len() - letters.len()];
         let var = |c: char| self.var.as_ref().map_or(c == 'x', |v| v.chars().eq([c]));
-        let known = |c: char| var(c) || matches!(c, 'e' | 'π') || self.s.lookup(&c.to_string()).is_some_and(|i| matches!(self.s.kind(i), Kind::Num | Kind::Angle));
+        let known = |c: char| var(c) || matches!(c, 'e' | 'π') || self.loose() && letters.chars().count() == 1 || self.s.lookup(&c.to_string()).is_some_and(|i| matches!(self.s.kind(i), Kind::Num | Kind::Angle));
         if call || letters.is_empty() || !letters.chars().all(known) || !digits.is_empty() && matches!(f, "log" | "lg") {
             return None;
         }
@@ -1443,6 +1484,9 @@ impl Parser<'_> {
         let call = self.peek() == &Tok::Sym('(');
         if self.var.as_deref() == Some(&n) && !(call && reserved_letter(&n)) {
             return Ok(Expr::Var(0));
+        }
+        if self.free.as_ref().is_some_and(|f| f.contains(&n)) {
+            return Ok(Expr::Letter(n.into()));
         }
         let object = self.s.lookup(&n);
         if let Some(f) = func_name(&n).filter(|_| call || object.is_none())
@@ -1466,6 +1510,15 @@ impl Parser<'_> {
             return Ok(e);
         }
         // Also when an object has the same name
+        if call
+            && let Some(op) = crate::ops::algebra(&n)
+        {
+            let parts = self.parts();
+            // `Integral(f, 0, 2)` is a number.
+            if op != Op::Antiderivative || parts.len() < 3 {
+                return self.algebra(&n, op, &parts);
+            }
+        }
         if call && crate::ops::is_cmd(&n) {
             self.i += 1;
             let equal = std::mem::replace(&mut self.equal, n.eq_ignore_ascii_case("if"));
@@ -1575,14 +1628,120 @@ impl Parser<'_> {
         }
         // `a(x - 1)` is a product, but `g(x)` rather a function that does not exist.
         let letter = n.split_once('_').map_or(&n[..], |(l, _)| l);
-        if letter.chars().count() == 1 && !reserved(&n) && !(call && "fghpquvFGHPQ".contains(letter)) {
+        // In `K = P (1 + r)^n`, P is a letter, but in `P(x)` and `f(x + 1)` it is not.
+        let short = matches!(self.t.get(self.i + 2), Some(Tok::Sym(')')));
+        let factor = !call || !"fghpquvFGHPQ".contains(letter) || self.loose() && !short && !"fgh".contains(letter);
+        // v0 is a letter as well as v_0.
+        let numbered = self.loose() && !call && letter.trim_end_matches(|c: char| c.is_ascii_digit()).chars().count() == 1;
+        if (letter.chars().count() == 1 || numbered) && !reserved(&n) && factor {
+            if self.loose() {
+                return Ok(Expr::Letter(n.into()));
+            }
             self.missing.get_or_insert(n.clone());
         }
         err("unknown", n)
     }
+
+    /// May a letter without a meaning stay a letter? In `f(x) = Expand(a (x + 1))`, a is a slider.
+    fn loose(&self) -> bool {
+        self.free.is_some() && self.var.is_none()
+    }
+    /// Where the arguments in the bracket that begins here start and end
+    fn parts(&self) -> Vec<(usize, usize)> {
+        let (mut depth, mut out, mut from) = (0, vec![], self.i + 1);
+        for (i, t) in self.t.iter().enumerate().skip(self.i) {
+            match *t {
+                Tok::Sym('(' | '{') => depth += 1,
+                Tok::Sym(c @ (',' | ';' | ')')) if depth == 1 => {
+                    out.push((from, i));
+                    from = i + 1;
+                    if c == ')' {
+                        break;
+                    }
+                }
+                Tok::Sym(')' | '}') => depth -= 1,
+                _ => {}
+            }
+        }
+        out
+    }
+    /// `Expand((a + b)^2)`, `Derivative(f, 2)`, `Solve(x + y = 3, x - y = 1)`
+    fn algebra(&mut self, n: &str, op: Op, parts: &[(usize, usize)]) -> Result<Expr, Error> {
+        // `Solve({x + y = 3, x - y = 1}, {x, y})`
+        let braces = |c: char| self.t[self.i..].iter().filter(|t| **t == Tok::Sym(c)).count();
+        if op == Op::Solve && braces('{') > 0 && braces('{') == braces('}') {
+            let i = self.i;
+            let mut k = 0;
+            self.t.retain(|t| {
+                k += 1;
+                k <= i || !matches!(t, Tok::Sym('{' | '}'))
+            });
+            return self.algebra(n, op, &self.parts());
+        }
+        // A name alone behind the first argument is an unknown, even if there is a number with this name.
+        let is_num = |i: Id| matches!(self.s.kind(i), Kind::Num | Kind::Angle);
+        let mut names = self.free.clone().unwrap_or_default();
+        for &(a, b) in parts.iter().skip(1) {
+            if let [Tok::Name(n)] = &self.t[a..b]
+                && !reserved(n)
+                && func_name(n).is_none()
+                && self.s.lookup(n).is_none_or(is_num)
+            {
+                names.push(n.clone());
+            }
+        }
+        let start = (self.t.clone(), self.i);
+        let mut v = self.with_free(op, names)?;
+        if let (Op::Derivative, [f, k @ Expr::Letter(c), ..]) = (op, &v[..])
+            && self.s.lookup(c).is_some()
+            && !letters(f).contains(k)
+        {
+            // `Derivative(f, n)` with a number n
+            (self.t, self.i) = start;
+            v = self.with_free(op, self.free.clone().unwrap_or_default())?;
+        }
+        // The formula of a line or a parabola
+        for e in &mut v {
+            if let Expr::Ref(i) = e
+                && matches!(self.s.kind(*i), Kind::Line | Kind::Conic)
+            {
+                *e = Expr::Call(*i, 0, Box::new(Expr::Var(0)));
+            }
+        }
+        let k = v.iter().map(|e| e.kind(self.s)).collect::<Result<Vec<_>, _>>()?;
+        let formula = |k: Kind| matches!(k, Kind::Num | Kind::Angle | Kind::Formula);
+        let unknown = |e: &Expr| matches!(e, Expr::Var(_) | Expr::Letter(_));
+        let fixed = |i: usize| self.is_num(&v[i]) && letters(&v[i]).is_empty();
+        let fits = !v.is_empty() && match op {
+            Op::Derivative => formula(k[0]) && match v.len() {
+                1 => true,
+                2 => unknown(&v[1]) || fixed(1),
+                n => n == 3 && unknown(&v[1]) && fixed(2),
+            },
+            Op::Antiderivative => formula(k[0]) && v.iter().skip(1).all(unknown),
+            Op::Solve => k.iter().all(|&k| formula(k) || k == Kind::Bool),
+            _ => v.len() == 1 && formula(k[0]),
+        };
+        if !fits {
+            let k: Vec<_> = k.iter().map(|k| k.name()).collect();
+            return err("arguments", format!("{n}({})", k.join(", ")));
+        }
+        let x = |e: &Expr| letters(e).iter().all(|l| *l == Expr::Var(0));
+        let plain = op != Op::Solve && k.iter().all(|&k| k != Kind::Formula) && v.iter().all(x);
+        self.grow(0)?;
+        Ok(Expr::Cmd(op, if plain { Kind::Num } else { Kind::Formula }, v))
+    }
+    fn with_free(&mut self, op: Op, names: Vec<String>) -> Result<Vec<Expr>, Error> {
+        self.i += 1;
+        let equal = std::mem::replace(&mut self.equal, op == Op::Solve);
+        let free = self.free.replace(names);
+        let v = self.args();
+        (self.equal, self.free) = (equal, free);
+        v
+    }
 }
 
-fn number(s: &dyn Scope, e: &Expr) -> bool {
+fn is_number(s: &dyn Scope, e: &Expr) -> bool {
     matches!(e.kind(s), Ok(Kind::Num | Kind::Angle))
 }
 

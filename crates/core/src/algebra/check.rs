@@ -100,6 +100,12 @@ pub fn primitive(a: &Expr, b: &Expr, x: &Expr) -> Verdict {
     look(a, 1, b, x, &[], true)
 }
 fn look(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool) -> Verdict {
+    match look_at(a, d, b, x, at, more, false) {
+        Verdict::Unknown => look_at(a, d, b, x, at, more, true),
+        v => v,
+    }
+}
+fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool) -> Verdict {
     let mut names = letters(a);
     for l in letters(b) {
         if !names.contains(&l) {
@@ -133,6 +139,10 @@ fn look(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool) -> Verdict {
         places.extend([(1, 2), (-1, 2), (1, 3), (7, 5), (-9, 4), (101, 100), (999, 1000), (1, 1000), (-1, 1000)].map(|(n, d)| Point::frac(Q::frac(n, d))));
         places.extend([0.5, 1.0, -0.5, 1.5, 0.25].map(|t| Point::meant(t * std::f64::consts::PI)));
         places.extend((0..12).map(|_| Point::frac(c.fraction())));
+        if wide {
+            // √(x − 100) has values only far away, and √(0.001 − x²) only close to 0.
+            places.extend((-6i32..=6).flat_map(|k| [3, -3, 7, -7].map(|n| Point::frac(if k < 0 { Q::frac(n, 2 * 10i128.pow(-k as u32)) } else { Q::frac(n * 10i128.pow(k as u32), 2) }))));
+        }
         if r == 0 {
             for i in at {
                 let q = Q::within(*i);
@@ -175,7 +185,7 @@ fn look(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool) -> Verdict {
     if gap {
         return Verdict::Gap;
     }
-    if good >= 5 || good + bare >= 25 && good > 0 { Verdict::Same } else { Verdict::Unknown }
+    if good >= if wide { 3 } else { 5 } || good + bare >= 25 && good > 0 { Verdict::Same } else { Verdict::Unknown }
 }
 
 /// The formula with something else in the place of a letter

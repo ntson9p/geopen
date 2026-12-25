@@ -241,6 +241,7 @@ impl Int {
             return Int::wide(i128::from(*a) * i128::from(*b));
         }
         let ((n, a), (m, b)) = (self.parts(), o.parts());
+        super::burn(1 + a.len() * b.len() / 25);
         Int::make(n != m, mul_mag(&a, &b))
     }
     /// Quotient, rounded towards 0, and remainder with the sign of this number. `o` is not 0.
@@ -250,6 +251,7 @@ impl Int {
             return (Int::wide(a / b), Int::wide(a % b));
         }
         let ((n, a), (m, b)) = (self.parts(), o.parts());
+        super::burn(1 + (a.len().saturating_sub(b.len()) + 1) * b.len() / 25);
         let (q, r) = div_mag(&a, &b);
         (Int::make(n != m, q), Int::make(n, r))
     }

@@ -60,7 +60,7 @@ impl Proj for View2 {
 pub fn is_flat(v: &Value) -> bool {
     let z = |p: V3| p.z.abs() <= 1e-9 * (1.0 + p.mag());
     match v {
-        Value::Undef | Value::Bool(_) | Value::Plane(_) | Value::Sphere { .. } | Value::Solid(_) => false,
+        Value::Undef | Value::Bool(_) | Value::Formula(_) | Value::Plane(_) | Value::Sphere { .. } | Value::Solid(_) => false,
         Value::Num(n) => n.at.is_none_or(z),
         Value::Text { at, .. } => z(*at),
         Value::Function(_) | Value::Area(_) => true,
