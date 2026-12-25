@@ -425,6 +425,13 @@ fn run(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
     if op == Op::Solve {
         return solutions(v);
     }
+    match rewritten(op, v)? {
+        // A condition that never holds
+        Answer { e: Expr::Cmd(Op::If, _, p), .. } if p.len() == 2 && p[0] == Expr::Bool(false) => Err(Fail::Undefined),
+        a => Ok(a),
+    }
+}
+fn rewritten(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
     let f = lift(v.first().ok_or(Fail::Hard)?, &mut LONGEST.clone())?;
     let f = alone(|| Some(super::simplify::settled(&f))).ok_or(Fail::Hard)?.ok_or(Fail::Undefined)?;
     let nowhere = alone(|| {

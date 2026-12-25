@@ -1312,3 +1312,7 @@ Solve(a sin(x) = a sqrt(a), x)  →  x = arcsin(√a) + 2kπ ∧ 0 < a ≤ 1 ∨
 Solve(a b x^2 = a, x)           →  x = −√(1/b) ∨ x = √(1/b), a ≠ 0 ∧ b > 0
 Solve(tan(e^(a-x)) = tan(e^2), x)  →  x = a − ln(π·k + e²), k > −e²/π, k ∈ ℤ
 Solve(tan(a x^2) = tan(3), x)   →  x = −√((π·k + 3)/a) ∨ x = √((π·k + 3)/a), a ≠ 0 ∧ π·ak + 3a ≥ 0, k ∈ ℤ
+Factor(((x y - a y)/sqrt(a - 1))/cos(arccos(a)))  →  ?
+Derivative(arcsin(x^2+1))       →  ?
+Simplify(ln(-a^2) x)            →  ?
+Integral(sqrt(-x) + sqrt(x-1))  →  ?
