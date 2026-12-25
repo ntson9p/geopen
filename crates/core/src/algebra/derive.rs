@@ -98,24 +98,38 @@ pub fn derivative(e: &Expr, v: &Expr, n: u32) -> Option<Expr> {
         Expr::Letter(c) => number_of(Kernel::Letter((**c).into())),
         _ => return None,
     };
-    let e2 = pieces(e, &mut |e| {
-        let mut r = Reader::default();
-        let mut u = r.read(e)?;
-        for i in 0..n {
-            u = derive(&u, x)?;
-            if i + 1 < n && has_letter(&u.d, x) {
-                // Where |x| has no slope, there is no second derivative either.
-                r.nonzero(&Frac::sum(u.d.clone()))?;
-            }
+    parted(e, v, x, n)
+}
+/// The derivative of a formula without pieces
+fn smooth(e: &Expr, x: K, n: u32) -> Option<Expr> {
+    let mut r = Reader::default();
+    let mut u = r.read(e)?;
+    for i in 0..n {
+        u = derive(&u, x)?;
+        if i + 1 < n && has_letter(&u.d, x) {
+            // Where |x| has no slope, there is no second derivative either.
+            r.nonzero(&Frac::sum(u.d.clone()))?;
         }
-        // Where 1/ceil(x) ends, it has a value but no slope.
-        if n > 0 && r.conds.iter().any(|c| parts(c).iter().any(|k| has(*k, x) && !continuous(*k, x))) {
-            return None;
-        }
-        let e = forms(&u, &r.conds).into_iter().min_by_key(cost)?;
-        Some(only(missing(&e, &r.conds, (n > 0).then_some(x))?, e))
-    })?;
-    if n == 0 || !matches!(e, Expr::Cmd(Op::If, ..)) { Some(e2) } else { joined(e, &e2, v, x) }
+    }
+    // Where 1/ceil(x) ends, it has a value but no slope.
+    if n > 0 && r.conds.iter().any(|c| parts(c).iter().any(|k| has(*k, x) && !continuous(*k, x))) {
+        return None;
+    }
+    let e = forms(&u, &r.conds).into_iter().min_by_key(cost)?;
+    Some(only(missing(&e, &r.conds, (n > 0).then_some(x))?, e))
+}
+/// The same for a function in pieces
+fn parted(e: &Expr, v: &Expr, x: K, n: u32) -> Option<Expr> {
+    let Expr::Cmd(Op::If, k, p) = e else { return smooth(e, x, n) };
+    if n == 0 {
+        return pieces(e, &mut |e| smooth(e, x, 0));
+    }
+    // Pieces for a > 0 and for a < 0 do not meet anywhere along x.
+    if p[..p.len() / 2 * 2].iter().step_by(2).all(|c| !letters(c).contains(v)) {
+        let part = |(i, a): (usize, &Expr)| if i % 2 == 1 || i + 1 == p.len() { parted(a, v, x, n) } else { Some(a.clone()) };
+        return Some(Expr::Cmd(Op::If, *k, p.iter().enumerate().map(part).collect::<Option<_>>()?));
+    }
+    joined(e, v, x, n)
 }
 fn parts(c: &Cond) -> Vec<K> {
     match c {
@@ -127,42 +141,44 @@ fn has_letter(s: &Sum, v: K) -> bool {
     s.kernels().iter().any(|k| has(*k, v))
 }
 
-/// The pieces of a derivative. Where two pieces meet, there is a slope only if both have the same one, and no gap is
-/// between them. The engine is asked about these places.
-fn joined(e: &Expr, d: &Expr, v: &Expr, x: K) -> Option<Expr> {
-    let (Expr::Cmd(Op::If, _, old), Expr::Cmd(Op::If, k, new)) = (e, d) else { return None };
-    let conds: Vec<&Expr> = old[..old.len() / 2 * 2].iter().step_by(2).collect();
-    if conds.iter().all(|c| !letters(c).contains(v)) {
-        return Some(d.clone());
-    }
-    if letters(e).iter().any(|l| l != v) {
-        return None;
-    }
-    // Where each piece stands
-    let whole = Set { at: vec![], on: vec![], open: vec![true], step: None };
-    let (mut rest, mut parts) = (whole.clone(), vec![]);
-    for c in conds {
+/// Where each piece stands, also those inside of others
+pub fn places<'a>(e: &'a Expr, within: Set, x: K, out: &mut Vec<(Set, &'a Expr)>) -> Option<()> {
+    let Expr::Cmd(Op::If, _, v) = e else {
+        out.push((within, e));
+        return Some(());
+    };
+    let mut rest = within;
+    for p in v.chunks(2) {
+        let [c, a] = p else { return places(&p[0], rest, x, out) };
         // Where a condition has no value, like ln(x) > 1 for x < 0, its opposite has none either.
         let c = super::command::plain(c).ok()?;
         let (yes, no) = (truth(&c, x, None).ok()?, truth(&super::command::opposite(&c).ok()?, x, None).ok()?);
-        parts.push(yes.with(&rest, |a, b| a && b)?);
+        places(a, yes.with(&rest, |a, b| a && b)?, x, out)?;
         rest = rest.with(&no, |a, b| a && b)?;
     }
-    if old.len() % 2 == 1 {
-        parts.push(rest);
+    Some(())
+}
+/// The pieces of a derivative. Where two pieces meet, there is a slope only if both have the same one, and no gap is
+/// between them. The engine is asked about these places.
+fn joined(e: &Expr, v: &Expr, x: K, n: u32) -> Option<Expr> {
+    if letters(e).iter().any(|l| l != v) {
+        return None;
     }
-    if parts.iter().any(|s| s.step.is_some()) {
+    let mut old = vec![];
+    places(e, Set { at: vec![], on: vec![], open: vec![true], step: None }, x, &mut old)?;
+    let mut parts = old.into_iter().map(|(s, e)| Some((s, smooth(e, x, n)?))).collect::<Option<Vec<_>>>()?;
+    if parts.iter().any(|p| p.0.step.is_some()) {
         return None;
     }
     let mut edges: Vec<Frac> = vec![];
-    for p in parts.iter().flat_map(|s| &s.at) {
+    for p in parts.iter().flat_map(|s| &s.0.at) {
         if !edges.iter().any(|q| order(p, q) == Some(0)) {
             edges.push(p.clone());
         }
     }
     let fun = |e: &Expr| Fun::new(&with(e, v, &Expr::Var(0)), &Nobody);
     let f = fun(e);
-    let slopes: Vec<Fun> = (0..parts.len()).map(|i| fun(&new[(2 * i + 1).min(new.len() - 1)])).collect();
+    let slopes: Vec<Fun> = parts.iter().map(|p| fun(&p.1)).collect();
     let mut gaps = false;
     for p in &edges {
         let at = Point { i: p.interval()?, q: p.as_rat().map_or(Q::NONE, |r| r.q()) };
@@ -173,7 +189,7 @@ fn joined(e: &Expr, d: &Expr, v: &Expr, x: K) -> Option<Expr> {
         };
         let one = Set { at: vec![p.clone()], on: vec![true], open: vec![false, false], step: None };
         let slope = there(&f, 1)?;
-        for (s, d) in parts.iter_mut().zip(&slopes) {
+        for ((s, _), d) in parts.iter_mut().zip(&slopes) {
             if !s.has(p)? {
                 continue;
             }
@@ -189,13 +205,27 @@ fn joined(e: &Expr, d: &Expr, v: &Expr, x: K) -> Option<Expr> {
             }
         }
     }
-    if !gaps {
-        return Some(d.clone());
+    let Expr::Cmd(Op::If, k, v2) = e else { return None };
+    let nested = v2.iter().skip(1).any(|e| matches!(e, Expr::Cmd(Op::If, ..)));
+    if !gaps && !nested {
+        return pieces(e, &mut |e| smooth(e, x, n));
+    }
+    // The same formula once only
+    let mut list: Vec<(Set, Expr)> = vec![];
+    for (s, e) in parts.into_iter().filter(|p| !p.0.is_empty()) {
+        match list.iter_mut().find(|p| p.1 == e) {
+            Some(p) => p.0 = p.0.with(&s, |a, b| a || b)?,
+            None => list.push((s, e)),
+        }
     }
     let mut out = vec![];
-    for (i, s) in parts.iter().enumerate().filter(|p| !p.1.is_empty()) {
+    for (s, e) in list {
         out.push(s.write(v, None)?.unwrap_or(Expr::Bool(true)));
-        out.push(new[(2 * i + 1).min(new.len() - 1)].clone());
+        out.push(e);
     }
-    if out.is_empty() { None } else { Some(Expr::Cmd(Op::If, *k, out)) }
+    match &out[..] {
+        [] => None,
+        [Expr::Bool(true), e] => Some(e.clone()),
+        _ => Some(Expr::Cmd(Op::If, *k, out)),
+    }
 }

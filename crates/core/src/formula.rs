@@ -71,6 +71,14 @@ impl Op {
     /// A number that was calculated from others: the decimal or fraction it is meant to be, or all
     /// numbers that it can be because of rounding. `off` is the size of others that were added.
     pub fn meant(v: f64, off: f64) -> Op {
+        // One in fifteen lengths like √5 has only 15 digits as a number of the machine.
+        match Op::measured(v, off) {
+            Op::Con(_, q) if !q.known() && off == 0.0 && Q::typed(v, 15).is_some_and(|q| q.known()) => Op::num(v),
+            r => r,
+        }
+    }
+    /// The same for a length or another number that nobody has typed
+    pub fn measured(v: f64, off: f64) -> Op {
         let typed = |digits: usize| Q::typed(v, digits).is_some_and(|q| q.known());
         if off == 0.0 && typed(12) || v == v.round() && v.abs() < 1e9 {
             return Op::num(v);
@@ -82,13 +90,7 @@ impl Op {
             return Op::frac(q);
         }
         let q = Q::within(i);
-        if q.known() && q.d <= 10_000 && q.n.abs() <= 100_000_000 {
-            Op::frac(q)
-        } else if off == 0.0 && typed(15) {
-            Op::num(v)
-        } else {
-            Op::Con(i, Q::NONE)
-        }
+        if q.known() && q.d <= 10_000 && q.n.abs() <= 100_000_000 { Op::frac(q) } else { Op::Con(i, Q::NONE) }
     }
     /// A number of the machine, with all its digits
     pub fn at(v: f64) -> Op {

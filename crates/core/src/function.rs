@@ -357,7 +357,7 @@ impl Code<'_> {
         match e {
             Expr::Num(v) => self.ops.push(Op::num(*v)),
             Expr::Big(r) => self.ops.push(Op::Con(r.interval(), r.q())),
-            Expr::Near(v) => self.number(Some(*v)),
+            Expr::Near(v) => self.ops.push(Op::measured(*v, 0.0)),
             Expr::Deg(a) => {
                 self.num(a);
                 self.ops.push(Op::Con(PI_I.div(I::at(180.0)), Q::NONE));
@@ -425,7 +425,7 @@ impl Code<'_> {
                 }
                 self.ops.push(Op::If((v.len() / 2).min(255) as u8, v.len() % 2 == 1));
             }
-            Expr::Cmd(op, _, v) if op.is_algebra() && e.has_vars() => match answer(*op, v, self.s) {
+            Expr::Cmd(op, ops::Kind::Num, v) if op.is_algebra() => match answer(*op, v, self.s) {
                 Ok(a) => {
                     doubt(a.sure);
                     self.num(&a.e);
@@ -437,7 +437,11 @@ impl Code<'_> {
             },
             Expr::Ref(i) if let Value::Function(f) = self.s.value(*i) => self.ops.extend_from_slice(&f.tape.ops),
             _ if e.has_vars() => self.undef(),
-            _ => self.number(e.eval(self.s).number()),
+            Expr::Ref(i) if self.s.is_typed(*i) => self.number(e.eval(self.s).number()),
+            _ => match e.eval(self.s).number().filter(|v| v.is_finite()) {
+                Some(v) => self.ops.push(Op::measured(v, 0.0)),
+                None => self.undef(),
+            },
         }
     }
     fn power(&mut self, a: &Expr, b: &Expr) {

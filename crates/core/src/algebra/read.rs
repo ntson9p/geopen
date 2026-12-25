@@ -938,7 +938,7 @@ pub fn exact(v: f64) -> Option<Rat> {
 /// A number that was calculated or measured. If it is a short decimal, this is what is meant.
 pub fn number(v: f64) -> Option<Frac> {
     use crate::formula::Op;
-    match Op::meant(v, 0.0) {
+    match Op::measured(v, 0.0) {
         Op::Con(_, q) if q.known() => Some(Frac::rat(Rat::of(q)?)),
         _ if v.is_finite() && v != 0.0 => {
             let k = Frac::of(Kernel::Real(v.abs().to_bits()));

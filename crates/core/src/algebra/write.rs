@@ -4,6 +4,7 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
+use super::check::change;
 use super::form::*;
 use super::int::{Int, Rat};
 use super::read::{Cond, surely};
@@ -30,7 +31,7 @@ pub fn neg(e: Expr) -> Expr {
         e => Expr::Neg(bx(e)),
     }
 }
-fn sum_of(a: Expr, b: Expr) -> Expr {
+pub fn sum_of(a: Expr, b: Expr) -> Expr {
     match b {
         Expr::Num(v) if v < 0.0 => Expr::Bin('-', bx(a), bx(Expr::Num(-v))),
         Expr::Neg(b) => Expr::Bin('-', bx(a), b),
@@ -55,6 +56,52 @@ fn leads_minus(e: &Expr) -> bool {
 }
 fn times(v: Vec<Expr>) -> Expr {
     v.into_iter().reduce(|a, b| Expr::Bin('*', bx(a), bx(b))).unwrap_or(Expr::Num(1.0))
+}
+
+/// Was a number typed with decimals, or measured?
+pub fn has_decimals(e: &Expr) -> bool {
+    let mut found = false;
+    change(e, &mut |e| {
+        found |= matches!(e, Expr::Near(_)) || matches!(e, Expr::Num(v) if v.fract() != 0.0);
+        None
+    });
+    found
+}
+/// 0.37035 instead of 7407/20000, for somebody who writes decimals. The value is the same.
+pub fn decimals(e: &Expr) -> Expr {
+    change(e, &mut |e| {
+        let Expr::Bin('/', a, d) = e else { return None };
+        let Expr::Num(d) = **d else { return None };
+        if !(1000.0..1e15).contains(&d) || d.fract() != 0.0 {
+            return None;
+        }
+        // The number in front, and what follows it
+        fn split(e: &Expr) -> Option<(f64, Option<Expr>)> {
+            Some(match e {
+                Expr::Num(v) => (*v, None),
+                Expr::Neg(a) => split(a).map(|(v, r)| (-v, r))?,
+                Expr::Bin('*', a, b) => {
+                    let (v, r) = split(a)?;
+                    (v, Some(match r {
+                        Some(r) => Expr::Bin('*', bx(r), b.clone()),
+                        None => (**b).clone(),
+                    }))
+                }
+                Expr::Bin('+' | '-' | '/', ..) => return None,
+                e => (1.0, Some(e.clone())),
+            })
+        }
+        let (n, rest) = split(a)?;
+        let v = n / d;
+        let q = super::read::decimal(n)?.div(&super::read::decimal(d)?);
+        if super::read::decimal(v)? != q || format!("{}", v.abs()).len() > 14 {
+            return None;
+        }
+        Some(match rest {
+            None => Expr::Num(v),
+            Some(r) => Expr::Bin('*', bx(Expr::Num(v)), bx(r)),
+        })
+    })
 }
 
 /// How long is it? Used to find the simplest of several forms.

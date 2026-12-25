@@ -8,9 +8,10 @@ use super::int::{Int, Rat};
 use super::read::*;
 use super::simplify::{forms, multiples, only};
 use super::write::{Writer, cost};
-use super::zeros::{depends, has, into};
+use super::zeros::{Set, depends, has, into, is_rough, order, region};
 use super::{attempt, spend};
 use crate::expr::{Expr, Func};
+use crate::ops::Op;
 
 /// Coefficients of a polynomial, from the constant on
 type Coef = Vec<Frac>;
@@ -1029,8 +1030,149 @@ fn written(f: &Frac, v: K, conds: &[Cond]) -> Vec<Expr> {
 
 /// An antiderivative of an expression, without the constant
 pub fn antiderivative(e: &Expr, x: &Expr) -> Option<Expr> {
-    let v = super::solve::unknown(x)?;
-    let mut r = Reader::default();
+    parted(e, x, super::solve::unknown(x)?, &[])
+}
+/// The same for a function in pieces, if these conditions are known
+fn parted(e: &Expr, x: &Expr, v: K, known: &[Cond]) -> Option<Expr> {
+    let Expr::Cmd(Op::If, k, p) = e else { return smooth(e, x, v, known) };
+    if let [c, a] = &p[..] {
+        let mut r = Reader { conds: known.to_vec(), nowhere: false };
+        learn(c, &mut r);
+        return Some(only(Some(c.clone()), parted(a, x, v, &r.conds)?));
+    }
+    if p[..p.len() / 2 * 2].iter().step_by(2).all(|c| !super::check::letters(c).contains(x)) {
+        let part = |(i, a): (usize, &Expr)| if i % 2 == 1 || i + 1 == p.len() { parted(a, x, v, known) } else { Some(a.clone()) };
+        return Some(Expr::Cmd(Op::If, *k, p.iter().enumerate().map(part).collect::<Option<_>>()?));
+    }
+    joined(e, x, v)
+}
+/// What a condition says about signs
+fn learn(c: &Expr, r: &mut Reader) {
+    let Expr::Bin(o, a, b) = c else { return };
+    if *o == '∧' {
+        learn(a, r);
+        return learn(b, r);
+    }
+    let read = |a: &Expr, b: &Expr| Reader::default().read(a)?.sub(&Reader::default().read(b)?);
+    let before = r.conds.clone();
+    let ok = match o {
+        '>' | '≥' | '≠' => read(a, b),
+        '<' | '≤' => read(b, a),
+        _ => None,
+    }.and_then(|u| match o {
+        '>' | '<' => r.positive(&u),
+        '≠' => r.nonzero(&u),
+        _ => r.not_negative(&u),
+    });
+    if ok.is_none() {
+        r.conds = before;
+    }
+}
+/// Pieces that go over into each other. Where the function jumps, it has no antiderivative.
+fn joined(e: &Expr, x: &Expr, v: K) -> Option<Expr> {
+    let Expr::Cmd(_, kind, _) = e else { return None };
+    if super::check::letters(e).iter().any(|l| l != x) {
+        return None;
+    }
+    let mut parts = vec![];
+    super::derive::places(e, Set { at: vec![], on: vec![], open: vec![true], step: None }, v, &mut parts)?;
+    let mut edges: Vec<Frac> = vec![];
+    for p in parts.iter().flat_map(|p| &p.0.at) {
+        let mut i = 0;
+        while i < edges.len() && order(&edges[i], p)? < 0 {
+            i += 1;
+        }
+        if i == edges.len() || order(&edges[i], p)? != 0 {
+            edges.insert(i, p.clone());
+        }
+    }
+    if parts.iter().any(|p| p.0.step.is_some()) || edges.is_empty() || edges.iter().any(is_rough) {
+        return None;
+    }
+    let one = Frac::int(1);
+    // Which piece is it between two edges?
+    let mut owner: Vec<Option<usize>> = vec![];
+    for i in 0..=edges.len() {
+        let mid = match (i.checked_sub(1).map(|i| &edges[i]), edges.get(i)) {
+            (None, Some(b)) => b.sub(&one)?,
+            (Some(a), Some(b)) => a.add(b)?.scale(&half()),
+            (Some(a), None) => a.add(&one)?,
+            _ => Frac::int(0),
+        };
+        let mut o = None;
+        for (j, p) in parts.iter().enumerate() {
+            if p.0.has(&mid)? {
+                o = Some(j);
+            }
+        }
+        owner.push(o);
+    }
+    let read = |e: &Expr| Reader::default().read(e);
+    let mut whole: Vec<Option<(Expr, Frac)>> = vec![];
+    for (j, p) in parts.iter().enumerate() {
+        whole.push(if owner.contains(&Some(j)) {
+            let f = smooth(p.1, x, v, &[])?;
+            let u = read(&f)?;
+            Some((f, u))
+        } else {
+            None
+        });
+    }
+    let value = |u: &Frac, p: &Frac| super::zeros::put(u, v, p).ok();
+    let equal = |a: &Frac, b: &Frac| a.sub(b).is_some_and(|d| super::deep::vanishes(&d));
+    let mut plus: Vec<Frac> = vec![Frac::int(0)];
+    let mut homes: Vec<Option<usize>> = vec![];
+    for (i, p) in edges.iter().enumerate() {
+        let mut here = None;
+        for (s, e) in &parts {
+            if s.has(p)? {
+                here = Some(value(&read(e)?, p)?);
+            }
+        }
+        let step = if let (Some(a), Some(b)) = (owner[i], owner[i + 1]) {
+            let ends = value(&read(parts[a].1)?, p).zip(value(&read(parts[b].1)?, p)).filter(|(a, b)| equal(a, b) && here.as_ref().is_none_or(|h| equal(h, a)));
+            if ends.is_none() && here.is_some() {
+                return None;
+            }
+            let (f, g) = (&whole[a].as_ref()?.1, &whole[b].as_ref()?.1);
+            ends.and_then(|_| plus[i].add(&value(f, p)?.sub(&value(g, p)?)?))
+        } else {
+            None
+        };
+        if step.is_none() && here.is_some() && owner[i].is_some() && owner[i + 1].is_some() {
+            return None;
+        }
+        // The edge belongs to a piece beside it, if it has a value at all.
+        homes.push(here.and(if owner[i].is_some_and(|o| parts[o].0.has(p) == Some(true)) || owner[i + 1].is_none() { Some(i) } else { Some(i + 1) }));
+        plus.push(step.unwrap_or(Frac::int(0)));
+    }
+    // The same formula once only
+    let mut list: Vec<(Set, Expr)> = vec![];
+    for (i, o) in owner.iter().enumerate() {
+        let Some(o) = *o else { continue };
+        let f = &whole[o].as_ref()?.0;
+        let c = super::simplify::neat(&plus[i]);
+        let f = if plus[i].is_zero() { f.clone() } else { super::write::sum_of(f.clone(), c) };
+        let ends: Vec<usize> = [i.checked_sub(1), Some(i).filter(|i| *i < edges.len())].into_iter().flatten().collect();
+        let mut open = vec![false; ends.len() + 1];
+        open[usize::from(i > 0)] = true;
+        let s = Set { at: ends.iter().map(|&e| edges[e].clone()).collect(), on: ends.iter().map(|&e| homes[e] == Some(i)).collect(), open, step: None };
+        match list.iter_mut().find(|p| p.1 == f) {
+            Some(p) => p.0 = p.0.with(&s, |a, b| a || b)?,
+            None => list.push((s, f)),
+        }
+    }
+    let mut out = vec![];
+    for (s, f) in list {
+        match s.write(x, None)? {
+            Some(c) => out.extend([c, f]),
+            None => return Some(f),
+        }
+    }
+    if out.is_empty() { None } else { Some(Expr::Cmd(Op::If, *kind, out)) }
+}
+fn smooth(e: &Expr, x: &Expr, v: K, known: &[Cond]) -> Option<Expr> {
+    let mut r = Reader { conds: known.to_vec(), nowhere: false };
     let u = r.read(e)?;
     let u = super::simplify::no_sizes(&u, &r.conds);
     let mut tries = vec![u.clone()];
@@ -1050,7 +1192,7 @@ pub fn antiderivative(e: &Expr, x: &Expr) -> Option<Expr> {
         if moving(&u, v).iter().any(|k| matches!(&*kernel(*k), Kernel::Fn(Func::Sinh | Func::Cosh, _))) {
             f = hyperbolic(&f).unwrap_or(f);
         }
-        if let Some(f) = written(&f, v, &r.conds).into_iter().find_map(|f| everywhere(&without_constant(&f, x), &r.conds, v)) {
+        if let Some(f) = written(&f, v, &r.conds).into_iter().find_map(|f| everywhere(&without_constant(&f, x), &r.conds, known, v)) {
             return Some(f);
         }
     }
@@ -1074,9 +1216,11 @@ fn without_constant(e: &Expr, x: &Expr) -> Expr {
     }
 }
 /// Only a formula with a value wherever the function has one counts. What it says about other letters is kept: a ≠ 0.
-fn everywhere(f: &Expr, conds: &[Cond], v: K) -> Option<Expr> {
+/// And where the function has no value on a whole part of the axis, like √x² for x < 0, this is said as well.
+fn everywhere(f: &Expr, conds: &[Cond], known: &[Cond], v: K) -> Option<Expr> {
     let mut r = Reader::default();
     r.read(f)?;
+    let own = r.conds.clone();
     let on = |c: &Cond| match c {
         Cond::NonZero(s) | Cond::NonNeg(s) | Cond::Pos(s) => depends(&Frac::sum(s.clone()), v),
         Cond::Power(a, b) => depends(a, v) || depends(b, v),
@@ -1085,6 +1229,25 @@ fn everywhere(f: &Expr, conds: &[Cond], v: K) -> Option<Expr> {
     if !mine.is_empty() {
         super::simplify::covers(&mine, conds)?;
     }
-    let more: Vec<Expr> = others.iter().filter(|c| !conds.contains(c)).map(super::simplify::cond).collect();
+    let mut more: Vec<Expr> = others.iter().filter(|c| !conds.contains(c)).map(super::simplify::cond).collect();
+    let said = |c: &Cond| known.contains(c) || own.iter().any(|d| super::simplify::follows(c, d));
+    // The edges do not matter: 2√x for 1/√x.
+    let edge = |c: &Cond| match c {
+        Cond::NonZero(_) => true,
+        Cond::Pos(p) => own.contains(&Cond::NonNeg(p.clone())),
+        Cond::Power(a, _) => own.iter().any(|d| matches!(d, Cond::Power(b, _) if a == b)),
+        _ => false,
+    };
+    let (left, fixed): (Vec<&Cond>, Vec<&Cond>) = conds.iter().filter(|c| !said(c)).partition(|c| on(c));
+    more.extend(fixed.into_iter().map(super::simplify::cond));
+    let left: Vec<&Cond> = left.into_iter().filter(|c| !edge(c)).collect();
+    if !left.is_empty() {
+        let whole: Vec<Cond> = conds.iter().filter(|c| on(c)).cloned().collect();
+        match (region(v, &whole, None), region(v, &mine, None)) {
+            (Some(a), Some(b)) if b.with(&a, |b, a| b && !a).is_some_and(|s| s.is_thin()) => {}
+            (Some(a), _) if a.is_exact() && a.step.is_none() => more.extend(a.write(&super::simplify::name(v), None)?),
+            _ => more.extend(left.into_iter().map(super::simplify::cond)),
+        }
+    }
     Some(only(super::simplify::all('∧', more), f.clone()))
 }

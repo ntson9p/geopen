@@ -479,6 +479,10 @@ fn recognized(s: &Sum, v: K, conds: &[Cond], i: I) -> Option<Frac> {
             && fits(conds, v, &One { at: c.clone(), step: None }) == Some(true)
     })
 }
+/// Is it `at` and a whole number of steps?
+fn is_one_of(p: &Frac, at: &Frac, step: &Frac) -> bool {
+    p.sub(at).and_then(|d| d.div(step)).and_then(|q| q.as_rat()).is_some_and(|q| q.is_whole())
+}
 /// x = 1, or x ≈ 1.32 if there is no short formula
 fn written(x: &Expr, p: &Frac) -> Expr {
     bin(equals(p), x.clone(), neat(p))
@@ -489,9 +493,10 @@ fn list(x: &Expr, found: &[One], k: Option<&Expr>) -> Option<Expr> {
         let i = one.iter().position(|o| order(&z.at, o).is_some_and(|c| c < 0)).unwrap_or(one.len());
         one.insert(i, z.at.clone());
     }
-    let mut parts: Vec<Expr> = one.iter().map(|p| written(x, p)).collect();
     // π/2 + 2πk and −π/2 + 2πk are π/2 + πk.
     let mut steps: Vec<(Frac, Frac)> = found.iter().filter_map(|z| Some((z.at.clone(), z.step.clone()?))).collect();
+    // 0 is one of kπ.
+    one.retain(|p| !steps.iter().any(|s| is_one_of(p, &s.0, &s.1)));
     'again: loop {
         for i in 0..steps.len() {
             for j in 0..steps.len() {
@@ -507,6 +512,7 @@ fn list(x: &Expr, found: &[One], k: Option<&Expr>) -> Option<Expr> {
         break;
     }
     steps.sort_by(|a, b| order(&a.0, &b.0).unwrap_or(0).cmp(&0));
+    let mut parts: Vec<Expr> = one.iter().map(|p| written(x, p)).collect();
     for (at, t) in &steps {
         let turn = turns(t, k?);
         let e = if at.is_zero() { turn } else { bin('+', neat(at), turn) };
@@ -543,7 +549,9 @@ fn fits(conds: &[Cond], v: K, z: &One) -> Option<bool> {
 
 /// All solutions with their conditions. Those that all of them have are written once behind them. If one of `must` does
 /// not hold, there can be other solutions; for the others, it only means that this solution is none.
-pub fn together(parts: Vec<(Expr, Vec<Cond>)>, must: Vec<Cond>, assumed: Vec<Expr>) -> Expr {
+pub fn together(mut parts: Vec<(Expr, Vec<Cond>)>, must: Vec<Cond>, assumed: Vec<Expr>) -> Expr {
+    // x = ln((b − √(b² + 8))/2) is never a solution.
+    parts.retain(|p| !is_impossible(&[&p.1[..], &must].concat()));
     let mut shared = must;
     if let Some(p) = parts.first() {
         let more: Vec<Cond> = p.1.iter().filter(|c| !shared.contains(c) && parts.iter().all(|p| p.1.contains(c))).cloned().collect();
@@ -567,6 +575,17 @@ pub fn together(parts: Vec<(Expr, Vec<Cond>)>, must: Vec<Cond>, assumed: Vec<Exp
     let own = own.into_iter().map(|(e, c)| c.into_iter().fold(e, |a, b| bin('∧', a, b))).collect();
     let e = all('∨', own).unwrap_or(Expr::Bool(false));
     only(all('∧', assumed.into_iter().chain(last).collect()), e)
+}
+/// Is there surely no number for one of the letters?
+fn is_impossible(conds: &[Cond]) -> bool {
+    let of = |c: &Cond| letter(std::slice::from_ref(c));
+    let mut done = vec![];
+    conds.iter().filter_map(of).any(|l| {
+        let first = !done.contains(&l);
+        done.push(l);
+        let own: Vec<Cond> = conds.iter().filter(|c| of(c) == Some(l)).cloned().collect();
+        first && region(l, &own, None).is_some_and(|s| s.is_empty())
+    })
 }
 /// Conditions for one letter as its range: −1 ≤ a ≤ 1 for a² ≤ 1. The others hold as well: without a > 0, nothing can
 /// be said about ln(a) ≠ 0.
@@ -600,6 +619,7 @@ fn with_letters(e: &Expr, x: &Expr, v: K, bases: &[Expr], k: &Expr) -> Result<So
         let (a, b) = (rd.read(l)?, rd.read(r)?);
         let u = a.sub(&b)?;
         let mut parts: Vec<(Expr, Vec<Cond>)> = vec![];
+        let mut places: Vec<Frac> = vec![];
         let base = rd.conds.clone();
         let mut extra = vec![];
         for (f, _) in factors(&u.n)?.1 {
@@ -644,10 +664,27 @@ fn with_letters(e: &Expr, x: &Expr, v: K, bases: &[Expr], k: &Expr) -> Result<So
                         all_conds.push(c);
                     }
                 }
+                if places.iter().zip(&parts).any(|(p, q)| *p == at && q.1 == all_conds) {
+                    continue;
+                }
+                places.push(at.clone());
                 let e = turn.and_then(|t| in_turns(&at, t, k, &all_conds)).unwrap_or_else(|| short_form(&at, &all_conds));
                 let e = short.filter(|s| cost(s) < cost(&e)).unwrap_or(e);
                 parts.push((bin('≡', x.clone(), e), all_conds));
             }
+        }
+        // a is one of a + kπ.
+        if let Some(t) = turn {
+            let rows: Vec<(Frac, Frac, Vec<Cond>)> = places.iter().zip(&parts).filter_map(|(p, q)| match &p.n.along(t)[..] {
+                [(z, a), (Power::ONE, b)] if z.n == 0 => {
+                    let d = Frac::sum(p.d.clone());
+                    Some((Frac::sum(a.clone()).div(&d)?, Frac::sum(b.clone()).div(&d)?, q.1.clone()))
+                }
+                [(Power::ONE, b)] => Some((Frac::int(0), Frac::sum(b.clone()).div(&Frac::sum(p.d.clone()))?, q.1.clone())),
+                _ => None,
+            }).collect();
+            let mut at = places.iter();
+            parts.retain(|q| at.next().is_none_or(|p| depends(p, t) || !rows.iter().any(|r| r.2 == q.1 && is_one_of(p, &r.0, &r.1))));
         }
         // aˣ = −1 has no solution for a > 0, but x = 1 is one for a = −1.
         let mut must: Vec<Cond> = vec![];

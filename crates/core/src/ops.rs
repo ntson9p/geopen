@@ -380,6 +380,11 @@ pub fn algebra(name: &str) -> Option<Op> {
     ALGEBRA.iter().find(|a| a.0.eq_ignore_ascii_case(name)).map(|a| a.1)
 }
 
+/// Is this the name of a command that came later than the first files? There, objects can have such a name.
+pub fn is_later(name: &str) -> bool {
+    algebra(name).is_some() && !CMDS.iter().any(|c| c.name.eq_ignore_ascii_case(name))
+}
+
 pub fn is_cmd(name: &str) -> bool {
     name.eq_ignore_ascii_case("polygon")
         || algebra(name).is_some()

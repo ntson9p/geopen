@@ -161,6 +161,19 @@ fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool
             }
             places.extend(at.windows(2).map(|w| Point::at(0.5 * (w[0].hi + w[1].lo))));
         }
+        // Where one piece ends and another begins
+        for e in [&put(a), &put(b)] {
+            change(e, &mut |e| {
+                if let Expr::Bin('<' | '>' | '≤' | '≥' | '≡' | '≠', l, r) = e
+                    && let [Expr::Var(0), n] | [n, Expr::Var(0)] = [&**l, &**r]
+                    && !n.has_vars()
+                    && places.len() < 200
+                {
+                    places.extend(n.eval(&Nobody).number().map(Point::meant));
+                }
+                None
+            });
+        }
         let (mut n, mut dim) = (0, 0);
         for p in places {
             let ((u, du), (w, dw)) = (with_doubt(|| f.on(p, d)), with_doubt(|| g.on(p, 0)));

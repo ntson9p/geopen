@@ -40,6 +40,101 @@ fn key(d: &mut Doc, src: &str) -> String {
     e.key.to_string()
 }
 
+/// Every object with its value and its exact value
+fn list(d: &Doc) -> Vec<String> {
+    let doubt = |id| if d.in_doubt(id) { "≈ " } else { "" };
+    d.iter().filter(|(n, _)| n.id >= 4).map(|(n, v)| {
+        let exact = d.exact_text(n.id).map_or(String::new(), |t| format!("   = {t}"));
+        format!("{}: {}   →  {}{}{exact}", n.name, d.show_def(n), doubt(n.id), show::value(v, 5))
+    }).collect()
+}
+fn parsed(json: &str) -> Result<Doc, String> {
+    let Some(Json::Arr(list)) = Json::parse(json) else { panic!("{json}") };
+    Doc::read_objects(&list).map_err(|e| format!("error {} {}", e.key, e.detail))
+}
+
+/// Constructions that somebody has looked at. An empty line begins a new one. A line is typed, or one of these:
+/// `name := text` types a new text for an object, `rename a b`, `copy name` (with everything that it needs), `load`
+/// with a file, `save` writes and reads everything again, `all` lists the objects. With WRITE, the file is written
+/// again, to look at what has changed.
+#[test]
+fn constructions() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/algebra.txt");
+    let old = std::fs::read_to_string(path).unwrap();
+    let mut out = String::new();
+    let mut d = Doc::new();
+    let error = |e: geopen_core::expr::Error| format!("error {} {}", e.key, e.detail);
+    for l in old.lines().filter(|l| !l.starts_with(' ')) {
+        let before: Vec<_> = d.iter().map(|(n, _)| n.id).collect();
+        let named = |d: &Doc, n: &str| d.find(n).unwrap_or_else(|| panic!("{l}: no {n}"));
+        let answer: Vec<String> = match l.split(' ').collect::<Vec<_>>()[..] {
+            [""] => {
+                d = Doc::new();
+                vec![]
+            }
+            ["all"] => list(&d),
+            ["rename", a, b] => {
+                let id = named(&d, a);
+                d.rename(id, b).map_or_else(|e| vec![error(e)], |_| vec![])
+            }
+            ["copy", a] => {
+                let all = d.closure(&[named(&d, a)]);
+                let mut s = String::new();
+                d.write_some(&mut s, |i| all.contains(&i));
+                let copy = parsed(&s).unwrap_or_else(|e| panic!("{l}: {e}"));
+                d.insert(&copy, geopen_core::math::v3(0.0, 0.0, 0.0));
+                let n = list(&d).len() - (d.iter().count() - before.len());
+                list(&d).split_off(n)
+            }
+            ["save"] => {
+                let was = list(&d);
+                let mut s = String::new();
+                d.write_objects(&mut s);
+                match parsed(&s) {
+                    Err(e) => vec![e],
+                    Ok(o) => {
+                        d = o;
+                        let now = list(&d);
+                        if now == was { vec!["the same".into()] } else { now }
+                    }
+                }
+            }
+            ["load", ..] => match parsed(&l[5..]) {
+                Err(e) => vec![e],
+                Ok(o) => {
+                    d = o;
+                    list(&d)
+                }
+            },
+            [a, ":=", ..] => {
+                let id = named(&d, a);
+                match d.define_with_sliders(l.split_once(" := ").unwrap().1, Some(id)) {
+                    Err(e) => vec![error(e)],
+                    Ok(_) => list(&d).into_iter().filter(|t| t.starts_with(&format!("{a}: "))).collect(),
+                }
+            }
+            _ => match d.define_with_sliders(l, None) {
+                Err(e) => vec![error(e)],
+                Ok(_) => {
+                    let new: Vec<String> = d.iter().filter(|(n, _)| !before.contains(&n.id)).map(|(n, _)| n.name.clone()).collect();
+                    let changed = |t: &String| {
+                        let n = t.split(':').next().unwrap();
+                        new.iter().any(|w| w == n) || new.is_empty() && l.starts_with(n)
+                    };
+                    list(&d).into_iter().filter(changed).collect()
+                }
+            },
+        };
+        out += &format!("{l}\n");
+        answer.iter().for_each(|a| out += &format!("    {a}\n"));
+    }
+    if std::env::var("WRITE").is_ok() {
+        std::fs::write(path, &out).unwrap();
+    }
+    let bad: Vec<String> = out.lines().zip(old.lines()).filter(|(a, b)| a != b).map(|(a, b)| format!("{a}\n      and not\n{b}")).collect();
+    assert!(bad.is_empty() && out.lines().count() == old.lines().count(), "{} lines are different:\n{}", bad.len(), bad.iter().take(20).cloned().collect::<Vec<_>>().join("\n"));
+}
+
 #[test]
 fn it_is_said_why_there_is_no_answer() {
     let mut d = Doc::new();

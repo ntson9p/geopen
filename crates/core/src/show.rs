@@ -156,11 +156,23 @@ impl Scope for Named<'_> {
     fn name(&self, id: Id) -> &str {
         self.0.name(id)
     }
-    fn exact(&self, id: Id, left: &mut usize) -> Result<Expr, Fail> {
-        self.0.exact(id, left)
+    fn exact(&self, id: Id, top: &dyn Scope, left: &mut usize) -> Result<Expr, Fail> {
+        self.0.exact(id, top, left)
+    }
+    fn equation(&self, id: Id, top: &dyn Scope, left: &mut usize) -> Result<Expr, Fail> {
+        self.0.equation(id, top, left)
+    }
+    fn is_typed(&self, id: Id) -> bool {
+        self.0.is_typed(id)
+    }
+    fn uses(&self, id: Id, other: Id) -> bool {
+        self.0.uses(id, other)
     }
     fn var(&self) -> &str {
         self.0.var()
+    }
+    fn var_of(&self, id: Id) -> &str {
+        self.0.var_of(id)
     }
     fn digits(&self) -> usize {
         self.0.digits()
@@ -308,6 +320,14 @@ fn write(e: &Expr, s: &dyn Scope) -> Part {
                     e => letter(e),
                 };
             // Everybody reads `x/2(x + 1)` in another way.
+            // l·n is not ln.
+            let run: String = {
+                let mut v: Vec<char> = l.chars().rev().take_while(|c| c.is_alphabetic()).collect();
+                v.reverse();
+                v.extend(r.chars().take_while(|c| c.is_alphabetic()));
+                v.into_iter().collect()
+            };
+            let short = short && !crate::expr::has_name_inside(&run);
             let joined = number && !digit(&r) || r.starts_with('(') && !l.contains(['/', '√', '∛', '^']) || short;
             Part { minus, ..Part::new(format!("{l}{}{r}", if joined { "" } else { "·" }), 3) }
         }
@@ -342,16 +362,22 @@ fn write(e: &Expr, s: &dyn Scope) -> Part {
             Part::new(format!("{}{up}", at(a, 6)), 5)
         }
         Expr::Bin('≡', a, b) => Part::new(format!("{} = {}", at(a, 2), at(b, 2)), 1),
-        Expr::Bin('≈', a, b) => Part::new(format!("{} ≈ {}", at(a, 2), at(b, 2)), 1),
+        Expr::Bin('≈', a, b) => {
+            let b = match &**b {
+                Expr::Near(v) => number(*v, small(*v, s.digits())),
+                b => at(b, 2),
+            };
+            Part::new(format!("{} ≈ {b}", at(a, 2)), 1)
+        }
         Expr::Bin(op @ ('<' | '>' | '≤' | '≥' | '≠'), a, b) => {
             // x > 1.32…: this number has no end.
-            let more = |e: &Expr| if matches!(e, Expr::Near(_)) { "…" } else { "" };
-            Part::new(format!("{}{} {op} {}{}", at(a, 2), more(a), at(b, 2), more(b)), 1)
+            let side = |e: &Expr| endless(e, s.digits()).unwrap_or_else(|| at(e, 2));
+            Part::new(format!("{} {op} {}", side(a), side(b)), 1)
         }
         Expr::Bin('∧', a, b) => match (&**a, &**b) {
             (Expr::Bin(o @ ('<' | '≤' | '>' | '≥'), x, m), Expr::Bin(p @ ('<' | '≤' | '>' | '≥'), n, y)) if m == n && matches!(o, '<' | '≤') == matches!(p, '<' | '≤') => {
-                let more = |e: &Expr| if matches!(e, Expr::Near(_)) { "…" } else { "" };
-                Part::new(format!("{}{} {o} {} {p} {}{}", at(x, 2), more(x), at(m, 2), at(y, 2), more(y)), 1)
+                let side = |e: &Expr| endless(e, s.digits()).unwrap_or_else(|| at(e, 2));
+                Part::new(format!("{} {o} {} {p} {}", side(x), at(m, 2), side(y)), 1)
             }
             _ => Part::new(format!("{} ∧ {}", at(a, 1), at(b, 1)), 1),
         },
@@ -392,6 +418,28 @@ fn write(e: &Expr, s: &dyn Scope) -> Part {
         Expr::Cmd(..) | Expr::Tuple(_) | Expr::Fn(Func::X | Func::Y | Func::Z, _) => e.eval(s).number().map_or_else(|| Part::new(e.show(s), 6), slider),
         Expr::Fn(f, v) => Part::new(format!("{}({})", word(*f), v.iter().map(all).collect::<Vec<_>>().join(", ")), 6),
     }
+}
+
+/// So many decimals that two digits can be seen, also of 0.0041
+fn small(v: f64, d: usize) -> usize {
+    if v != 0.0 && v.abs() * 10f64.powi(d as i32) < 1.0 { (1.0 - v.abs().log10().floor()).min(300.0) as usize } else { d }
+}
+/// The first digits of a number that has no end: 1.49… for 1.4953
+fn endless(e: &Expr, d: usize) -> Option<String> {
+    let Expr::Near(v) = e else { return None };
+    let (size, unit) = (v.abs(), 10f64.powi(d as i32));
+    // Not for 1.2999999999999998, which is 1.3 without the noise
+    if size * unit < 1.0 {
+        return Some(number(*v, small(*v, d)) + "…");
+    }
+    if size > 1e9 || (size * unit - (size * unit).round()).abs() < 1e-9 * size * unit {
+        return Some(number(*v, d) + "…");
+    }
+    let t = format!("{size:.*}", d + 1);
+    let end = t.len() - if d == 0 { 2 } else { 1 };
+    // The last digit was rounded, but not further than the one that is cut off, unless that was 9.
+    let t = if t[..end].parse::<f64>().is_ok_and(|w| w <= size) { t[..end].to_string() } else { format!("{:.d$}", size - 0.5 / unit) };
+    Some(format!("{}{t}…", if *v < 0.0 { "−" } else { "" }))
 }
 
 const UP: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];

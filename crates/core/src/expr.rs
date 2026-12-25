@@ -51,6 +51,11 @@ fn func_name(n: &str) -> Option<&'static str> {
     FUNCS.iter().find(|f| f.0 == n).map(|f| f.0)
 }
 
+/// Would somebody read a function or π in these letters, like ln in l·n?
+pub fn has_name_inside(letters: &str) -> bool {
+    FUNCS.iter().map(|f| f.0).chain(SAME.iter().map(|f| f.0)).chain(["pi"]).any(|f| f.len() > 1 && letters.contains(f))
+}
+
 /// Names that objects cannot have. The functions after `z` came later: files may use their names.
 pub fn reserved(name: &str) -> bool {
     matches!(name, "true" | "false" | "pi" | "π" | "e" | "x" | "y" | "z" | "xy" | "yz" | "xz") || FUNCS[..19].iter().any(|f| f.0 == name)
@@ -123,9 +128,26 @@ pub trait Scope {
     fn digits(&self) -> usize {
         2
     }
-    /// The object as a formula without other objects in it. `left` counts how much can still be written.
-    fn exact(&self, id: Id, _left: &mut usize) -> Result<Expr, Fail> {
+    /// The object as a formula without other objects in it, which are looked up in `top`. `left` counts how much
+    /// can still be written.
+    fn exact(&self, id: Id, _top: &dyn Scope, _left: &mut usize) -> Result<Expr, Fail> {
         number(self.value(id))
+    }
+    /// The equation of a line, a circle or another conic
+    fn equation(&self, _: Id, _top: &dyn Scope, _left: &mut usize) -> Result<Expr, Fail> {
+        Err(Fail::Hard)
+    }
+    /// Is it a number that was typed, and not one that was calculated or measured?
+    fn is_typed(&self, _: Id) -> bool {
+        false
+    }
+    /// Is the other object needed for this one?
+    fn uses(&self, id: Id, other: Id) -> bool {
+        id == other
+    }
+    /// Is a number needed for it that is looked for at the moment?
+    fn is_open(&self, _: Id) -> bool {
+        false
     }
 }
 
@@ -151,8 +173,20 @@ impl Scope for Without<'_> {
     fn digits(&self) -> usize {
         self.0.digits()
     }
-    fn exact(&self, id: Id, left: &mut usize) -> Result<Expr, Fail> {
-        self.0.exact(id, left)
+    fn exact(&self, id: Id, top: &dyn Scope, left: &mut usize) -> Result<Expr, Fail> {
+        self.0.exact(id, top, left)
+    }
+    fn equation(&self, id: Id, top: &dyn Scope, left: &mut usize) -> Result<Expr, Fail> {
+        self.0.equation(id, top, left)
+    }
+    fn is_typed(&self, id: Id) -> bool {
+        self.0.is_typed(id)
+    }
+    fn uses(&self, id: Id, other: Id) -> bool {
+        self.0.uses(id, other)
+    }
+    fn is_open(&self, id: Id) -> bool {
+        self.0.is_open(id)
     }
 }
 
@@ -181,8 +215,20 @@ impl Scope for Within<'_> {
     fn digits(&self) -> usize {
         self.0.digits()
     }
-    fn exact(&self, id: Id, left: &mut usize) -> Result<Expr, Fail> {
-        self.0.exact(id, left)
+    fn exact(&self, id: Id, top: &dyn Scope, left: &mut usize) -> Result<Expr, Fail> {
+        self.0.exact(id, top, left)
+    }
+    fn equation(&self, id: Id, top: &dyn Scope, left: &mut usize) -> Result<Expr, Fail> {
+        self.0.equation(id, top, left)
+    }
+    fn is_typed(&self, id: Id) -> bool {
+        self.0.is_typed(id)
+    }
+    fn uses(&self, id: Id, other: Id) -> bool {
+        self.0.uses(id, other)
+    }
+    fn is_open(&self, id: Id) -> bool {
+        self.0.is_open(id)
     }
 }
 
@@ -272,6 +318,8 @@ impl Expr {
             Expr::Bin(_, a, b) => a.has_vars() || b.has_vars(),
             // The solutions of an equation in x are no function of x.
             Expr::Cmd(_, Kind::Formula, _) => false,
+            // The antiderivative of 3 is 3x.
+            Expr::Cmd(Op::Antiderivative, ..) => true,
             Expr::Fn(_, v) | Expr::Tuple(v) | Expr::Cmd(_, _, v) => v.iter().any(Expr::has_vars),
             _ => false,
         }
@@ -787,7 +835,14 @@ pub fn show_cmd(op: Op, args: &[Expr], s: &dyn Scope) -> String {
     let args = args.iter().map(|e| e.show(s)).collect::<Vec<_>>().join(", ");
     // An equation has one sign only.
     let args = if op == Op::Solve { args.replace(" == ", " = ") } else { args };
-    format!("{}({args})", cmd_name(op, &kinds))
+    let name = cmd_name(op, &kinds);
+    // `solve(…)` where a number of an older file is called `Solve`
+    let taken = |n: &str| crate::ops::is_later(n) && s.lookup(n).is_some();
+    if !taken(name) {
+        return format!("{name}({args})");
+    }
+    let other = |k: u32| name.chars().enumerate().map(|(i, c)| if k >> i & 1 == 1 { c.to_ascii_uppercase() } else { c.to_ascii_lowercase() }).collect::<String>();
+    format!("{}({args})", (0..1 << name.len()).map(other).find(|n| !taken(n)).unwrap_or(name.into()))
 }
 
 /// A power of two near `v`, which scales without rounding.
@@ -1091,9 +1146,10 @@ fn parser<'a>(src: &str, s: &'a dyn Scope, var: Option<&str>) -> Result<Parser<'
         return err("syntax", "too long");
     }
     let t = lex(src)?;
-    // In `E - a^2`, where E is a formula with letters, a is one of them.
+    // In `E - a^2`, where E is a formula with letters, a is one of them. In `E = a^2` it is not.
     let formula = |t: &Tok| matches!(t, Tok::Name(n) if s.lookup(n).is_some_and(|i| s.kind(i) == Kind::Formula));
-    let free = t.iter().any(formula).then(Vec::new);
+    let own = matches!(t.get(1), Some(Tok::Sym('=' | ':')));
+    let free = t.iter().skip(own.into()).any(formula).then(Vec::new);
     Ok(Parser { t, i: 0, s, depth: 0, high: 0, var: var.map(String::from), bars: 0, missing: None, equal: false, free })
 }
 
@@ -1134,6 +1190,7 @@ impl Parser<'_> {
 
     fn stmt(&mut self, src: &str) -> Result<(Option<String>, Stmt), Error> {
         let mut name = None;
+        let head = self.head().is_some();
         if let [Tok::Name(y), Tok::Sym('('), Tok::Name(x), Tok::Sym(')'), Tok::Sym('='), ..] = &self.t[..]
             && y == "y"
             && x == "x"
@@ -1146,7 +1203,8 @@ impl Parser<'_> {
             // A new formula for a function, written as `y = x^2`
             self.i = 2;
         } else if let Some((f, x)) = self.head() {
-            if callable(&f) || self.s.lookup(without_primes(&f).0).is_some_and(|i| self.s.kind(i) == Kind::Function && f.ends_with('\'')) {
+            let old = self.s.lookup(&f).is_some_and(|i| self.s.kind(i) == Kind::Function);
+            if callable(&f) && !old || self.s.lookup(without_primes(&f).0).is_some_and(|i| self.s.kind(i) == Kind::Function && f.ends_with('\'')) {
                 return err("name", f);
             }
             (name, self.var) = (Some(f), Some(x));
@@ -1203,20 +1261,22 @@ impl Parser<'_> {
                 k => return err("type", k.name()),
             }
             // With s(t) = 5t², `Derivative(s)` is a function of t as well.
-            let same = match &e {
-                Expr::Cmd(op, _, v) if op.is_algebra() => match v.first() {
-                    Some(Expr::Call(i, _, a)) if **a == Expr::Var(0) => self.s.var_of(*i),
-                    _ => "x",
-                },
-                _ => "x",
+            let var = match (&self.var, &e) {
+                (Some(v), _) => v.clone(),
+                (_, Expr::Cmd(op, ..)) if op.is_algebra() => self.variable(from, self.i).unwrap_or("x".into()),
+                _ => "x".into(),
             };
-            return Ok((name, Stmt::Function(self.var.clone().unwrap_or(same.into()), e)));
+            return Ok((name, Stmt::Function(var, e)));
         }
         self.end()?;
         if e.has_vars() {
             return err("equation", src);
         }
-        Ok((name, Stmt::Expr(e)))
+        // `f(x) = S` with the solutions S of an equation
+        match e.kind(self.s)? {
+            k @ Kind::Formula if head => err("type", k.name()),
+            _ => Ok((name, Stmt::Expr(e))),
+        }
     }
 
     /// A function only where the condition holds that follows
@@ -1571,8 +1631,10 @@ impl Parser<'_> {
             }
             return Ok(e);
         }
-        // Also when an object has the same name
+        // Also when an object has the same name, unless this was possible before there was such a command
+        let own = crate::ops::is_later(&n) && object.is_some_and(|i| matches!(self.s.kind(i), Kind::Num | Kind::Angle | Kind::Function));
         if call
+            && !own
             && let Some(op) = crate::ops::algebra(&n)
         {
             let parts = self.parts();
@@ -1581,7 +1643,7 @@ impl Parser<'_> {
                 return self.algebra(&n, op, &parts);
             }
         }
-        if call && crate::ops::is_cmd(&n) {
+        if call && !own && crate::ops::is_cmd(&n) {
             self.i += 1;
             let equal = std::mem::replace(&mut self.equal, n.eq_ignore_ascii_case("if"));
             let v = self.args();
@@ -1627,7 +1689,10 @@ impl Parser<'_> {
                 // It could mean f(f(x)) as well.
                 return err("syntax", format!("{n}(…)^{k} ?"));
             }
-            let mut v = if self.eat('(') { self.args()? } else { vec![Expr::Var(0)] };
+            // With s(t) = 5t², `Derivative(s, t)` is the one of s(t).
+            let own = || self.s.var_of(i);
+            let bare = if self.free.as_ref().is_some_and(|f| f.iter().any(|n| n == own())) { Expr::Letter(own().into()) } else { Expr::Var(0) };
+            let mut v = if self.eat('(') { self.args()? } else { vec![bare] };
             if v.len() != 1 {
                 return err("arguments", n);
             }
@@ -1747,16 +1812,33 @@ impl Parser<'_> {
             if let [Tok::Name(n)] = &self.t[a..b]
                 && !reserved(n)
                 && func_name(n).is_none()
-                && self.s.lookup(n).is_none_or(is_num)
+                && self.s.lookup(n).is_none_or(|i| is_num(i) || self.stands_for_itself(n, a))
             {
                 names.push(n.clone());
             }
         }
+        // `Solve(s = 6)` with s(t) = 5t² + t
+        if op == Op::Solve
+            && names.is_empty()
+            && self.var.is_none()
+            && let to = parts.last().map_or(self.i, |p| p.1)
+            && let Some(v) = self.variable(self.i, to)
+            && (self.s.lookup(&v).is_none() || !self.t[self.i..to].contains(&Tok::Name(v.clone())))
+        {
+            names.push(v);
+        }
         let start = (self.t.clone(), self.i);
         let mut v = self.with_free(op, names)?;
+        // Is there a function in it with this number? Then it is an unknown in the function as well.
+        let used = |f: &Expr, i: Id| {
+            let mut d = vec![];
+            f.deps(&mut d);
+            d.iter().any(|&d| self.s.uses(d, i))
+        };
         if let (Op::Derivative, [f, k @ Expr::Letter(c), ..]) = (op, &v[..])
-            && self.s.lookup(c).is_some()
+            && let Some(i) = self.s.lookup(c)
             && !letters(f).contains(k)
+            && !used(f, i)
         {
             // `Derivative(f, n)` with a number n
             (self.t, self.i) = start;
@@ -1764,17 +1846,22 @@ impl Parser<'_> {
         } else if op == Op::Solve
             && let Some(at) = v.len().checked_sub(2).filter(|i| *i > 0)
         {
-            // `Solve(f(x) = 0, a, b)` with two numbers a and b
-            let known = |e: &Expr| matches!(e, Expr::Letter(c) if self.s.lookup(c).is_some() && !v[..at].iter().any(|f| letters(f).contains(e)));
+            // `Solve(f(x) = 0, a, b)` with two numbers a and b, but not `Solve(f(1) = 0, f(2) = 3, a, b)`
+            let lone = v[..at].iter().all(|f| letters(f).is_empty() || matches!(f, Expr::Letter(_)));
+            let known = |e: &Expr| {
+                let number = if let Expr::Letter(c) = e { self.s.lookup(c) } else { None };
+                number.is_some_and(|i| !v[..at].iter().any(|f| letters(f).contains(e) || lone && used(f, i)))
+            };
             if v[at..].iter().any(known) {
                 let names = v[1..].iter().filter(|e| !known(e)).filter_map(|e| if let Expr::Letter(c) = e { Some(c.to_string()) } else { None }).collect();
                 (self.t, self.i) = start;
                 v = self.with_free(op, names)?;
             }
         }
-        // The formula of a line or a parabola
+        // The formula of a line or a parabola. Of an equation, `Solve` needs all.
         for e in &mut v {
             if let Expr::Ref(i) = e
+                && op != Op::Solve
                 && matches!(self.s.kind(*i), Kind::Line | Kind::Conic)
             {
                 *e = Expr::Call(*i, 0, Box::new(Expr::Var(0)));
@@ -1794,7 +1881,7 @@ impl Parser<'_> {
             // Numbers only as the two ends of a range
             Op::Solve => {
                 let n = (0..v.len()).filter(|&i| fixed(i)).count();
-                k.iter().all(|&k| formula(k) || k == Kind::Bool) && (n == 0 || n == 2 && crate::algebra::command::range(&v, self.s).is_some())
+                k.iter().all(|&k| formula(k) || matches!(k, Kind::Bool | Kind::Line | Kind::Circle | Kind::Conic)) && (n == 0 || n == 2 && crate::algebra::command::range(&v, self.s).is_some())
             }
             _ => v.len() == 1 && formula(k[0]),
         };
@@ -1806,6 +1893,34 @@ impl Parser<'_> {
         let plain = op != Op::Solve && k.iter().all(|&k| k != Kind::Formula) && v.iter().all(x);
         self.grow(0)?;
         Ok(Expr::Cmd(op, if plain { Kind::Num } else { Kind::Formula }, v))
+    }
+    /// In `Solve(1/f = 1/b + 1/g, f)`, f is a letter, whatever else has this name in the figure. The arguments
+    /// in front of it end at `to`.
+    fn stands_for_itself(&self, n: &str, to: usize) -> bool {
+        let letter = n.chars().count() == 1;
+        (self.i + 1..to).any(|i| match &self.t[i] {
+            Tok::Name(m) => m == n && self.t[i + 1] != Tok::Sym('(') || letter && m.contains(n) && func_name(m).is_none() && self.s.lookup(m).is_none(),
+            _ => false,
+        })
+    }
+    /// The variable of the functions here that are written without one, if it is not x and nothing else is a variable
+    fn variable(&self, from: usize, to: usize) -> Option<String> {
+        let mut out: Option<&str> = None;
+        for i in from..to.min(self.t.len()) {
+            let Tok::Name(n) = &self.t[i] else { continue };
+            if matches!(n.as_str(), "x" | "y" | "z") {
+                return None;
+            }
+            let f = self.s.lookup(n).or_else(|| self.s.lookup(without_primes(n).0)).filter(|&f| self.s.kind(f) == Kind::Function);
+            if let Some(f) = f.filter(|_| self.t.get(i + 1) != Some(&Tok::Sym('('))) {
+                let v = self.s.var_of(f);
+                if v == "x" || out.is_some_and(|o| o != v) {
+                    return None;
+                }
+                out = Some(v);
+            }
+        }
+        out.map(String::from)
     }
     fn with_free(&mut self, op: Op, names: Vec<String>) -> Result<Vec<Expr>, Error> {
         self.i += 1;
@@ -1857,8 +1972,8 @@ pub fn parse_text(src: &str, s: &dyn Scope) -> (Vec<String>, Vec<Expr>) {
                 exprs.push(e);
                 lits.push(String::new());
             }
-            // The formula of a function
-            Some((None, Stmt::Function(_, e @ Expr::Call(..)))) => {
+            // The formula of a function, and `{Derivative(f)}`
+            Some((None, Stmt::Function(_, e))) if matches!(e, Expr::Call(..)) || matches!(e, Expr::Cmd(op, ..) if op.is_algebra()) => {
                 lits[last].push_str(&rest[..i]);
                 exprs.push(match e {
                     Expr::Call(i, 0, a) if *a == Expr::Var(0) => Expr::Ref(i),

@@ -1,0 +1,680 @@
+Integral(3)
+    f_1: Integral(3)   →  3x
+Integral(pi)
+    f_2: Integral(pi)   →  π·x
+a=2
+    a: 2   →  2
+Integral(a)
+    f_3: Integral(a)   →  2x
+F2(x)=Integral(3)
+    F2: Integral(3)   →  3x
+F2(2)
+    b: F2(2)   →  6
+H(x)=Integral(a)+x^2
+    H: Integral(a) + x^2   →  2x + x²
+H(1)
+    c: H(1)   →  3
+g=Integral(a, t)
+    g: Integral(a, t)   →  2t
+Integral(0)
+    f_4: Integral(0)   →  0
+Derivative(Integral(3))
+    f_5: Derivative(Integral(3))   →  3
+Integral(Integral(a))
+    f_6: Integral(Integral(a))   →  x²
+save
+    the same
+
+E = Expand((p+q)^2)
+    E: Expand((p + q)^2)   →  p² + 2pq + q²
+E = p + q
+    error unknown p
+all
+    E: Expand((p + q)^2)   →  p² + 2pq + q²
+
+E = Expand((p+q)^2)
+    E: Expand((p + q)^2)   →  p² + 2pq + q²
+E = p > 1
+    error unknown p
+all
+    E: Expand((p + q)^2)   →  p² + 2pq + q²
+k = Simplify(p+1)
+    k: Simplify(p + 1)   →  p + 1
+k = 2 m
+    error unknown m
+E := E + p
+    error circular E
+E := p + q
+    error unknown p
+F = E + p
+    F: Simplify(E + p)   →  p² + 2pq + q² + p
+save
+    the same
+
+factor = 2
+    factor: 2   →  2
+f(x) = factor(x+1)
+    f: factor * (x + 1)   →  2(x + 1)
+antiderivative = 4
+    antiderivative: 4   →  4
+g(x) = antiderivative(x+1)
+    g: antiderivative * (x + 1)   →  4(x + 1)
+Derivative = 2
+    Derivative: 2   →  2
+h(x) = Derivative(x)
+    h: Derivative * x   →  2x
+derivative(x^2)
+    f_1: derivative(x^2)   →  2x
+Solve = 3
+    Solve: 3   →  3
+s = solve(x^2 = 4)
+    s: solve(x^2 = 4)   →  x = −2 ∨ x = 2
+save
+    the same
+
+load [{"name":"derivative","def":"x^2","kind":"function"},{"name":"g","def":"derivative(x) + 1","kind":"function"},{"name":"solve","def":"x^3","kind":"function"},{"name":"h","def":"solve(x) + derivative'(x)","kind":"function"}]
+    derivative: x^2   →  x²
+    g: derivative(x) + 1   →  derivative(x) + 1
+    solve: x^3   →  x³
+    h: solve(x) + derivative'(x)   →  solve(x) + derivative′(x)   = x³ + 2x
+derivative(x) = x^3
+    derivative: x^3   →  x³
+derivative := x^4
+    derivative: x^4   →  x⁴
+Derivative(g)
+    f_1: Derivative(g(x))   →  4x³
+save
+    the same
+simplify(x) = x
+    error name simplify
+copy derivative
+    f: x^4   →  x⁴
+
+s(t)=5t^2+t
+    s: 5 * t^2 + t   →  5t² + t
+Derivative(s, t)
+    result1: Derivative(s(t), t)   →  10t + 1
+Integral(s, t)
+    result2: Integral(s(t), t)   →  5t³/3 + t²/2
+Solve(s = 6, t)
+    result3: Solve(s(t) = 6, t)   →  t = −6/5 ∨ t = 1
+Solve(s = 6)
+    result4: Solve(s(t) = 6)   →  t = −6/5 ∨ t = 1
+Solve(s(t) = 6)
+    result5: Solve(s(t) = 6)   →  t = −6/5 ∨ t = 1
+Derivative(s)
+    f_1: Derivative(s(t))   →  10t + 1
+Integral(s)
+    f_2: Integral(s(t))   →  5t³/3 + t²/2
+Simplify(s + 1)
+    f_3: Simplify(s(t) + 1)   →  5t² + t + 1
+Factor(s)
+    f_4: Factor(s(t))   →  t(5t + 1)
+Solve(s = 2t)
+    result6: Solve(s(t) = 2 * t)   →  t = 0 ∨ t = 1/5
+Solve(s > 0)
+    result7: Solve(s(t) > 0)   →  t < −1/5 ∨ t > 0
+t = 5
+    t: 5   →  5
+Solve(s = 0)
+    result8: Solve(s(t) = 0)   →  t = −1/5 ∨ t = 0
+Solve(s(t) = 0)
+    result9: Solve(s(t) = 0)   →  ∅
+Derivative(s, t)
+    result10: Derivative(s(t), t)   →  10t + 1
+v(x) = Derivative(s)
+    v: Derivative(s(x))   →  10x + 1
+save
+    the same
+
+Simplify(3*0.12345)
+    result1: Simplify(3 * 0.12345)   →  0.37035   = 0.37035
+Simplify(3*0.1234)
+    result2: Simplify(3 * 0.1234)   →  0.3702   = 0.3702
+Simplify(3*0.123)
+    result3: Simplify(3 * 0.123)   →  0.369   = 0.369
+Simplify(1/8+0.1)
+    result4: Simplify(1 / 8 + 0.1)   →  0.225   = 9/40
+Simplify(0.12345*x+x)
+    f_1: Simplify(0.12345 * x + x)   →  1.12345x
+Simplify(3*0.12345678)
+    result5: Simplify(3 * 0.12345678)   →  0.37037   = 0.37037034
+a=0.12345
+    a: 0.12345   →  0.12345
+Extremum(x^2-a)
+    A: Extremum(x^2 - a, 1)   →  (0, −0.12345)   = (0, −0.12345)
+Simplify(a+a)
+    result6: Simplify(a + a)   →  0.2469   = 0.2469
+b=3a
+    b: 3 * a   →  0.37035   = 0.37035
+c=a/7
+    c: a / 7   →  0.01764   = 0.12345/7
+Expand((x+a)^2)
+    f_2: Expand((x + a)^2)   →  x² + 0.2469x + 0.0152399025
+
+f(x) = a x^2 + b x + c
+    a: 1   →  1
+    b: 1   →  1
+    c: 1   →  1
+    f: a * x^2 + b * x + c   →  x² + x + 1
+Solve({f(0) = 1, f(1) = 2, f'(1) = 0}, {a, b, c})
+    result1: Solve(f(0) = 1, f(1) = 2, f'(1) = 0, a, b, c)   →  a = −1 ∧ b = 2 ∧ c = 1
+Solve(f(3) = 18, a)
+    result2: Solve(f(3) = 18, a)   →  a = 14/9
+Derivative(f(x), a)
+    result3: Derivative(f(x), a)   →  x²
+Derivative(f, b)
+    result4: Derivative(f(x), b)   →  x
+Solve(f(x) = 0, a, b)
+    result5: Solve(f(x) = 0, a, b)   →  ∅
+rename a k
+all
+    k: 1   →  1
+    b: 1   →  1
+    c: 1   →  1
+    f: k * x^2 + b * x + c   →  x² + x + 1
+    result1: Solve(f(0) = 1, f(1) = 2, f'(1) = 0, k, b, c)   →  k = −1 ∧ b = 2 ∧ c = 1
+    result2: Solve(f(3) = 18, k)   →  k = 14/9
+    result3: Derivative(f(x), k)   →  x²
+    result4: Derivative(f(x), b)   →  x
+    result5: Solve(f(x) = 0, k, b)   →  ∅
+rename b c
+    error taken c
+copy result1
+    a: 1   →  1
+    d: 1   →  1
+    m: 1   →  1
+    g: a * x^2 + d * x + m   →  x² + x + 1
+    result6: Solve(g(0) = 1, g(1) = 2, g'(1) = 0, a, d, m)   →  a = −1 ∧ d = 2 ∧ m = 1
+save
+    the same
+
+g: y = m x + 1
+    m: 1   →  1
+    g: y = m * x + 1   →  x − y = −1
+Solve(g(2) = 7, m)
+    result1: Solve(g(2) = 7, m)   →  m = 3
+A = (0, 1)
+    A: (0, 1)   →  (0, 1)
+d = Distance(A, (m, 0))
+    d: Distance(A, (m, 0))   →  1.41421
+Solve(d = 5, m)
+    error unsolved Solve(d = 5, m)
+
+f(x) = m x + n
+    m: 1   →  1
+    n: 1   →  1
+    f: m * x + n   →  x + 1
+Solve({f(1) = 3, f(3) = 7}, {m, n})
+    result1: Solve(f(1) = 3, f(3) = 7, m, n)   →  m = 2 ∧ n = 1
+a = 2
+    a: 2   →  2
+Solve(a^2 = 9, a)
+    result2: Solve(a^2 = 9, a)   →  a = −3 ∨ a = 3
+
+f(x) = ln(sqrt(x) + 1/2) - x
+    f: ln(sqrt(x) + 1 / 2) - x   →  ln(√x + 1/2) − x
+Derivative(f)
+    f_1: Derivative(f(x))   →  (√x − 2x·√x − x)/(x(2√x + 1))
+Solve(f'(x) = 0)
+    result1: Solve(f'(x) = 0)   →  x = 1/4
+Extremum(f)
+    A: Extremum(f, 1)   →  (0.25, −0.25)
+
+f(x) = ln(sqrt(x) + 2) + x
+    f: ln(sqrt(x) + 2) + x   →  ln(√x + 2) + x
+Derivative(f)
+    f_1: Derivative(f(x))   →  (2x·√x + 4x + √x)/(2x(√x + 2))
+f'(4)
+    a: f'(4)   →  1.0625   = 17/16
+Solve(f'(x) = 17/16)
+    result1: Solve(f'(x) = 17 / 16)   →  x = 4
+Solve(f'(x) > 1)
+    result2: Solve(f'(x) > 1)   →  x > 0
+Solve(f'(x) >= 17/16)
+    result3: Solve(f'(x) >= 17 / 16)   →  0 < x ≤ 4
+Derivative(1/(sqrt(x) + 2) + 1/(sqrt(x) + sqrt(x+1)))
+    f_2: Derivative(1 / (sqrt(x) + 2) + 1 / (sqrt(x) + sqrt(x + 1)))   →  −(3x²·√(x + 1) + 3x²·√x + 4x² + 4x·√x·√(x + 1) + 6x·√(x + 1) + 8x·√x + 4x + 5√x)/(2x(x + 1)(2x² + 2x·√x·√(x + 1) + 8x·√(x + 1) + 8x·√x + 9x + 8√x·√(x + 1) + 4√x + 4))
+Derivative(1/(sqrt(x) + b) + 1/(sqrt(x) + sqrt(x+1)), x)
+    result4: Derivative(1 / (sqrt(x) + b) + 1 / (sqrt(x) + sqrt(x + 1)), x)   →  −(2bx² + b²x·√(x + 1) + b²x·√x + 3x²·√(x + 1) + 3x²·√x + 2bx·√x·√(x + 1) + 2bx + b²·√x + 2x·√(x + 1) + 4x·√x + √x)/(2x(x + 1)(2b²x + 2x² + 4bx·√(x + 1) + 4bx·√x + 2b²·√x·√(x + 1) + b² + 2x·√x·√(x + 1) + x + 2b·√x)), x > 0 ∧ b + √x ≠ 0 ∧ √(x + 1) + √x ≠ 0
+
+f(x) = If(x < 5, 0, x)
+    f: If(x < 5, 0, x)   →  {0, x < 5; x}
+g(x) = If(x < 7, 1, 5)
+    g: If(x < 7, 1, 5)   →  {1, x < 7; 5}
+d(x) = Derivative(f(x) + g(x))
+    d: Derivative(f(x) + g(x))   →  {0, x < 5; 1, x > 5 ∧ x ≠ 7}
+d(7)
+    a: d(7)   →  ?
+h(x) = f(x) + g(x)
+    h: f(x) + g(x)   →  f(x) + g(x)
+Solve(h'(x) = 1)
+    result1: Solve(h'(x) = 1)   →  x > 5 ∧ x ≠ 7
+Solve(f'(x) + g'(x) = 1)
+    result2: Solve(f'(x) + g'(x) = 1)   →  x > 5 ∧ x ≠ 7
+
+f(x) = If(x < 1, 0, If(x < 7, x, 5))
+    f: If(x < 1, 0, If(x < 7, x, 5))   →  {0, x < 1; {x, x < 7; 5}}
+d(x) = Derivative(f)
+    d: Derivative(f(x))   →  {0, x < 1 ∨ x > 7; 1, 1 < x < 7}
+d(7)
+    a: d(7)   →  ?
+
+f(x) = If(x < 5, 1, 9)
+    f: If(x < 5, 1, 9)   →  {1, x < 5; 9}
+g(x) = x, x >= 0
+    g: If(x >= 0, x)   →  x, x ≥ 0
+d(x) = Derivative(g(x) + f(x))
+    d: Derivative(g(x) + f(x))   →  1, x > 0 ∧ x ≠ 5
+d(5)
+    a: d(5)   →  ?
+Derivative(If(x < 7, x, 9) + If(x < 8, x, 9))
+    f_1: Derivative(If(x < 7, x, 9) + If(x < 8, x, 9))   →  {2, x < 7; 1, 7 < x < 8; 0, x > 8}
+Derivative(If(x < 0, 0, If(x<3, x^2, 6x-9)))
+    f_2: Derivative(If(x < 0, 0, If(x < 3, x^2, 6 * x - 9)))   →  {0, x < 0; 2x, 0 ≤ x < 3; 6, x ≥ 3}
+
+g: 2x + 3y = 6
+    g: 2 * x + 3 * y = 6   →  2x + 3y = 6
+Solve(g, y)
+    result1: Solve(g, y)   →  y = 2 − 2x/3
+Solve(g)
+    result2: Solve(g)   →  y = 2 − 2x/3
+h: x - y = 1
+    h: x - y = 1   →  x − y = 1
+Solve(g, h)
+    result3: Solve(g, h)   →  x = 9/5 ∧ y = 4/5
+c: x^2+y^2=25
+    c: x^2 + y^2 = 25   →  x² + y² = 25
+Solve(c, h)
+    result4: Solve(c, h)   →  x = −3 ∧ y = −4 ∨ x = 4 ∧ y = 3
+A = (0,1)
+    A: (0, 1)   →  (0, 1)
+B = (2,5)
+    B: (2, 5)   →  (2, 5)
+l = Line(A, B)
+    l: Line(A, B)   →  2x − y = −1
+Solve(l, h)
+    result5: Solve(l, h)   →  x = −2 ∧ y = −3
+k = Circle(A, 5)
+    k: Circle(A, 5)   →  x² + (y − 1)² = 25
+Solve(k, l)
+    result6: Solve(k, l)   →  x = −√5 ∧ y = 1 − 2√5 ∨ x = √5 ∧ y = 1 + 2√5
+Solve(k, y)
+    result7: Solve(k, y)   →  y = 1 − √(25 − x²) ∨ y = √(25 − x²) + 1, −5 ≤ x ≤ 5
+
+A = (0,0)
+    A: (0, 0)   →  (0, 0)
+B = (1,2)
+    B: (1, 2)   →  (1, 2)
+d = Distance(A, B)
+    d: Distance(A, B)   →  2.23607
+Solve(x^2=d)
+    result1: Solve(x^2 = d)   →  x ≈ −1.5 ∨ x ≈ 1.5
+m = Simplify(d)
+    m: Simplify(d)   →  ≈ 2.23607
+Extremum(x^2+d)
+    C: Extremum(x^2 + d, 1)   →  (0, 2.23607)
+Solve(d = sqrt(5))
+    error unsolved Solve(d = sqrt(5))
+C = (3,4)
+    C: (3, 4)   →  (3, 4)
+e1 = Distance(A, C)
+    e1: Distance(A, C)   →  5
+Solve(x^2 = e1)
+    result2: Solve(x^2 = e1)   →  x = −√5 ∨ x = √5
+
+f(x) = x
+    f: x   →  x
+Solve(m f = 1, f)
+    result1: Solve(m * f = 1, f)   →  f = 1/m, m ≠ 0
+g(x) = x^2
+    g: x^2   →  x²
+Solve(1/f = 1/b + 1/g, f)
+    result2: Solve(1 / f = 1 / b + 1 / g(x), f)   →  f = bx²/(x² + b), x² + b ≠ 0 ∧ b ≠ 0 ∧ x ≠ 0
+c = Circle((0,0), 2)
+    c: Circle((0, 0), 2)   →  x² + y² = 4
+Solve(E = m c^2, c)
+    result3: Solve(E = m * c^2, c)   →  c = −√(E/m) ∨ c = √(E/m), m ≠ 0 ∧ Em ≥ 0
+Solve(E = mc^2, c)
+    result4: Solve(E = m * c^2, c)   →  c = −√(E/m) ∨ c = √(E/m), m ≠ 0 ∧ Em ≥ 0
+
+a=3
+    a: 3   →  3
+G=Expand((a+b)^2)
+    G: Expand((a + b)^2)   →  b² + 6b + 9
+copy G
+    b_1: 3   →  3
+    result1: Expand((b_1 + b)^2)   →  b² + 6b + 9
+save
+    the same
+
+Simplify(l n (a+b))
+    result1: Simplify(l * n * (a + b))   →  l·n(a + b)
+Factor(a b s c + a b s)
+    result2: Factor(a * b * s * c + a * b * s)   →  ab·s(c + 1)
+Simplify(c o t (u+1))
+    result3: Simplify(c * o * t * (u + 1))   →  co·t(u + 1)
+Solve(x^2 = l n)
+    result4: Solve(x^2 = l * n)   →  x = −√(l·n) ∨ x = √(l·n), l·n ≥ 0
+
+m=3
+    m: 3   →  3
+t="{Expand((p+q)^2)}"
+    t: "{Expand((p + q)^2)}"   →  p² + 2pq + q²
+rename m p
+save
+    the same
+
+a=2
+    a: 2   →  2
+q=sqrt(a)
+    q: sqrt(a)   →  1.41421   = √2
+u=a/3
+    u: a / 3   →  0.66667   = 2/3
+f(x)=x^2-x
+    f: x^2 - x   →  x² − x
+f'(sqrt(2))
+    b: f'(sqrt(2))   →  1.82843   = 2√2 − 1
+(f(1/3), 0)
+    A: (f(1 / 3), 0)   →  (−0.22222, 0)   = (−2/9, 0)
+(sqrt(a),1/3)
+    B: (sqrt(a), 1 / 3)   →  (1.41421, 0.33333)   = (√2, 1/3)
+If(a>1, sqrt(12), 3)
+    c: If(a > 1, sqrt(12), 3)   →  3.4641   = 2√3
+v=sqrt(2)
+    v: sqrt(2)   →  1.41421
+w=2/3
+    w: 2 / 3   →  0.66667
+Simplify(3*0.12345)
+    result1: Simplify(3 * 0.12345)   →  0.37035   = 0.37035
+Simplify(3*0.1234)
+    result2: Simplify(3 * 0.1234)   →  0.3702   = 0.3702
+Simplify(3*0.123)
+    result3: Simplify(3 * 0.123)   →  0.369   = 0.369
+Simplify(1/8+0.1)
+    result4: Simplify(1 / 8 + 0.1)   →  0.225   = 9/40
+Simplify(0.12345*x+x)
+    f_1: Simplify(0.12345 * x + x)   →  1.12345x
+Simplify(3*0.12345678)
+    result5: Simplify(3 * 0.12345678)   →  0.37037   = 0.37037034
+a=0.12345
+    a: 0.12345   →  0.12345
+Extremum(x^2-a)
+    C: Extremum(x^2 - a, 1)   →  (0, −0.12345)   = (0, −0.12345)
+Simplify(a+a)
+    result6: Simplify(a + a)   →  0.2469   = 0.2469
+b=3a
+    b: 3 * a   →  0.37035   = 0.37035
+c=a/7
+    c: a / 7   →  0.01764   = 0.12345/7
+Expand((x+a)^2)
+    f_2: Expand((x + a)^2)   →  x² + 0.2469x + 0.0152399025
+
+Solve({a+b+c=2, c=1, 2a+b=0},{a,b,c})
+    result1: Solve(a + b + c = 2, c = 1, 2 * a + b = 0, a, b, c)   →  a = −1 ∧ b = 2 ∧ c = 1
+f(x) = p x^2 + q x + r
+    p: 1   →  1
+    q: 1   →  1
+    r: 1   →  1
+    f: p * x^2 + q * x + r   →  x² + x + 1
+Solve({f(0) = 1, f(1) = 2}, {q, r})
+    result2: Solve(f(0) = 1, f(1) = 2, q, r)   →  q = 0 ∧ r = 1
+Solve({f(0) = 1, f(1) = 2, f(3)=4}, {p,q, r})
+    result3: Solve(f(0) = 1, f(1) = 2, f(3) = 4, p, q, r)   →  p = 0 ∧ q = 1 ∧ r = 1
+Solve({f(0) = 1, f'(1) = 2}, {q, r})
+    result4: Solve(f(0) = 1, f'(1) = 2, q, r)   →  q = 0 ∧ r = 1
+Solve({r = 1, p+q+r = 2, 2p+q = 0}, {p,q, r})
+    result5: Solve(r = 1, p + q + r = 2, 2 * p + q = 0, p, q, r)   →  p = −1 ∧ q = 2 ∧ r = 1
+Solve({r = 1, p+q+r = 2, 2p+q = 0})
+    result6: Solve(r = 1, p + q + r = 2, 2 * p + q = 0)   →  ∅
+
+a=2
+    a: 2   →  2
+Simplify(If(a>1, sqrt(12), 3))
+    result1: Simplify(If(a > 1, sqrt(12), 3))   →  3.4641   = 2√3
+If(a>1, sqrt(12), 3)
+    b: If(a > 1, sqrt(12), 3)   →  3.4641   = 2√3
+If(2>1, sqrt(12), 3)
+    c: If(2 > 1, sqrt(12), 3)   →  3.4641   = 2√3
+f(x)=If(a>1, sqrt(12)x, 3)
+    f: If(a > 1, sqrt(12) * x, 3)   →  {√12·x, 2 > 1; 3}
+f(1)
+    d: f(1)   →  3.4641   = 2√3
+Solve(2=2)
+    result2: Solve(2 = 2)   →  ℝ
+Solve(2=3)
+    result3: Solve(2 = 3)   →  ∅
+Solve(sqrt(2)=sqrt(3))
+    result4: Solve(sqrt(2) = sqrt(3))   →  ∅
+
+Integral(sqrt(x)^2, x)
+    f_1: Integral(sqrt(x)^2, x)   →  x²/2, x ≥ 0
+Integral(e^(ln(x + b)), x)
+    result1: Integral(e^ln(x + b), x)   →  x²/2 + bx, x + b > 0
+Integral(e^(ln(b)) x, x)
+    result2: Integral(e^ln(b) * x, x)   →  bx²/2, b > 0
+Integral(b/b, x)
+    result3: Integral(b / b, x)   →  x, b ≠ 0
+Integral(1/sqrt(x))
+    f_2: Integral(1 / sqrt(x))   →  2√x
+Integral((x^2-1)/(x-1))
+    f_3: Integral((x^2 - 1) / (x - 1))   →  x²/2 + x
+Integral(If(x<1,0,1))
+    error nointegral Integral(If(x<1,0,1))
+Integral(If(x<1,x,1))
+    f_4: Integral(If(x < 1, x, 1))   →  {x²/2, x < 1; x − 1/2, x ≥ 1}
+Integral(If(x<1,0,If(x<2,1,3)))
+    error nointegral Integral(If(x<1,0,If(x<2,1,3)))
+f(x)=x^2, x>0
+    f: If(x > 0, x^2)   →  x², x > 0
+Integral(f)
+    f_5: Integral(f(x))   →  x³/3, x > 0
+Integral(Derivative(ln(x)))
+    f_6: Integral(Derivative(ln(x)))   →  ln(x), x > 0
+Integral(abs(x-1))
+    f_7: Integral(abs(x - 1))   →  |x − 1|(x − 1)/2
+Integral(max(x,2))
+    f_8: Integral(max(x, 2))   →  {2x, x < 2; x²/2 + 2, x ≥ 2}
+Integral(x^2, x>1)
+    error arguments Integral(number, boolean)
+Solve(x/a + a/x = 1, x)
+    result4: Solve(x / a + a / x = 1, x)   →  ∅
+Solve(a x abs(x) = 0, x)
+    result5: Solve(a * x * abs(x) = 0, x)   →  x = 0, a ≠ 0
+Solve(x sin(x) = 0)
+    result6: Solve(x * sin(x) = 0)   →  x = kπ, k ∈ ℤ
+Solve(e^(2x) - b e^x - 2 = 0, x)
+    result7: Solve(e^(2 * x) - b * e^x - 2 = 0, x)   →  x = ln((b + √(b² + 8))/2)
+Solve(b/(3x) + b/(b - x) = 1, x)
+    result8: Solve(b / (3 * x) + b / (b - x) = 1, x)   →  ∅
+Solve(a^2 x^2 + sqrt(a) = 0, x)
+    result9: Solve(a^2 * x^2 + sqrt(a) = 0, x)   →  ∅, a ≠ 0
+Solve(x^4 - b x^2 - 4 = 0, x)
+    result10: Solve(x^4 - b * x^2 - 4 = 0, x)   →  x = −√(2b + 2√(b² + 16))/2 ∨ x = √(2b + 2√(b² + 16))/2
+
+f(x) = x^2
+    f: x^2   →  x²
+Solve(x^2 = f(1/3) p, x)
+    result1: Solve(x^2 = f(1 / 3) * p, x)   →  x = −√p/3 ∨ x = √p/3, p ≥ 0
+f(x) = S
+    S: 1   →  1
+S = Solve(x^2=4)
+    error kind S
+f(x) = S
+    f: S   →  1
+b = !Solve(x=2)
+    error type formula
+E = Expand((p+1)^2)
+    E: Expand((p + 1)^2)   →  p² + 2p + 1
+b = E > 2
+    error type formula
+k = E == 2
+    error type formula
+t="{E + 1} {Derivative(f)} {Factor(x^2-1)} {f'(x)} {x^2} {Solve(x=2)}"
+    t: "{E + 1} {Derivative(f(x))} {Factor(x^2 - 1)} {f'(x)} {x^2} {Solve(x = 2)}"   →  p² + 2p + 2 0 (x − 1)(x + 1) f′(x) {x^2} x = 2
+s(u)=u^3
+    s: u^3   →  u³
+t2="{Derivative(s)} {s'} {s} {Factor(s)}"
+    t2: "{Derivative(s(x))} {s'(x)} {s} {Factor(s(x))}"   →  3u² s′(u) u³ u³
+save
+    the same
+Simplify(l n (a+b))
+    result2: Simplify(l * n * (a + b))   →  l·n(a + b)
+Factor(a b s c + a b s)
+    result3: Factor(a * b * s(x) * c + a * b * s(x))   →  abx³(c + 1)
+Simplify(c o t (u+1))
+    error type number * text
+Solve(x^2 = l n)
+    result4: Solve(x^2 = l * n)   →  x = −√(l·n) ∨ x = √(l·n), l·n ≥ 0
+Simplify(p i)
+    result5: Simplify(p * i)   →  ip
+A=(0,0)
+    A: (0, 0)   →  (0, 0)
+B=(1,2)
+    B: (1, 2)   →  (1, 2)
+d = Distance(A, B)
+    d: Distance(A, B)   →  2.23607
+Solve(x^2=d)
+    result6: Solve(x^2 = d)   →  x ≈ −1.5 ∨ x ≈ 1.5
+Solve(b x=d, x)
+    result7: Solve(b * x = d, x)   →  ≈ x = 2.24/b, b ≠ 0
+Solve(x^2<d)
+    result8: Solve(x^2 < d)   →  −1.49… < x < 1.49…
+Solve(d=sqrt(5))
+    error unsolved Solve(d=sqrt(5))
+(f(1/3), 0)
+    C: (f(1 / 3), 0)   →  (1, 0)
+(1/3, sqrt(2))
+    D: (1 / 3, sqrt(2))   →  (0.33333, 1.41421)
+If(d>1, sqrt(12), 3)
+    a: If(d > 1, sqrt(12), 3)   →  3.4641
+
+d=1.4953
+    d: 1.4953   →  1.4953
+A=(0,0)
+    A: (0, 0)   →  (0, 0)
+B=(1,2)
+    B: (1, 2)   →  (1, 2)
+e1 = Distance(A, B)
+    e1: Distance(A, B)   →  2.23607
+Solve(x^2<e1)
+    result1: Solve(x^2 < e1)   →  −1.49… < x < 1.49…
+Solve(x<e1)
+    result2: Solve(x < e1)   →  x < 2.23…
+Solve(x<e1/1000)
+    result3: Solve(x < e1 / 1000)   →  x < 0.0022…
+Solve(e^x>3x)
+    result4: Solve(e^x > 3 * x)   →  x < 0.61… ∨ x > 1.51…
+Solve(cos(x)<x)
+    result5: Solve(cos(x) < x)   →  x > 0.73…
+Solve(x>e1*1000000)
+    result6: Solve(x > e1 * 1000000)   →  x > 2236067.97…
+Solve(x/a + a/x = 1, x)
+    result7: Solve(x / a + a / x = 1, x)   →  ∅
+Solve(a x abs(x) = 0, x)
+    result8: Solve(a * x * abs(x) = 0, x)   →  x = 0, a ≠ 0
+Solve(x sin(x) = 0)
+    result9: Solve(x * sin(x) = 0)   →  x = kπ, k ∈ ℤ
+Solve((x-a) sin(x-a) = 0, x)
+    result10: Solve((x - a) * sin(x - a) = 0, x)   →  x = a + kπ, k ∈ ℤ
+Solve((x-pi) sin(x) = 0)
+    result11: Solve((x - pi) * sin(x) = 0)   →  x = kπ, k ∈ ℤ
+Solve(e^(2x) - b e^x - 2 = 0, x)
+    result12: Solve(e^(2 * x) - b * e^x - 2 = 0, x)   →  x = ln((b + √(b² + 8))/2)
+Solve(b/(3x) + b/(b - x) = 1, x)
+    result13: Solve(b / (3 * x) + b / (b - x) = 1, x)   →  ∅
+Solve(a^2 x^2 + sqrt(a) = 0, x)
+    result14: Solve(a^2 * x^2 + sqrt(a) = 0, x)   →  ∅, a ≠ 0
+Solve(x^4 - b x^2 - 4 = 0, x)
+    result15: Solve(x^4 - b * x^2 - 4 = 0, x)   →  x = −√(2b + 2√(b² + 16))/2 ∨ x = √(2b + 2√(b² + 16))/2
+Solve(x^4 + a^2 x^2 + 1 = 0, x)
+    result16: Solve(x^4 + a^2 * x^2 + 1 = 0, x)   →  ∅
+Solve(e^(2x) + 2e^x + a^2 = 0, x)
+    result17: Solve(e^(2 * x) + 2 * e^x + a^2 = 0, x)   →  ∅
+Solve(a/x + a/(a - x) = 1, x)
+    result18: Solve(a / x + a / (a - x) = 1, x)   →  ∅
+
+Integral(sqrt(x)^2, x)
+    f_1: Integral(sqrt(x)^2, x)   →  x²/2, x ≥ 0
+Integral(e^(ln(x + b)), x)
+    result1: Integral(e^ln(x + b), x)   →  x²/2 + bx, x + b > 0
+Integral(e^(ln(b)) x, x)
+    result2: Integral(e^ln(b) * x, x)   →  bx²/2, b > 0
+Integral(b/b, x)
+    result3: Integral(b / b, x)   →  x, b ≠ 0
+Integral(1/sqrt(x))
+    f_2: Integral(1 / sqrt(x))   →  2√x
+Integral(1/sqrt(x+b), x)
+    result4: Integral(1 / sqrt(x + b), x)   →  2√(x + b)
+Integral(x^n, x)
+    result5: Integral(x^n, x)   →  x^(n + 1)/(n + 1), n ≠ −1
+Integral((x^2-1)/(x-1))
+    f_3: Integral((x^2 - 1) / (x - 1))   →  x²/2 + x
+Integral(If(x<1,0,1))
+    error nointegral Integral(If(x<1,0,1))
+Integral(If(x<1,x,1))
+    f_4: Integral(If(x < 1, x, 1))   →  {x²/2, x < 1; x − 1/2, x ≥ 1}
+Integral(If(x<1,0,If(x<2,x-1,x^2-3)))
+    f_5: Integral(If(x < 1, 0, If(x < 2, x - 1, x^2 - 3)))   →  {0, x < 1; x²/2 − x + 1/2, 1 ≤ x < 2; x³/3 − 3x + 23/6, x ≥ 2}
+f(x)=x^2, x>0
+    f: If(x > 0, x^2)   →  x², x > 0
+Integral(f)
+    f_6: Integral(f(x))   →  x³/3, x > 0
+Integral(Derivative(ln(x)))
+    f_7: Integral(Derivative(ln(x)))   →  ln(x), x > 0
+g(x)=Derivative(ln(x))
+    g: Derivative(ln(x))   →  1/x, x > 0
+Integral(g)
+    f_8: Integral(g(x))   →  ln(x), x > 0
+g2(x) = Simplify((x^2 - 1)/(x - 1))
+    g2: Simplify((x^2 - 1) / (x - 1))   →  x + 1, x ≠ 1
+Integral(g2)
+    f_9: Integral(g2(x))   →  x²/2 + x, x ≠ 1
+Integral(abs(x-1))
+    f_10: Integral(abs(x - 1))   →  |x − 1|(x − 1)/2
+Integral(max(x,2))
+    f_11: Integral(max(x, 2))   →  {2x, x < 2; x²/2 + 2, x ≥ 2}
+Integral(min(x,x^2))
+    f_12: Integral(min(x, x^2))   →  {x²/2, x ≤ 0; x³/3, 0 < x < 1; x²/2 − 1/6, x ≥ 1}
+Integral(max(sin(x),0))
+    error nointegral Integral(max(sin(x),0))
+Integral(abs(x^2-1))
+    f_13: Integral(abs(x^2 - 1))   →  {x³/3 − x, x ≤ −1; x − x³/3 + 4/3, −1 < x < 1; x³/3 − x + 8/3, x ≥ 1}
+Integral(abs(sin(x)))
+    error nointegral Integral(abs(sin(x)))
+Integral(x abs(x-1))
+    f_14: Integral(x * abs(x - 1))   →  |x − 1|(2x² − x − 1)/6
+Integral(If(x>0,1/x))
+    f_15: Integral(If(x > 0, 1 / x))   →  ln(x), x > 0
+Integral(If(x!=1,x,1))
+    f_16: Integral(If(x != 1, x, 1))   →  x²/2
+Integral(If(x!=1,x))
+    f_17: Integral(If(x != 1, x))   →  x²/2, x ≠ 1
+Integral(If(b>0,x,1),x)
+    result6: Integral(If(b > 0, x, 1), x)   →  {x²/2, b > 0; x}
+Integral(If(x>b,x^2),x)
+    result7: Integral(If(x > b, x^2), x)   →  x³/3, x > b
+Integral(If(x<0,1/x,x))
+    error nointegral Integral(If(x<0,1/x,x))
+Integral(If(x<1,x,2-x))
+    f_18: Integral(If(x < 1, x, 2 - x))   →  {x²/2, x < 1; 2x − x²/2 − 1, x ≥ 1}
+Integral(ln(x)*x)
+    f_19: Integral(ln(x) * x)   →  x²·ln(x)/2 − x²/4
+Integral(1/x)
+    f_20: Integral(1 / x)   →  ln(|x|)
+Integral(x^2/x)
+    f_21: Integral(x^2 / x)   →  x²/2
+Integral(tan(x))
+    f_22: Integral(tan(x))   →  −ln(|cos(x)|)
+Integral(1/(x sqrt(x-1)))
+    f_23: Integral(1 / (x * sqrt(x - 1)))   →  2arctan(√(x − 1))
+Integral(1/x^2)
+    f_24: Integral(1 / x^2)   →  −1/x
+Integral(sqrt(x-1)^2+sqrt(4-x)^2)
+    f_25: Integral(sqrt(x - 1)^2 + sqrt(4 - x)^2)   →  3x, 1 ≤ x ≤ 4
+Integral(sqrt(x)^2*sqrt(b)^2,x)
+    result8: Integral(sqrt(x)^2 * sqrt(b)^2, x)   →  bx²/2, b ≥ 0 ∧ x ≥ 0
+Derivative(If(x < 7, x, 9) + If(x < 8, x, 9))
+    f_26: Derivative(If(x < 7, x, 9) + If(x < 8, x, 9))   →  {2, x < 7; 1, 7 < x < 8; 0, x > 8}
+Solve(1/(2 sqrt(x) (sqrt(x) + 2)) + x = 65/16)
+    result9: Solve(1 / (2 * sqrt(x) * (sqrt(x) + 2)) + x = 65 / 16)   →  x ≈ 0.0036 ∨ x = 4

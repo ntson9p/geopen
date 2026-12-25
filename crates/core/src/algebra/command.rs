@@ -8,7 +8,8 @@ use super::check::{Verdict, change, compare, equal, letters, primitive, with};
 use super::simplify::{Way, all, bin, rewrite};
 use super::solve::{Why, solve};
 use super::system::system;
-use crate::expr::{Expr, Func, Scope};
+use super::write::{decimals, has_decimals};
+use crate::expr::{Expr, Func, Id, Scope};
 use crate::formula;
 use crate::ops::{Kind, Op};
 use crate::value::Value;
@@ -67,7 +68,15 @@ thread_local! {
 /// The answer to a command with these arguments
 pub fn answer(op: Op, args: &[Expr], s: &dyn Scope) -> Result<Answer, Fail> {
     let mut left = LONGEST;
-    let mut v = args.iter().map(|a| closed(a, s, &mut left)).collect::<Result<Vec<_>, _>>()?;
+    // With f(x) = a x² and a number a, that is the unknown in `Solve(f(3) = 18, a)`.
+    let names = args.iter().skip(1).filter_map(|e| if let Expr::Letter(c) = e { Some((s.lookup(c)?, e.clone())) } else { None });
+    let open = Open(s, names.filter(|n| matches!(s.kind(n.0), Kind::Num | Kind::Angle)).collect());
+    let s: &dyn Scope = if open.1.is_empty() { s } else { &open };
+    let formula = |a: &Expr| match a {
+        Expr::Ref(i) if op == Op::Solve && matches!(s.kind(*i), Kind::Line | Kind::Circle | Kind::Conic) => s.equation(*i, s, &mut left),
+        a => closed(a, s, &mut left),
+    };
+    let mut v = args.iter().map(formula).collect::<Result<Vec<_>, _>>()?;
     if op == Op::Solve
         && let Some(i) = range(args, s)
     {
@@ -76,6 +85,49 @@ pub fn answer(op: Op, args: &[Expr], s: &dyn Scope) -> Result<Answer, Fail> {
     }
     recall(op, v)
 }
+
+/// The same objects, but some of the numbers are letters without a value.
+struct Open<'a>(&'a dyn Scope, Vec<(Id, Expr)>);
+
+impl Scope for Open<'_> {
+    fn lookup(&self, name: &str) -> Option<Id> {
+        self.0.lookup(name)
+    }
+    fn kind(&self, id: Id) -> Kind {
+        self.0.kind(id)
+    }
+    fn value(&self, id: Id) -> &Value {
+        self.0.value(id)
+    }
+    fn name(&self, id: Id) -> &str {
+        self.0.name(id)
+    }
+    fn var(&self) -> &str {
+        self.0.var()
+    }
+    fn var_of(&self, id: Id) -> &str {
+        self.0.var_of(id)
+    }
+    fn digits(&self) -> usize {
+        self.0.digits()
+    }
+    fn exact(&self, id: Id, top: &dyn Scope, left: &mut usize) -> Result<Expr, Fail> {
+        self.1.iter().find(|n| n.0 == id).map_or_else(|| self.0.exact(id, top, left), |n| Ok(n.1.clone()))
+    }
+    fn equation(&self, id: Id, top: &dyn Scope, left: &mut usize) -> Result<Expr, Fail> {
+        self.0.equation(id, top, left)
+    }
+    fn is_typed(&self, id: Id) -> bool {
+        self.0.is_typed(id)
+    }
+    fn uses(&self, id: Id, other: Id) -> bool {
+        self.0.uses(id, other)
+    }
+    fn is_open(&self, id: Id) -> bool {
+        self.1.iter().any(|n| self.0.uses(id, n.0)) || self.0.is_open(id)
+    }
+}
+
 /// Where the two numbers behind an equation start that say in which range to look
 pub fn range(args: &[Expr], s: &dyn Scope) -> Option<usize> {
     let i = args.len().checked_sub(2).filter(|i| *i > 0)?;
@@ -94,7 +146,14 @@ pub(super) fn recall(op: Op, v: Vec<Expr>) -> Result<Answer, Fail> {
     if let Some(r) = known {
         return r;
     }
-    let r = run(op, &key.1).map(|a| Answer { sure: a.sure && !key.1.iter().any(is_measured), ..a });
+    // In `x ≈ 1.50` it is said already.
+    let said = op == Op::Solve && key.1.iter().flat_map(letters).all(|l| Some(&l) == letters(&key.1[0]).first());
+    let mut r = run(op, &key.1).map(|a| Answer { sure: a.sure && (said || !key.1.iter().any(is_measured)), ..a });
+    if let Ok(a) = &mut r
+        && key.1.iter().any(has_decimals)
+    {
+        a.e = decimals(&a.e);
+    }
     MEMORY.with_borrow_mut(|m| {
         if m.len() >= 100 {
             drop(m.remove(0));
@@ -109,7 +168,7 @@ fn is_measured(e: &Expr) -> bool {
     let mut found = false;
     change(e, &mut |e| {
         if let Expr::Near(v) = e {
-            found |= !matches!(formula::Op::meant(*v, 0.0), formula::Op::Con(_, q) if q.known());
+            found |= !matches!(formula::Op::measured(*v, 0.0), formula::Op::Con(_, q) if q.known());
         }
         None
     });
@@ -150,10 +209,10 @@ pub fn closed(e: &Expr, s: &dyn Scope, left: &mut usize) -> Result<Expr, Fail> {
     *left = left.checked_sub(1).ok_or(Fail::Hard)?;
     let mut one = |a: &Expr| closed(a, s, left).map(Box::new);
     Ok(match e {
-        Expr::Ref(i) => s.exact(*i, left)?,
+        Expr::Ref(i) => s.exact(*i, s, left)?,
         Expr::Call(i, d, a) => {
             let a = one(a)?;
-            let mut f = s.exact(*i, left)?;
+            let mut f = s.exact(*i, s, left)?;
             if *d > 0 {
                 f = recall(Op::Derivative, vec![f, Expr::Num(f64::from(*d))])?.e;
             }
@@ -181,7 +240,10 @@ pub fn closed(e: &Expr, s: &dyn Scope, left: &mut usize) -> Result<Expr, Fail> {
 }
 /// The value of something that is known only as a number of the machine
 fn measured(e: &Expr, s: &dyn Scope) -> Result<Expr, Fail> {
-    number(&e.eval(s))
+    let mut d = vec![];
+    e.deps(&mut d);
+    // How it depends on an unknown is not known.
+    if d.iter().any(|&i| s.is_open(i)) { Err(Fail::Hard) } else { number(&e.eval(s)) }
 }
 pub fn number(v: &Value) -> Result<Expr, Fail> {
     match v {
@@ -355,7 +417,22 @@ fn run(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
         }
         Op::Antiderivative => {
             let x = variable(&f, asked)?;
-            let r = alone(|| super::integrate::antiderivative(&f, &x)).ok_or(Fail::Hard)?;
+            let r = alone(|| super::integrate::antiderivative(&f, &x)).or_else(|| {
+                // max(x, 2) is x for x ≥ 2 and 2 otherwise, and |x| is x for x ≥ 0 and −x otherwise.
+                let mut any = false;
+                let e = change(&f, &mut |e| {
+                    let (c, a, b) = match e {
+                        Expr::Fn(Func::Abs, v) => (bin('≥', v[0].clone(), Expr::Num(0.0)), v[0].clone(), Expr::Neg(Box::new(v[0].clone()))),
+                        Expr::Fn(Func::Max, v) => (bin('≥', v[0].clone(), v[1].clone()), v[0].clone(), v[1].clone()),
+                        Expr::Fn(Func::Min, v) => (bin('≤', v[0].clone(), v[1].clone()), v[0].clone(), v[1].clone()),
+                        _ => return None,
+                    };
+                    any = true;
+                    Some(Expr::Cmd(Op::If, Kind::Num, vec![c, a, b]))
+                });
+                let e = lift(&e, &mut LONGEST.clone()).ok().filter(|_| any)?;
+                alone(|| super::integrate::antiderivative(&e, &x))
+            }).ok_or(Fail::Hard)?;
             judged(primitive(&r, &f, &x), r)
         }
         _ => {
@@ -427,7 +504,7 @@ fn solutions(v: &[Expr]) -> Result<Answer, Fail> {
     let others = names.iter().any(|n| !asked.contains(n));
     let s = match &asked[..] {
         // 1 < 2
-        [] => return alone(|| solve(&whole, &Expr::Var(0))).map(|s| Answer { e: s.e, k: None, sure: true }).map_err(why),
+        [] => return alone(|| solve(&whole, &Expr::Var(0))).map(|s| Answer { e: s.e, k: None, sure: true }).map_err(|_| Fail::Hard),
         [x] if !others || one => alone(|| solve(&whole, x)),
         _ => alone(|| system(&list, &asked)),
     }.map_err(why)?;

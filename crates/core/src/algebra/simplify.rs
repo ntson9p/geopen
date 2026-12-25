@@ -5,7 +5,7 @@ use super::deep::{deep, pythagoras};
 use super::form::*;
 use super::int::{Int, Rat};
 use super::read::*;
-use super::write::{Writer, cost, int, rat, shortest};
+use super::write::{Writer, cost, decimals, has_decimals, int, rat, shortest};
 use super::zeros::{Set, is_rough, region};
 use super::{attempt, poly, spend};
 use crate::expr::{Expr, Func};
@@ -111,12 +111,23 @@ pub fn name(k: K) -> Expr {
 
 /// Is it known exactly, or are there only the first digits?
 pub fn equals(p: &Frac) -> char {
-    if super::zeros::is_rough(p) { '≈' } else { '≡' }
+    if super::zeros::is_rough(p) || is_measured(p) { '≈' } else { '≡' }
+}
+/// Is there a length in it that was measured?
+fn is_measured(u: &Frac) -> bool {
+    let sum = |s: &Sum| is_measured(&Frac::sum(s.clone()));
+    u.kernels().iter().any(|k| match &*kernel(*k) {
+        Kernel::Real(_) => true,
+        Kernel::Exp(u) => is_measured(u),
+        Kernel::Root(_, s) | Kernel::Abs(s) => sum(s),
+        Kernel::Fn(_, a) => a.iter().any(is_measured),
+        _ => false,
+    })
 }
 /// A number in its shortest form
 pub fn neat(p: &Frac) -> Expr {
     // Digits of 3 − t², where t is known only by its digits
-    if super::zeros::is_rough(p)
+    if (super::zeros::is_rough(p) || is_measured(p))
         && let Some(i) = p.interval()
     {
         return Expr::Near(i.best());
@@ -247,7 +258,7 @@ pub fn covers(have: &[Cond], wanted: &[Cond]) -> Option<()> {
     have.iter().all(|c| wanted.iter().any(|d| follows(c, d))).then_some(())
 }
 /// Does c hold wherever d holds?
-fn follows(c: &Cond, d: &Cond) -> bool {
+pub fn follows(c: &Cond, d: &Cond) -> bool {
     let product = |u: &Frac| u.n.mul(&u.d);
     match (c, d) {
         (Cond::NonZero(a), Cond::NonZero(b) | Cond::Pos(b)) => a.primitive() == b.primitive(),
@@ -418,7 +429,7 @@ pub fn forms(u: &Frac, conds: &[Cond]) -> Vec<Expr> {
         push(attempt(MOST, || one_log(u)));
     }
     for u in us.clone() {
-        if let Some(v) = attempt(MOST, || no_roots_below(&u)) && !us.contains(&v) {
+        if let Some(v) = attempt(MOST, || no_roots_below(&u).filter(|v| no_new_gap(v, &u, conds))) && !us.contains(&v) {
             us.push(v);
         }
     }
@@ -449,6 +460,14 @@ pub fn no_sizes(u: &Frac, conds: &[Cond]) -> Frac {
         }
     }
     u
+}
+/// 1/(√x + 2) = (√x − 2)/(x − 4), but not for x = 4.
+fn no_new_gap(new: &Frac, old: &Frac, conds: &[Cond]) -> bool {
+    let mut have = conds.to_vec();
+    have.push(Cond::NonZero(old.d.clone()));
+    // Below the roots nothing is negative, either.
+    have.extend(old.kernels().iter().filter_map(|k| if let Kernel::Root(n, s) = &*kernel(*k) && n % 2 == 0 { Some(Cond::NonNeg(s.clone())) } else { None }));
+    new.d.is_fixed() || covers(&[Cond::NonZero(new.d.clone())], &have).is_some()
 }
 /// Makes the denominator free of square roots: (x − 1)/(√x − 1) = √x + 1
 pub fn no_roots_below(u: &Frac) -> Option<Frac> {
@@ -554,6 +573,9 @@ fn one(e: &Expr, way: Way) -> Option<Expr> {
         Way::Factor => w.factored(&u, true)?,
         Way::Simple => {
             let mut v = forms(&u, &r.conds);
+            if has_decimals(e) {
+                v.iter_mut().for_each(|e| *e = decimals(e));
+            }
             // Nothing is simpler than what is as short.
             v.sort_by_key(cost);
             v.into_iter().next()?
