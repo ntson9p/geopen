@@ -397,6 +397,8 @@ class Judge:
                     # 81 + log(x) is 0 on the way.
                     a, b, c = v
                     if abs(b - a) > 1e-3 and (c - b) / (b - a) > 1.3: return True
+                    # A logarithm of a logarithm grows less and less, but without end. No sample can show more.
+                    if self.c["f"].count("log") + self.c["f"].count("ln") > 1 and abs(b - a) > 1e-3 and (c - b) / (b - a) > 0.3: self.notes.append("slow"); return True
         # An irrational number: the largest value nearby
         best = max((float(abs(w)) if abs(w) < 1e300 else 1e300 for i in range(-20, 21) for w in [self.f(Q(x) + i * Q(max(abs(x), 1e-3)) / 10 ** 16)] if w not in (None, UNKNOWN)), default=0)
         away = max((float(abs(w)) if abs(w) < 1e300 else 1e300 for s in (-1, 1) for w in [self.f(Q(x) + s * Q(max(abs(x), 1e-3)) / 10 ** 6)] if w not in (None, UNKNOWN)), default=0)

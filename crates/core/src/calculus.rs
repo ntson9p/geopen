@@ -1260,6 +1260,12 @@ fn area(t: &Tape, a: f64, b: f64, f: &Tears, tol: f64, enough: usize, n: usize) 
             if (near[k] - ends[k]) * f64::from(dir) <= 0.0 {
                 continue;
             }
+            // No values on this side, up to the next place: acos(floor(atan(x))) left of −tan 1
+            if s.sides[k].lim == Lim::Undefined {
+                let m = I::at(near[k] + (s.p.i.mid() - near[k]) * 0.5);
+                let none = s.sides[k].sure || f.crowds.is_empty() && t.jet(m, 1).is_none();
+                return Err(if none { Stop::Nothing } else { Stop::Hard });
+            }
             // Close to the place the function is a series, and that has an integral.
             match mass(t, s.p, dir, space.min(0.125 * (1.0 + s.p.i.mag())), tol * 0.01) {
                 Some(Ok((v, d))) => {
@@ -1795,6 +1801,11 @@ mod tests {
         // The number π/2 of the machine is smaller than the real one.
         let half = PI / 2.0;
         assert_eq!(integral(&tape("tan(x)"), 0.0, half, (0.0, half.next_up())), Err(true));
+        // No values at all left of −tan 1, and nothing but the constant π on its right
+        for (l, r) in [(-5.10465659512898, 5.704164522812888), (-5.0, 5.0), (-1.6, 0.0)] {
+            assert_eq!(integral(&tape("acos(floor(atan(x)))"), l, r, (l, r)), Err(true));
+            assert_eq!(integral(&tape("sqrt(ceil(sinh(x))/2)"), l, r, (l, r)), Err(true));
+        }
         assert!(integral(&tape("cos(x)^0.5"), 0.0, half, (0.0, half.next_up())).is_ok_and(|v| v.has(1.1981402347355922) && v.width() < 1e-9));
         let v = integral(&tape("sin(1/x)"), 0.0, 1.0, (0.0, 1.0)).unwrap();
         assert!(v.has(0.5040670619069284) && v.width() < 1e-3, "{v:?}");

@@ -110,6 +110,9 @@ def judge(c):
                 """1/tan(x) is no zero where tan(x) has no value, and a missing point is no extremum."""
                 truth.HUGE = False
                 if (y := t.raw(z)) is None or truth.HUGE or (r := t.raw(arb(str(round(float(z), 9))))) is None: return True
+                # ln(abs(tan(x) - 2)) grows without end, and no slower the closer it gets.
+                near = [t.raw(z + arb(10) ** -k) for k in (12, 18, 24)]
+                if None not in near and abs(near[1] - near[2]) > 0.9 * abs(near[0] - near[1]) and abs(near[0] - near[1]) > 1e-6: return True
                 # Or one that lies somewhere else, like 0 for sign(x^2) + x^4
                 return abs(float(z) - round(float(z), 9)) < 1e-15 and abs(float(y - r)) > 1e-6
             for i in range(len(xs) - 1):

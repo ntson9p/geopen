@@ -92,6 +92,10 @@ impl Special {
         let Lim::At(v) = self.here.lim else { return false };
         self.sides.iter().all(|s| matches!(s.lim, Lim::At(l) if !l.and(v).is_empty()))
     }
+    /// Does surely nothing happen there?
+    fn calm(&self) -> bool {
+        self.joined() && self.sure() && !self.doubt
+    }
     /// Is there surely nothing, neither at the place nor beside it?
     fn gap(&self) -> bool {
         self.sure() && [&self.here, &self.sides[0], &self.sides[1]].iter().all(|s| s.lim == Lim::Undefined)
@@ -232,14 +236,15 @@ pub fn tears(t: &Tape, a: f64, b: f64, px: f64) -> Tears {
     for s in std::mem::take(&mut r.list) {
         match list.last_mut() {
             Some(p) if s.p.i.lo <= p.p.i.hi.next_up() && (p.p.q.known() || s.p.q.known()) => {
-                if s.p.q.known() {
+                if p.calm() || s.p.q.known() && !s.calm() {
                     *p = s;
                 }
             }
             Some(p) if s.p.i.hi - p.p.i.lo <= 64.0 * f64::EPSILON * s.p.i.mag() && !(p.p.q.known() && s.p.q.known()) => {
                 let q = if p.p.q.known() { p.p.q } else { s.p.q };
                 let i = p.p.i.or(s.p.i);
-                *p = Special::new(t, if q.known() { Point::frac(q) } else { Point { i, q } }, px);
+                let doubt = p.doubt || s.doubt;
+                *p = Special { doubt, ..Special::new(t, if q.known() { Point::frac(q) } else { Point { i, q } }, px) };
                 p.p.i = i;
             }
             _ => list.push(s),
@@ -303,12 +308,11 @@ fn refine(t: &Tape, g: I, size: f64, budget: &mut usize, list: &mut Vec<Special>
                 }
                 left -= 1;
                 if let Some(q) = [Q::decimal(v), Q::exact(v)].into_iter().find(|q| q.known() && t.exact(*q).1) {
+                    // Where nothing happens at this number, the place is another one: sqrt(ceil(sinh(x))) is the root of
+                    // 0 everywhere right of its end, which looks special to the fractions.
                     let at = Special::new(t, Point::frac(q), size);
-                    let calm = at.joined() && at.sure() || at.gap();
-                    if !calm || !s.sure() {
-                        s = Special { doubt: calm, ..at };
-                    }
-                    if !calm {
+                    if !(at.calm() || at.gap()) {
+                        s = at;
                         break;
                     }
                 }
@@ -908,6 +912,9 @@ mod tests {
 
     #[test]
     fn noise_is_never_shown_as_a_graph() {
+        // Every number right of this end looks special, because it is the root of 0, but only the end itself is.
+        let ends = draw("sqrt(ceil(sinh(x))/2)", -3.0, 1.0, -1.0, 2.0).marks;
+        assert!(ends.iter().any(|m| (m.x + 0.881373587019543).abs() < 1e-14 && m.y == 0.0 && m.open && m.sure), "{ends:?}");
         // Rounding makes steps or a flat line of these. They were drawn without a mark.
         for (f, h) in [("(x + 10^17) - 10^17", 4.0), ("sin(x + 10^17)", 2.0), ("ln(exp(40) + x) - 40", 1e-16)] {
             let p = draw(f, -5.0, 5.0, -h, h);

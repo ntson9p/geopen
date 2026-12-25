@@ -323,3 +323,11 @@ sin((x*x)^3)*x ; -3 3 -5 5
 cbrt(((x-2)+ln(x))) ; -3 3 -5 5
 sqrt(x*floor(1/x)) ; -3 3 -5 5
 sqrt(round(4/(x))*x) ; -3 3 -5 5
+sqrt(log(log(4/(x)))) ; -3 3 -4 4
+acos(floor(atan(x))) ; -5.10465659512898 5.704164522812888 -4 4
+sqrt(ceil(sinh(x))/2) ; -6.920680243298985 2.486396390396445 -4 4
+asin(tanh(exp(x))) ; -3 3 -4 4
+ln(abs(round(x+0.3)+tan(x))) ; -6.8 3.9 -4 4
+asin(ceil(x*x-2)/2) ; -3 3 -4 4
+ln(floor(3*sin(x))+1) ; -6 6 -4 4
+If(x<1, sqrt(floor(x)), ln(x-2)) ; -3 5 -4 4

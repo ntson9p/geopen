@@ -1003,6 +1003,10 @@ mod tests {
             ("UpperSum(sqrt(x*floor(1/x)), -1, 0, 1)", "-?"),
             ("LowerSum(sqrt(round(4/x)*x), -3, 4, 7)", "-?"),
             ("LowerSum(ln(x), 0, 1, 2)", "-"),
+            ("f(x)=asin(tanh(exp(x))); f'(pi)", "-?"),
+            ("f(x)=acos(cos(x)); f'(pi)", "-"),
+            ("f(x)=asin(sin(x)); f'(pi/2)", "-"),
+            ("f(x)=abs(tan(x)-1); f'(pi/4)", "-"),
             // Constants of school are exact.
             ("Asymptote(1/(log(10)-exp(x)))", "x=0 y=0x+1 y=0x+0"),
             ("Asymptote(1/(ln(e^2)-2exp(x)))", "x=0 y=0x+0.5 y=0x+0"),

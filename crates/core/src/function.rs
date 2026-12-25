@@ -105,7 +105,11 @@ impl Fun {
                 return match s.here.lim {
                     Lim::At(v) if v.is_finite() => Some((v, s.here.sure)),
                     l => {
-                        doubt(l == Lim::Undefined);
+                        // The number is meant to be the place, like π for the corner of acos(cos(x)). But if there seems
+                        // to be nothing on one side, it can be rounding: tanh(23) is so close to 1 that asin(tanh(x))
+                        // seems to end there.
+                        let end = s.sides.iter().any(|s| s.lim == Lim::Undefined && !s.sure);
+                        doubt(l == Lim::Undefined && (s.here.sure || !end));
                         None
                     }
                 };
