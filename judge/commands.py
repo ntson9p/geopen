@@ -401,7 +401,8 @@ class Judge:
         for s, e in ends.items():
             if e in (None, UNKNOWN) or any(v[2] != 0 and close(arb(v[3] / v[2]), e[0]) and close(arb(v[1] - v[3] / v[2] * v[0]), e[1]) for v, _ in lines): continue
             # The graph itself is a line there
-            if all(y not in (None, UNKNOWN) and abs(y - e[0] * x - e[1]) < arb(10) ** -100 for x in (s * 10 ** 7, s * 10 ** 7 + 3) for y in [self.f(Q(x))]): continue
+            y = [self.f(Q(s * 10 ** 7 + d)) for d in (0, 3, 7)]
+            if all(v not in (None, UNKNOWN) for v in y) and abs((y[1] - y[0]) / 3 - (y[2] - y[0]) / 7) < arb(10) ** -100 and close(y[0] - (y[1] - y[0]) / 3 * s * 10 ** 7, e[1]): continue
             if abs(e[0]) > 1e150 or abs(e[1]) > 1e150 : continue
             self.fail(src, "lost", s, *e)
         # Poles that are missing

@@ -148,14 +148,18 @@ def judge(c):
         else:
             y = [0.0 if p is None else float(p) for p in y]
             s, h = sum(y) * (b - a) / n, (b - a) / n
-            rough = h * sum(abs(p - q) for p, q in zip(y, y[1:])) + 1e-12
+            # The sum over all steps is too small for a single step beside the end.
+            rough = h * (sum(abs(p - q) for p, q in zip(y, y[1:])) + max(map(abs, y))) + 1e-12
             if max(map(abs, y)) < 1e4 and not v[0] - 2 * rough <= s <= v[1] + 2 * rough: bad.append(("wrong", "integral", v, s, rough))
             # More exactly where the function is smooth: three rules that agree
             def gauss(m):
                 w = [(-0.9061798459386640, 0.2369268850561891), (-0.5384693101056831, 0.4786286704993665), (0.0, 0.5688888888888889), (0.5384693101056831, 0.4786286704993665), (0.9061798459386640, 0.2369268850561891)]
-                k = (b - a) / m / 2
-                z = [(w1, t.raw(arb(a + (2 * i + 1) * k + k * x1))) for i in range(m) for x1, w1 in w]
-                return None if any(p is None for _, p in z) else sum(w1 * float(p) for w1, p in z) * k
+                # Two different parts: with equal steps, all rules agree on a wrong value if two jumps lie symmetrically.
+                c, z = a + 0.382 * (b - a), []
+                for l, r, n in ((a, c, m // 3), (c, b, m - m // 3)):
+                    k = (r - l) / n / 2
+                    z += [(w1 * k, t.raw(arb(l + (2 * i + 1) * k + k * x1))) for i in range(n) for x1, w1 in w]
+                return None if any(p is None for _, p in z) else sum(w1 * float(p) for w1, p in z)
             p, q, r = gauss(100), gauss(170), gauss(233)
             if None not in (p, q, r) and max(abs(p - q), abs(q - r)) < 1e-13 * (1 + abs(p)):
                 notes.append("exact")
