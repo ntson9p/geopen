@@ -4,6 +4,7 @@
 use crate::doc::*;
 use crate::draw::*;
 use crate::expr::*;
+use crate::function::with_doubt;
 use crate::json::*;
 use crate::math::*;
 use crate::ops::{self, Kind, Op, Ty};
@@ -66,6 +67,8 @@ enum Drag {
     /// Draws with the tool from the start to the end of the drag
     Tool,
     Box,
+    /// Stretches the drawing along an axis
+    Axis(usize),
 }
 
 pub struct Engine {
@@ -87,6 +90,8 @@ pub struct Engine {
     start: [f64; 2],
     last: [f64; 2],
     moved: bool,
+    /// The view of the last click
+    touched: ViewNo,
     /// Free point that moves up and down in the spatial view
     vertical: Option<Id>,
     style_from: Option<Id>,
@@ -119,7 +124,7 @@ impl Engine {
         Engine {
             doc: Doc::new(), set: Settings::default(), theme: LIGHT, v2: View2::default(), v3: View3::default(),
             undo: vec![], redo: vec![], tool: &TOOLS[0], picks: vec![], ask: None, selected: vec![], hover: None,
-            preview: None, drag: Drag::None, start: [0.0; 2], last: [0.0; 2], moved: false, vertical: None,
+            preview: None, drag: Drag::None, start: [0.0; 2], last: [0.0; 2], moved: false, touched: 0, vertical: None,
             style_from: None, changes: u32::MAX, list: DrawList::default(), read_only: false,
             traces: vec![], step: None, notice: None,
         }
@@ -239,12 +244,20 @@ impl Engine {
     fn leave_traces(&mut self) {
         let doc = &self.doc;
         for (n, v) in doc.iter().filter(|(n, v)| n.style.trace && doc.is_shown(n) && v.is_defined()) {
-            if !matches!(v, Value::Num(_) | Value::Text { .. } | Value::Solid(_) | Value::Plane(_))
+            if !matches!(v, Value::Num(_) | Value::Area(_) | Value::Text { .. } | Value::Solid(_) | Value::Plane(_))
                 && self.traces.iter().rev().take(64).find(|t| t.0 == n.id).is_none_or(|t| t.1 != *v)
             {
                 self.traces.push((n.id, v.clone()));
             }
         }
+        // A graph has many more lines than anything else.
+        let graph = |t: &(Id, Value)| matches!(t.1, Value::Function(_));
+        let mut many = self.traces.iter().filter(|t| graph(t)).count().saturating_sub(100);
+        self.traces.retain(|t| {
+            let old = many > 0 && graph(t);
+            many -= usize::from(old);
+            !old
+        });
         const MAX: usize = 3000;
         if self.traces.len() > MAX {
             self.traces.drain(..self.traces.len() - MAX);
@@ -302,9 +315,9 @@ impl Engine {
         let Some(j) = j else { return err("file", "") };
         let part = Doc::read_objects(j.arr("objects").unwrap_or(&[]))?;
         // On an empty page the copy goes where the original was.
-        let k = if self.doc.iter().next().is_none() { 0.0 } else { 30.0 / if view == 0 { self.v2.scale } else { self.v3.scale } };
-        let k = if k == 0.0 { 0.0 } else { nice_step(k) };
-        let by = if view == 0 { v3(k, -k, 0.0) } else { v3(k, k, 0.0) };
+        let step = |scale: f64| if self.doc.iter().next().is_none() { 0.0 } else { nice_step(30.0 / scale) };
+        let k = step(self.v3.scale);
+        let by = if view == 0 { v3(step(self.v2.scale), -step(self.v2.sy()), 0.0) } else { v3(k, k, 0.0) };
         let names: Vec<&str> = j.arr("copied").unwrap_or(&[]).iter().filter_map(Json::as_str).collect();
         let picked: Vec<usize> = part.iter().enumerate().filter(|(_, (n, _))| names.contains(&n.name.as_str())).map(|(i, _)| i).collect();
         let ids = self.edit(|d| Ok(d.insert(&part, by)))?;
@@ -414,11 +427,12 @@ impl Engine {
         if self.read_only {
             return err("readOnly", src);
         }
-        let line = 1.6 * self.set.font as f64 / self.v2.scale;
+        let line = 1.6 * self.set.font as f64 / self.v2.sy();
         self.edit(|d| {
             let before = d.next_id();
-            let ids = d.define(src)?;
+            let (ids, _) = d.define_with_sliders(src, None)?;
             corners(d, &ids);
+            paint(d, &ids.iter().copied().filter(|&i| i >= before).collect::<Vec<_>>());
             // A new text goes below those that are at its place already.
             for &id in &ids {
                 if id < before || d.kind(id) != Kind::Text {
@@ -436,7 +450,7 @@ impl Engine {
         })
     }
     pub fn redefine(&mut self, id: Id, src: &str) -> Result<(), Error> {
-        self.edit(|d| d.redefine(id, src))
+        self.edit(|d| d.define_with_sliders(src, Some(id)).map(|_| ()))
     }
     pub fn rename(&mut self, id: Id, name: &str) -> Result<(), Error> {
         if self.doc.lookup(name.trim()) == Some(id) {
@@ -503,6 +517,7 @@ impl Engine {
         match self.doc.value(id) {
             Value::Point(p) | Value::Vector { v: p, .. } => Some(vec![p.x, p.y, p.z]),
             Value::Num(n) => Some(vec![n.v]),
+            Value::Area(a) => Some(vec![a.v]),
             Value::Bool(b) => Some(vec![*b as u8 as f64]),
             Value::Angle(a) => Some(vec![a.v]),
             _ => None,
@@ -575,6 +590,15 @@ impl Engine {
             self.touch(change::VIEW3);
         }
     }
+    /// Makes a unit on the y-axis of the flat view `ratio` times as large as one on the x-axis.
+    pub fn set_ratio(&mut self, ratio: f64) {
+        if ratio.is_finite() && ratio > 0.0 {
+            let o = self.v2.at(ORIGIN);
+            let seen = o[0] >= 0.0 && o[0] <= self.v2.w && o[1] >= 0.0 && o[1] <= self.v2.h;
+            self.v2.stretch(if seen { o } else { [self.v2.w / 2.0, self.v2.h / 2.0] }, 1.0, ratio / self.v2.ratio);
+            self.touch(change::VIEW2 | change::STATE);
+        }
+    }
     pub fn pan(&mut self, view: ViewNo, dx: f64, dy: f64) {
         if view == 0 {
             self.v2.pan(dx, dy);
@@ -599,11 +623,11 @@ impl Engine {
     pub fn fit_beside(&mut self, view: ViewNo, cover: Cover) {
         let cover = cover.map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
         if view == 0 { self.v2.fit(&self.doc, cover) } else { self.v3.fit(&self.doc, cover) }
-        self.touch(change::DRAW);
+        self.touch(change::DRAW | change::STATE);
     }
     pub fn home(&mut self, view: ViewNo) {
         if view == 0 { self.v2.reset() } else { self.v3.reset() }
-        self.touch(change::DRAW);
+        self.touch(change::DRAW | change::STATE);
     }
 
     // -------------------------------------------------------------------- tools
@@ -770,18 +794,51 @@ impl Engine {
                 let (a, b) = if a.id <= b.id { (a, b) } else { (b, a) };
                 let (Some(ta), Some(tb)) = (self.part_name(a), self.part_name(b)) else { continue };
                 let (x, y) = (self.part_value(a), self.part_value(b));
-                let best = crate::geo::intersect(&x, &y)
+                let (list, ranged) = ops::crossings(&x, &y, self.range(view));
+                let range = if ranged { format!("{}, {}, ", show_num(self.range(view).0), show_num(self.range(view).1)) } else { String::new() };
+                let best = list
                     .into_iter()
                     .enumerate()
                     .filter_map(|(k, p)| Some((k, dist(self, p?))))
                     .filter(|q| q.1 <= tol)
                     .min_by(|a, b| a.1.total_cmp(&b.1));
                 if let Some((k, _)) = best
-                    && let Some(id) = self.reuse(&format!("Intersect({ta}, {tb}, {})", k + 1))
+                    && let Some(id) = self.reuse(&format!("Intersect({ta}, {tb}, {range}{})", k + 1))
                 {
                     return Some(id);
                 }
             }
+        }
+        // A graph and an axis: a zero, or the value at 0
+        if let (true, Some(h)) = (view == 0 && self.set.axes[0], curves.iter().find(|h| self.doc.kind(h.id) == Kind::Function)) {
+            let at = self.v2.at(ORIGIN);
+            for (i, axis, name) in [(1, AXIS_X, "xAxis"), (0, AXIS_Y, "yAxis")] {
+                if (s[i] - at[i]).abs() > 9.0 {
+                    continue;
+                }
+                let range = self.range(view);
+                let (list, ranged) = ops::crossings(self.doc.value(h.id), self.doc.value(axis), range);
+                let best = list.into_iter().enumerate().filter_map(|(k, p)| Some((k, dist(self, p?)))).min_by(|a, b| a.1.total_cmp(&b.1));
+                let range = if ranged { format!("{}, {}, ", show_num(range.0), show_num(range.1)) } else { String::new() };
+                if let Some((k, _)) = best.filter(|b| b.1 <= 9.0)
+                    && let Some(id) = self.reuse(&format!("Intersect({name}, {}, {range}{})", self.doc.name(h.id), k + 1))
+                {
+                    return Some(id);
+                }
+            }
+        }
+        if is_on_axis(self.tool.id) {
+            // A limit on the x-axis
+            let mut p = self.free_at(view, s, 0.0, true)?;
+            let (step, scale) = self.x_steps(view);
+            let grid = tidy(v3((p.x / step).round() * step, 0.0, 0.0), 1.0 / step).x;
+            if self.set.snap && !alt && self.set.grid[view] && (grid - p.x).abs() * scale <= 6.0 {
+                p.x = grid;
+            }
+            let id = self.doc.define("Point(xAxis)").ok()?[0];
+            self.doc.move_point(id, v3(p.x, 0.0, 0.0));
+            self.doc.update(&[id]);
+            return Some(id);
         }
         // On one object: always for lines, for surfaces only in space.
         let on = curves.first().copied().or(hits.iter().find(|h| view == 1 && h.rank == 3));
@@ -794,13 +851,48 @@ impl Engine {
             if ops::Ty::Path.accepts(k)
                 && let Ok(ids) = self.doc.define(&format!("{cmd}({t})"))
             {
-                self.doc.move_point(ids[0], h.at);
-                self.doc.update(&ids);
+                self.put(view, ids[0], h.at, alt);
                 return Some(ids[0]);
             }
         }
         let p = self.free_at(view, s, 0.0, alt)?;
         Some(self.doc.add(None, Def::point(p)))
+    }
+    /// The part of the x-axis that can be seen, in round numbers
+    pub fn range(&self, view: ViewNo) -> (f64, f64) {
+        let f = if view == 0 { self.v2.frame() } else { self.v3.frame() };
+        let Some(f) = f else { return (-10.0, 10.0) };
+        let s = nice_step((f.x1 - f.x0) / 40.0);
+        let round = |v: f64| tidy(v3(v * s, 0.0, 0.0), 1.0 / s).x;
+        (round((f.x0 / s).floor()), round((f.x1 / s).ceil()))
+    }
+    /// Distance between the lines of the grid and pixels per unit, on the x-axis
+    fn x_steps(&self, view: ViewNo) -> (f64, f64) {
+        if view == 0 { (self.v2.fine_steps()[0], self.v2.scale) } else { (nice_step(34.0 / self.v3.scale) / 2.0, self.v3.scale) }
+    }
+    /// Moves a point to the place on its path that is closest to `p` in the picture.
+    fn put(&mut self, view: ViewNo, id: Id, p: V3, alt: bool) {
+        let (flat, space) = (self.v2, self.v3);
+        let snap = self.set.snap && !alt && self.set.grid[view];
+        let (step, _) = self.x_steps(view);
+        self.doc.move_as(id, p, |path, inside, p| match path {
+            Value::Function(f) => {
+                let w = if view == 0 { flat.frame() } else { space.frame() }?;
+                let x = crate::study::near(f, p, &w)?;
+                // Round numbers for x: a line of the grid that is close, or less than a pixel away
+                let y = |x: f64| f.tape.val(x);
+                let away = |q: f64| hypot((q - x) * w.sx, (y(q) - y(x)) * w.sy);
+                let grid = tidy(v3((x / step).round() * step, 0.0, 0.0), 1.0 / step).x;
+                if snap && away(grid) <= 6.0 {
+                    return Some([grid, 0.0, 0.0]);
+                }
+                let round = (0..12).map(|i| tidy(v3(x, 0.0, 0.0), w.sx * 10f64.powi(i)).x).find(|&q| away(q) <= 1.0);
+                Some([round.unwrap_or(x), 0.0, 0.0])
+            }
+            _ if view == 0 => flat.project(path, inside, p),
+            _ => ops::project(path, inside, p),
+        });
+        self.doc.update(&[id]);
     }
     fn part_name(&self, h: &Hit) -> Option<String> {
         let n = self.doc.get(h.id)?;
@@ -835,7 +927,7 @@ impl Engine {
         if view == 0 {
             let p = self.v2.world(s);
             let q = if snap && self.set.grid[0] { self.v2.snap(p) } else { p };
-            return Some(if q == p { tidy(p, self.v2.scale) } else { q });
+            return Some(if q == p { self.tidy2(p) } else { tidy(q, 1e6 * self.v2.scale.max(self.v2.sy())) });
         }
         let ray = self.v3.ray(s);
         let t = (z - ray.p.z) / ray.d.z;
@@ -861,6 +953,10 @@ impl Engine {
             }
         }
         (p.mag() < 1e6 / self.v3.scale.min(1.0) * 10.0).then_some(p)
+    }
+    /// Coordinates of a point in the flat view, rounded to less than a pixel
+    fn tidy2(&self, p: V3) -> V3 {
+        v3(tidy(p, self.v2.scale).x, tidy(p, self.v2.sy()).y, p.z)
     }
     /// Position straight above (or below) `base`.
     fn above(&self, base: V3, s: [f64; 2], alt: bool) -> V3 {
@@ -988,6 +1084,12 @@ impl Engine {
             return;
         }
         let found = self.pick_hit(hits, &want, view).filter(|f| f.1 != Kind::Point || want.contains(&Ty::P) || want.contains(&Ty::X));
+        // An axis, if the tool waits for a line and nothing else
+        let found = found.or_else(|| {
+            let i = self.axis_at(s).filter(|_| view == 0 && !new_point && want.iter().any(|t| t.accepts(Kind::Line)))?;
+            let (id, name) = [(AXIS_X, "xAxis"), (AXIS_Y, "yAxis")][i];
+            (!self.picks.iter().any(|p| p.text == name)).then(|| (name.to_string(), Kind::Line, self.v2.world(s), id))
+        });
         let pick = if let Some((text, kind, at, _)) = found {
             Pick { text, kind, at, before }
         } else if new_point {
@@ -1086,7 +1188,7 @@ impl Engine {
     fn build(&mut self, form: usize, number: Option<&str>) {
         if let Some(e) = self.try_build(form, number).err() {
             // Attaching a point to something that depends on it is the user's mistake.
-            debug_assert!(self.tool.id == "attach", "{} {e:?}", self.tool.id);
+            debug_assert!(self.tool.id == "attach" || ["range", "flat", "many", "graph", "circular"].contains(&e.key), "{} {e:?}", self.tool.id);
             self.cancel();
             self.notice = Some(e);
         }
@@ -1119,9 +1221,20 @@ impl Engine {
             for (i, id) in made.iter().enumerate() {
                 cmd = cmd.replace(&format!("%{}", i + 1), self.doc.name(*id));
             }
-            match self.doc.define_new(&cmd) {
+            let mut done = self.doc.define_new(&cmd);
+            let mut only = None;
+            if done.as_ref().is_err_and(|e| e.key == "range") {
+                // There are endless many, so take what can be seen.
+                let (a, b) = self.range(self.touched);
+                cmd.insert_str(cmd.len() - 1, &format!(", {}, {}", show_num(a), show_num(b)));
+                done = self.doc.define_new(&cmd);
+                only = err::<()>("ranged", format!("{} … {}", show::short(a, 2), show::short(b, 2))).err();
+            }
+            match done {
                 Ok(ids) => {
+                    self.notice = only.or(self.notice.take());
                     corners(&mut self.doc, &ids);
+                    paint(&mut self.doc, &ids);
                     made.extend(ids);
                 }
                 Err(e) if e.key == "empty" => {
@@ -1183,6 +1296,7 @@ impl Engine {
             self.touch(change::STATE);
         }
         (self.start, self.last, self.moved) = (s, s, false);
+        self.touched = view;
         self.preview = None;
         if b != button::PRIMARY {
             self.drag = Drag::Pan;
@@ -1191,7 +1305,11 @@ impl Engine {
         let hits = self.hits_in(view, s, tolerance(m.touch));
         let empty = if view == 0 { Drag::Pan } else { Drag::Orbit };
         self.drag = match self.tool.mode {
-            Mode::Move => self.grab(view, s, &hits, m).unwrap_or(if m.shift && view == 0 { Drag::Box } else { empty }),
+            Mode::Move => self.grab(view, s, &hits, m).unwrap_or(match self.axis_at(s) {
+                _ if !m.shift || view != 0 => empty,
+                Some(i) => Drag::Axis(i),
+                None => Drag::Box,
+            }),
             Mode::Point | Mode::Form | Mode::Polygon | Mode::Polyline | Mode::OnPolygon => {
                 let (_, new_point) = self.wanted(view);
                 let on_point = hits.first().is_some_and(|h| h.rank == 0);
@@ -1206,6 +1324,11 @@ impl Engine {
         }
     }
 
+    /// The axis of the flat view under the pointer: 0 for x, 1 for y
+    pub fn axis_at(&self, s: [f64; 2]) -> Option<usize> {
+        let o = self.v2.at(ORIGIN);
+        [1, 0].into_iter().find(|&i| self.set.axes[0] && (s[i] - o[i]).abs() <= 9.0).map(|i| 1 - i)
+    }
     /// What a drag that starts here moves.
     fn grab(&self, view: ViewNo, s: [f64; 2], hits: &[Hit], m: Mods) -> Option<Drag> {
         let top = hits.first();
@@ -1246,7 +1369,8 @@ impl Engine {
     /// Free points that carry an object, if they alone decide where it is.
     fn carriers(&self, id: Id) -> Option<Vec<Id>> {
         let n = self.doc.get(id)?;
-        if n.is_free() || n.style.fixed {
+        // Moving points does not move a graph as a whole.
+        if n.is_free() || n.style.fixed || n.kind == Kind::Function {
             return None;
         }
         let mut out = vec![];
@@ -1330,6 +1454,16 @@ impl Engine {
             Drag::Pan => self.pan(view, d[0], d[1]),
             Drag::Orbit => self.orbit(d[0], d[1]),
             Drag::Box => self.touch(change::DRAW),
+            &Drag::Axis(i) => {
+                // The number that was grabbed stays under the pointer.
+                let o = self.v2.at(ORIGIN);
+                let (was, now) = (s[i] - d[i] - o[i], s[i] - o[i]);
+                if was.abs() > 8.0 && now * was.signum() > 8.0 {
+                    let k = now / was;
+                    self.v2.stretch(o, if i == 0 { k } else { 1.0 }, if i == 1 { k } else { 1.0 });
+                    self.touch(change::VIEW2 | change::STATE);
+                }
+            }
             Drag::Tool => self.look_around(view, s, m),
             &Drag::Label(id, off) => {
                 let o = [off[0] + (s[0] - self.start[0]) as f32, off[1] + (s[1] - self.start[1]) as f32];
@@ -1375,8 +1509,7 @@ impl Engine {
                 }
             };
             if let Some(p) = to {
-                self.doc.move_point(*id, p);
-                self.doc.update(&[*id]);
+                self.put(view, *id, p, alt);
             }
         } else {
             let d = match (view, vertical) {
@@ -1400,7 +1533,7 @@ impl Engine {
             let q = first + d;
             let grid = self.set.snap && !alt && view == 0 && self.set.grid[0];
             let q = if grid { self.v2.snap(q) } else { q };
-            let d = tidy(q - first, if view == 0 { self.v2.scale } else { self.v3.scale });
+            let d = if view == 0 { self.tidy2(q - first) } else { tidy(q - first, self.v3.scale) };
             for &(id, p) in ids {
                 self.doc.move_point(id, p + d);
             }
@@ -1530,7 +1663,8 @@ impl Engine {
 
     /// Moves the selected free points and numbers with the keyboard.
     pub fn nudge(&mut self, view: ViewNo, dx: f64, dy: f64, dz: f64) -> bool {
-        let unit = nice_step(4.9 / if view == 0 { self.v2.scale } else { self.v3.scale });
+        let unit = |scale: f64| nice_step(4.9 / scale);
+        let unit = if view == 0 { v3(unit(self.v2.scale), unit(self.v2.sy()), unit(self.v2.scale)) } else { v3(1.0, 1.0, 1.0) * unit(self.v3.scale) };
         let ids: Vec<Id> = self.selected.iter().copied().filter(|&i| self.doc.get(i).is_some_and(|n| n.is_movable() && !matches!(n.kind, Kind::Text | Kind::Bool))).collect();
         if ids.is_empty() {
             return false;
@@ -1542,11 +1676,18 @@ impl Engine {
                 let [lo, hi, step] = n.style.range;
                 let v = (n.st[0] + (dx + dy) * step).clamp(lo.min(n.st[0]), hi.max(n.st[0]));
                 self.doc.set_state(id, [(v / step).round() * step, 0.0, 0.0]);
+            } else if let (Op::PointOn, Some(Value::Function(f))) = (n.op, n.args.first().map(|a| a.eval(&self.doc))) {
+                // Along the x-axis, over places without a value
+                let x = |k: f64| ((n.st[0] + k * (dx + dy) * unit.x) / unit.x * 1e6).round() / 1e6 * unit.x;
+                if let Some(x) = (1..200).map(|k| tidy(v3(x(f64::from(k)), 0.0, 0.0), 1e6 / unit.x).x).find(|&x| f.tape.val(x).is_finite()) {
+                    self.doc.set_state(id, [x, 0.0, 0.0]);
+                }
             } else if let Value::Point(p) = *self.doc.value(id) {
-                let q = p + v3(dx, dy, dz) * unit;
-                let k = (1e6 / unit).round().max(1.0);
-                let r = |v: f64| (v * k).round() / k;
-                self.doc.move_point(id, v3(r(q.x), r(q.y), r(q.z)));
+                let r = |v: f64, unit: f64| {
+                    let k = (1e6 / unit).round().max(1.0);
+                    (v * k).round() / k
+                };
+                self.doc.move_point(id, v3(r(p.x + dx * unit.x, unit.x), r(p.y + dy * unit.y, unit.y), r(p.z + dz * unit.z, unit.z)));
             }
         }
         self.doc.update(&ids);
@@ -1577,12 +1718,80 @@ impl Engine {
             None => &mut o,
         };
         o.bool("vertical", self.vertical.is_some());
+        o.num("ratio", self.v2.ratio);
         o.num("yaw", self.v3.yaw).num("pitch", self.v3.pitch);
         let mut t = String::new();
         self.set.write(&mut t);
         o.raw("settings", &t);
         o.end();
         s
+    }
+
+    /// Values of functions from `from` to `to`, as JSON: `x` with the numbers and `columns` with the
+    /// name and the values of each function; `null` where it has none. The limits may be terms.
+    pub fn table(&self, ids: &[Id], from: &str, to: &str, step: &str) -> Result<String, Error> {
+        let num = |s: &str| -> Result<f64, Error> {
+            let (_, Stmt::Expr(e)) = parse(s, &self.doc)? else { return err("syntax", s) };
+            match e.eval(&self.doc).number().filter(|v| v.is_finite()) {
+                Some(v) => Ok(v),
+                None => err("syntax", s),
+            }
+        };
+        let (a, b, d) = (num(from)?, num(to)?, num(step)?);
+        if !(a <= b && d > 0.0) {
+            return err("syntax", format!("{from} … {to}, {step}"));
+        }
+        let n = ((b - a) / d * (1.0 + 1e-12)).floor();
+        if n >= 1000.0 {
+            return err("rows", "");
+        }
+        // Steps like 0.1 have to give 0.3 and not 0.30000000000000004.
+        let round = |v: f64| {
+            let p = format!("{v:.12}").parse().unwrap_or(v);
+            if (p - v).abs() <= 1e-13 * (a.abs() + b.abs()) { p } else { v }
+        };
+        let x: Vec<f64> = (0..=n as u32).map(|i| round(a + d * f64::from(i))).collect();
+        let digits = self.set.digits as usize;
+        let list = |items: Vec<Option<String>>| {
+            let mut t = String::from("[");
+            for (i, v) in items.iter().enumerate() {
+                t.push_str(if i > 0 { "," } else { "" });
+                match v {
+                    Some(v) => quote(&mut t, v),
+                    None => t.push_str("null"),
+                }
+            }
+            t + "]"
+        };
+        let mut s = String::new();
+        let mut o = ObjW::new(&mut s);
+        o.raw("x", &list(x.iter().map(|&v| Some(show::short(v, digits))).collect()));
+        let mut columns = String::from("[");
+        for (n, v) in self.doc.iter().filter(|(n, _)| ids.contains(&n.id)) {
+            let Value::Function(f) = v else { continue };
+            let at = |&x: &f64| match with_doubt(|| f.at(x, 0)) {
+                (Some(y), doubt) => Some(format!("{}{}", if doubt { "≈ " } else { "" }, show::number(y, digits))),
+                (None, doubt) => doubt.then(|| "?".into()),
+            };
+            let t = list(x.iter().map(at).collect());
+            columns.push_str(if columns.len() > 1 { "," } else { "" });
+            let mut c = ObjW::new(&mut columns);
+            c.num("id", n.id as f64).str("name", &format!("{}({})", n.name, n.var())).raw("values", &t);
+            c.end();
+        }
+        columns.push(']');
+        o.raw("columns", &columns);
+        o.end();
+        Ok(s)
+    }
+    /// Value of a function at `x`
+    pub fn at(&self, id: Id, x: f64) -> Option<f64> {
+        if let Value::Function(f) = self.doc.value(id) { f.at(x, 0) } else { None }
+    }
+
+    fn value_text(&self, n: &Node, v: &Value) -> String {
+        let s = show::value(v, self.set.digits as usize);
+        if self.doc.in_doubt(n.id) && !matches!(v, Value::Text { .. }) { format!("≈ {s}") } else { s }
     }
 
     /// Everything the object list and the style editor show.
@@ -1594,7 +1803,15 @@ impl Engine {
             }
             let mut o = ObjW::new(&mut s);
             o.num("id", n.id as f64).str("name", &n.name).str("kind", n.kind.name()).str("def", &self.doc.show_def(n));
-            o.str("value", &show::value(v, self.set.digits as usize)).bool("defined", v.is_defined());
+            o.str("value", &self.value_text(n, v)).bool("defined", v.is_defined());
+            if n.kind == Kind::Function {
+                // A formula without sliders is shown once only.
+                let plain = n.deps().iter().all(|&d| self.doc.kind(d) == Kind::Function);
+                o.str("var", n.var()).bool("plain", plain);
+            }
+            if AREAS.contains(&n.op) {
+                o.bool("area", true);
+            }
             o.bool("free", n.is_free()).bool("movable", n.is_movable());
             if let (true, Kind::Num | Kind::Angle) = (n.is_free(), n.kind) {
                 o.num("num", n.st[0]);
@@ -1625,11 +1842,11 @@ impl Engine {
     /// Only the value texts, in the order of [`Engine::objects`].
     pub fn values(&self) -> String {
         let mut s = String::from("[");
-        for (i, (_, v)) in self.doc.iter().enumerate() {
+        for (i, (n, v)) in self.doc.iter().enumerate() {
             if i > 0 {
                 s.push(',');
             }
-            quote(&mut s, &show::value(v, self.set.digits as usize));
+            quote(&mut s, &self.value_text(n, v));
         }
         s.push(']');
         s
@@ -1654,7 +1871,10 @@ impl Engine {
         let mut t = String::new();
         self.set.write(&mut t);
         o.raw("settings", &t);
-        o.raw("view2", &format!("[{},{},{},{},{}]", self.v2.x, self.v2.y, self.v2.scale, self.v2.w, self.v2.h));
+        let v = &self.v2;
+        // The ratio of the axes only if it is not 1
+        let ratio = if v.ratio == 1.0 { String::new() } else { format!(",{}", v.ratio) };
+        o.raw("view2", &format!("[{},{},{},{},{}{ratio}]", v.x, v.y, v.scale, v.w, v.h));
         let v = &self.v3;
         o.raw("view3", &format!("[{},{},{},{},{},{},{},{}]", v.yaw, v.pitch, v.target.x, v.target.y, v.target.z, v.scale, v.w, v.h));
         t.clear();
@@ -1700,8 +1920,9 @@ impl Engine {
         if let Some(v) = nums("view2", 3).filter(|v| v[2] > 0.0) {
             (self.v2.x, self.v2.y) = (v[0].clamp(-1e12, 1e12), v[1].clamp(-1e12, 1e12));
             self.v2.scale = v[2].clamp(1e-6, 1e10);
-            self.v2.frame = frame(&v[3..], self.v2.scale, v3(self.v2.x, self.v2.y, 0.0));
-            if v[3..] != [self.v2.w, self.v2.h] {
+            self.v2.ratio = v.get(5).copied().filter(|r| *r > 0.0).unwrap_or(1.0).clamp(1e-9, 1e9);
+            self.v2.frame = frame(&v[3..], self.v2.scale, v3(self.v2.x, self.v2.y, 0.0)).map(|f| Frame { half: [f.half[0], f.half[1] / self.v2.ratio], ..f });
+            if v.get(3..5) != Some(&[self.v2.w, self.v2.h]) {
                 self.v2.resize(self.v2.w, self.v2.h);
             }
         }
@@ -1715,6 +1936,19 @@ impl Engine {
             }
         }
         Ok(())
+    }
+}
+
+/// A new graph gets the first colour that no other one has.
+fn paint(d: &mut Doc, ids: &[Id]) {
+    for &id in ids {
+        if d.kind(id) != Kind::Function {
+            continue;
+        }
+        let used: Vec<u32> = d.iter().filter(|(n, _)| n.kind == Kind::Function && n.id != id).map(|(n, _)| n.style.color).collect();
+        if let Some(&c) = GRAPHS.iter().min_by_key(|&c| used.iter().filter(|u| *u == c).count()) {
+            d.set_style(id, |s| s.color = c);
+        }
     }
 }
 
@@ -2097,6 +2331,7 @@ mod tests {
             "g = Segment((5, 4), (7, 0))", "g2 = Segment((1, 5), (4, 5.5))", "u = Vector((-7, 0), (-6, 1))", "c = Circle((3, 2), 1)", "c2 = Circle((-3, -1.5), 0.8)",
             "G1 = Polygon((1, -1), (3, -1), (2, -2.5))", "M = Point(c)", "N = Midpoint(M, P5)", "pl = Plane((0, 0, 5), (1, 0, 5), (0, 1, 5.5))",
             "pl2 = Plane((0, 0, 5), (1, 0, 5), (0, 1, 7))", "sp = Sphere((0, 0, 5), 1)", "sp2 = Sphere((1, 0, 5), 1)", "so = Pyramid(G1, (2, -1.5, 6))",
+            "k1(x) = (x^3 - x)/(x^2 + 1)", "k2(x) = 0.2x",
         ];
         for t in TOOLS {
             for (i, f) in t.forms.iter().enumerate() {
@@ -2105,6 +2340,7 @@ mod tests {
                 r.0.set_tool(t.id);
                 let mut used: Vec<String> = vec![];
                 for ty in f.args.iter().filter(|t| **t != Ty::N) {
+                    let ty = if *ty == Ty::Fx { &Ty::Fn } else { ty };
                     let pick = r.0.doc.iter().find(|(n, _)| ty.accepts(n.kind) && !used.contains(&n.name) && (*ty != Ty::F || n.kind != Kind::Curve)).map(|(n, _)| (n.name.clone(), n.kind));
                     let (text, kind) = pick.unwrap_or_else(|| panic!("{ty:?}"));
                     used.push(text.clone());
@@ -2232,7 +2468,9 @@ mod tests {
     /// undo must lead back.
     #[test]
     fn random_use() {
-        for seed in 0..60u64 {
+        // More with SEEDS=2000
+        let seeds: u64 = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
+        for seed in 0..seeds {
             let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
             let mut rnd = |n: u64| {
                 x ^= x << 13;
@@ -2242,6 +2480,14 @@ mod tests {
             };
             let mut e = Engine::new();
             let mut spots: Vec<[f64; 2]> = vec![[400.0, 300.0]];
+            // Half of the drawings begin with graphs.
+            const GRAPHS: [&str; 12] = [
+                "f(x) = a x^2 - 1", "g(x) = sin(x) + a", "h(x) = 1/x, x < 4", "k(x) = If(x < 1, x, 3 - x)", "m(x) = f'(x) + 1", "I = Integral(f, 0, 2)",
+                "n(x) = floor(x)", "R = Root(f)", "U = UpperSum(g, -2, 1, 6)", "t = Tangent(1, f)", "s = Asymptote(h)", "q = Area(f, g, -1, 1)",
+            ];
+            for _ in 0..seed % 4 * 4 {
+                let _ = e.command(GRAPHS[rnd(12) as usize]);
+            }
             for _ in 0..220 {
                 let view = (seed % 2) as usize;
                 let s = if rnd(3) == 0 { spots[rnd(spots.len() as u64) as usize] } else { [150.0 + rnd(500) as f64, 100.0 + rnd(400) as f64] };
@@ -2265,6 +2511,7 @@ mod tests {
                     28 => drop(e.nudge(view, 1.0, 0.0, 0.0)),
                     29 => e.free(e.doc.iter().last().map_or(9, |x| x.0.id)).unwrap_or(()),
                     30 => {
+                        let _ = e.command(GRAPHS[rnd(12) as usize]).map(|_| e.set_ratio([1.0, 0.3, 20.0, 1.0][rnd(4) as usize]));
                         let _ = e.command(["true", "1.5", "If(1 < 2, 3, 4)", "A == B", "x(A) > 0 || true"][rnd(5) as usize]);
                     }
                     31 => {

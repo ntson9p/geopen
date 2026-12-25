@@ -85,6 +85,12 @@ fn look(v: &[&Value]) -> Vec<(&'static str, String, bool)> {
     let near = |x: f64| x.abs() <= EPS * s;
     match v {
         [Value::Point(a), Value::Point(b)] => say("same", near(a.dist(*b))),
+        [Value::Point(p), Value::Function(f)] | [Value::Function(f), Value::Point(p)] => {
+            // How far away it is above or below, measured at right angles to the graph
+            let steep = f.at(p.x, 1).filter(|d| d.is_finite()).unwrap_or(0.0);
+            let y = f.at(p.x, 0).unwrap_or(f64::INFINITY);
+            say("on", near(p.z) && near((y - p.y) / hypot(1.0, steep)));
+        }
         [Value::Point(p), x] | [x, Value::Point(p)] => {
             if let Some(q) = geo::nearest(x, *p) {
                 say("on", near(q.dist(*p)));

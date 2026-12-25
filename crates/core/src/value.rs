@@ -434,6 +434,17 @@ pub struct Area {
     pub bars: Vec<[f64; 4]>,
 }
 
+impl Area {
+    /// Is the point in it?
+    pub fn has(&self, p: V3) -> bool {
+        let between = |y: f64, z: f64| p.y >= y.min(z) && p.y <= y.max(z);
+        if !self.bars.is_empty() {
+            return self.bars.iter().any(|b| p.x >= b[0] && p.x <= b[1] && between(0.0, b[2] + (b[3] - b[2]) * (p.x - b[0]) / (b[1] - b[0])));
+        }
+        p.x >= self.from && p.x <= self.to && between(self.f.tape.val(p.x), self.g.as_ref().map_or(0.0, |g| g.tape.val(p.x)))
+    }
+}
+
 impl Value {
     pub fn num(v: f64) -> Value {
         Value::Num(Num { v, unit: Unit::None, at: None })

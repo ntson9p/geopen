@@ -569,19 +569,36 @@ fn latex(t: &str) -> String {
     lines.join("\\\\{}")
 }
 
+/// The digit or sign that stands in an exponent
+fn raised(c: char) -> Option<char> {
+    "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺".chars().position(|d| d == c).and_then(|i| "0123456789-+".chars().nth(i))
+}
+
 fn latex_text(t: &str) -> String {
     let mut s = String::new();
+    let mut was = false;
     for (sub, p) in subscripts(t) {
         if sub {
             s.push_str(&format!("$_{{{}}}$", latex_signs(p)));
             continue;
         }
         for c in p.chars() {
+            match raised(c) {
+                Some(r) if s.ends_with("}$") && was => {
+                    s.truncate(s.len() - 2);
+                    s.push_str(&format!("{r}}}$"));
+                    continue;
+                }
+                Some(r) => {
+                    s.push_str(&format!("$^{{{r}}}$"));
+                    was = true;
+                    continue;
+                }
+                None => was = false,
+            }
             match c {
                 '−' => s.push('–'),
                 '°' => s.push_str("$^\\circ$"),
-                '²' => s.push_str("$^2$"),
-                '³' => s.push_str("$^3$"),
                 '\\' => s.push_str("\\textbackslash{}"),
                 '~' => s.push_str("\\textasciitilde{}"),
                 '^' => s.push_str("\\textasciicircum{}"),
@@ -612,18 +629,26 @@ fn latex_math(t: &str) -> String {
 /// The inside of a formula
 fn latex_signs(p: &str) -> String {
     let mut s = String::new();
-    let mut raised = false; // TeX refuses a second exponent
+    let mut up = false; // TeX refuses a second exponent
     let chars: Vec<char> = p.chars().collect();
     for (i, &c) in chars.iter().enumerate() {
-        let up = matches!(c, '°' | '²' | '³');
-        if raised && (up || c == '\'') {
+        if let Some(r) = raised(c) {
+            let on = i > 0 && raised(chars[i - 1]).is_some();
+            if on {
+                s.pop();
+            } else {
+                s.push_str(if up { "{}^{" } else { "^{" });
+            }
+            s.extend([r, '}']);
+            up = true;
+            continue;
+        }
+        if up && matches!(c, '°' | '\'') {
             s.push_str("{}");
         }
-        raised = up;
+        up = c == '°';
         match c {
             '°' => s.push_str("^\\circ "),
-            '²' => s.push_str("^2"),
-            '³' => s.push_str("^3"),
             '\\' => s.push_str("\\backslash "),
             '~' => s.push_str("\\mbox{\\textasciitilde}"),
             '^' => s.push_str("\\mbox{\\textasciicircum}"),

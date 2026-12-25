@@ -81,6 +81,14 @@ impl Figure {
     pub fn zoom(&mut self, view: usize, x: f64, y: f64, k: f64) {
         self.e.zoom(view, x, y, k);
     }
+    /// How much larger a unit is on the y-axis than on the x-axis of the flat view
+    pub fn ratio(&mut self, r: f64) {
+        self.e.set_ratio(r);
+    }
+    /// The axis of the flat view under the pointer: 0 for x, 1 for y
+    pub fn axis(&self, x: f64, y: f64) -> Option<usize> {
+        self.e.axis_at([x, y])
+    }
     pub fn pan(&mut self, view: usize, dx: f64, dy: f64) {
         self.e.pan(view, dx, dy);
     }
@@ -173,6 +181,14 @@ impl Figure {
     /// Numbers of a value: `[x, y, z]` for points, `[v]` for numbers and angles.
     pub fn numbers(&self, id: u32) -> Option<Vec<f64>> {
         self.e.numbers(id)
+    }
+    /// Value of a function
+    pub fn compute(&self, id: u32, x: f64) -> Option<f64> {
+        self.e.at(id, x)
+    }
+    /// Table of values as JSON, see [`Engine::table`]
+    pub fn table(&self, ids: Vec<u32>, from: &str, to: &str, step: &str) -> Result<String, String> {
+        self.e.table(&ids, from, to, step).map_err(text)
     }
     pub fn set(&mut self, id: u32, x: f64, y: f64, z: f64, step: bool) -> bool {
         self.e.set_value(id, [x, y, z], step)

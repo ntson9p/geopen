@@ -170,6 +170,8 @@ pub fn call(doc: &Doc, name: &str, args: Vec<Expr>) -> Option<Def> {
 }
 
 const BLUE: u32 = 0x1565c0;
+/// Colours of graphs, in this order. Neighbours can be told apart with every kind of colour vision.
+pub const GRAPHS: [u32; 5] = [BLUE, RED, 0x00897b, 0x8e24aa, ORANGE];
 const DARK: u32 = 0x37474f;
 const GREEN: u32 = 0x2e7d32;
 const RED: u32 = 0xc62828;
@@ -208,13 +210,14 @@ pub fn default_style(op: Op, kind: Kind) -> Style {
         fill,
         width: 2.0,
         size: if movable { 5.0 } else { 4.0 },
-        dash: 0,
+        dash: if op == Op::AsymptoteF { 1 } else { 0 },
         visible: true,
         label: match kind {
             Kind::Point => Label::Name,
             Kind::Num => Label::NameValue,
             Kind::Angle => Label::Value,
             Kind::Text => Label::Value,
+            Kind::Function => Label::Name,
             _ => Label::None,
         },
         off: [0.0, 0.0],
@@ -991,10 +994,15 @@ impl Doc {
     /// Moves a free point or a point on an object as close to `p` as it can get.
     /// The caller runs [`Doc::update`] afterwards.
     pub fn move_point(&mut self, id: Id, p: V3) -> bool {
+        self.move_as(id, p, project)
+    }
+    /// The same with the position on the path from `to`, which gets the path, whether the inside
+    /// belongs to it, and the point.
+    pub fn move_as(&mut self, id: Id, p: V3, to: impl Fn(&Value, bool, V3) -> Option<[f64; 3]>) -> bool {
         let Some(n) = self.get(id).filter(|n| n.is_movable()) else { return false };
         let st = match n.op {
             Op::Free => Some([p.x, p.y, p.z]),
-            _ => project(&n.args[0].eval(self), n.op == Op::PointIn, p),
+            _ => to(&n.args[0].eval(self), n.op == Op::PointIn, p),
         };
         let Some(st) = st.filter(|s| s.iter().all(|v| v.is_finite())) else { return false };
         self.set_state(id, st);

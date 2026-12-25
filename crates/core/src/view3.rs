@@ -2,11 +2,14 @@
 
 use crate::doc::*;
 use crate::draw::*;
+use crate::function::Fun;
 use crate::geo::*;
+use crate::graph;
 use crate::hidden::*;
 use crate::math::*;
 use crate::ops::{Kind, Op};
 use crate::paint::*;
+use crate::study;
 use crate::value::*;
 use crate::view::*;
 
@@ -49,6 +52,12 @@ impl Proj for View3 {
     }
     fn window(&self) -> P2 {
         [self.w, self.h]
+    }
+    /// A square in the drawing plane, a little larger than the grid
+    fn frame(&self) -> Option<graph::Frame> {
+        let r = 0.45 * self.w.min(self.h) / self.scale;
+        let (x, y, s) = (self.target.x, self.target.y, self.scale);
+        Some(graph::Frame { x0: x - r, x1: x + r, y0: y - r, y1: y + r, sx: s, sy: s })
     }
     fn px(&self, p: V3) -> f64 {
         self.scale * self.zoom_at(p)
@@ -415,6 +424,15 @@ impl View3 {
                 out.text([s[0] + (s[0] - a[0]) * k, s[1] + (s[1] - a[1]) * k], 14.0, sc.theme.axis, 1.0, Anchor::Middle, true, name);
             }
         }
+        for (n, v) in &shown {
+            let (Value::Function(f), Some(w)) = (v, self.frame()) else { continue };
+            for m in f.plot(&w).marks.iter().filter(|m| m.y >= w.y0 && m.y <= w.y1) {
+                let p = v3(m.x, m.y, 0.0);
+                if self.in_front(p) && !behind(p) {
+                    draw_mark(out, sc, n, self.project(p), m, 1.0);
+                }
+            }
+        }
         for (n, s, _) in points.iter().filter(|p| !p.2) {
             draw_point(out, sc, n, *s, 1.0);
         }
@@ -561,6 +579,32 @@ impl View3 {
         }
     }
 
+    /// The part of a graph that is drawn
+    fn graph(&self, f: &Fun) -> Vec<Vec<V3>> {
+        let Some(v) = self.frame() else { return vec![] };
+        f.plot(&v).runs.iter().flat_map(|r| graph::clip(r, v.y0, v.y1)).map(|r| r.iter().map(|p| v3(p.0, p.1, 0.0)).collect()).collect()
+    }
+    /// The same for an area
+    fn region(&self, k: &Area) -> Vec<Vec<V3>> {
+        let Some(v) = self.frame() else { return vec![] };
+        let cut = |p: Vec<(f64, f64)>, y: f64, s: f64| {
+            let mut out = Vec::with_capacity(p.len() + 4);
+            for i in 0..p.len() {
+                let (a, b) = (p[i], p[(i + 1) % p.len()]);
+                let (da, db) = ((a.1 - y) * s, (b.1 - y) * s);
+                if da >= 0.0 {
+                    out.push(a);
+                }
+                if (da >= 0.0) != (db >= 0.0) {
+                    out.push((a.0 + (b.0 - a.0) * (da / (da - db)), y));
+                }
+            }
+            out
+        };
+        let all = study::region(k, &v).into_iter().map(|p| cut(cut(p, v.y0, 1.0), v.y1, -1.0));
+        all.filter(|p| p.len() > 2).map(|p| p.iter().map(|p| v3(p.0, p.1, 0.0)).collect()).collect()
+    }
+
     /// Lines, faces and covering shapes of one object.
     #[allow(clippy::too_many_arguments)]
     fn collect(
@@ -633,6 +677,24 @@ impl View3 {
             Value::Polygon(p) => {
                 (0..p.len()).for_each(|i| ink(seg(p[i], p[(i + 1) % p.len()]), width, 2));
                 area(p.clone(), occ, patches);
+            }
+            Value::Function(f) => {
+                for r in self.graph(f) {
+                    split_long(&r, &mut |path| ink(path, width, 2));
+                }
+                let Some(v) = self.frame() else { return };
+                for b in &f.plot(&v).bands {
+                    let q = [(b.x0, b.y0), (b.x1, b.y0), (b.x1, b.y1), (b.x0, b.y1)].map(|(x, y)| v3(x, y, 0.0));
+                    patches.extend(Patch::flat(self, q.into(), color, if b.sure { 0.6 } else { 0.25 }));
+                }
+            }
+            Value::Area(k) if alpha > 0.0 => {
+                for p in self.region(k) {
+                    if !k.bars.is_empty() {
+                        (0..p.len()).for_each(|i| ink(seg(p[i], p[(i + 1) % p.len()]), width * 0.5, 2));
+                    }
+                    area(p, occ, patches);
+                }
             }
             Value::Curve { runs, closed } => {
                 for r in runs {
@@ -870,8 +932,8 @@ impl View3 {
                 let t = minimize(|t| self.screen_dist(f(t), s), a, b, 160);
                 Some(f(t))
             }
-            Value::Polygon(_) | Value::Curve { .. } => {
-                let runs = outline(v);
+            Value::Polygon(_) | Value::Curve { .. } | Value::Function(_) => {
+                let runs = if let Value::Function(f) = v { self.graph(f) } else { outline(v) };
                 let mut best = (f64::MAX, None);
                 for w in runs.iter().flat_map(|r| r.windows(2)) {
                     let l = Line { p: w[0], d: w[1] - w[0], ext: Extent::Segment };
@@ -935,7 +997,8 @@ impl View3 {
                     let d = self.screen_dist(*p, s);
                     (d <= tol + n.style.size as f64).then(|| hit(0, d, *p, None))
                 }
-                Value::Text { .. } | Value::Num(_) => label(self, set, n, v, &Strokes::default()).and_then(|Tag { at: q, anchor: a, text: t, .. }| {
+                Value::Function(_) => curve(self.pick_on(v, s), None),
+                Value::Text { .. } | Value::Num(_) | Value::Area(_) => label(self, doc, set, n, v, &Strokes::default()).and_then(|Tag { at: q, anchor: a, text: t, .. }| {
                     let b = label_box(q, a, &t, font_of(set, n));
                     let m = tol * 0.3;
                     let at = match v {
@@ -943,6 +1006,11 @@ impl View3 {
                         _ => self.target,
                     };
                     (s[0] >= b[0] - m && s[0] <= b[2] + m && s[1] >= b[1] - m && s[1] <= b[3] + m).then(|| hit(1, 0.0, at, None))
+                }).or_else(|| {
+                    let Value::Area(k) = v else { return None };
+                    let q = ray.at(line_plane(&ray, &Plane { p: ORIGIN, n: Z })?);
+                    let seen = self.frame().is_some_and(|f| (f.x0..=f.x1).contains(&q.x) && (f.y0..=f.y1).contains(&q.y));
+                    (n.style.fill > 0.0 && seen && k.has(q)).then(|| hit(3, 0.0, q, None))
                 }),
                 Value::Angle(a) => {
                     let mut q: Vec<P2> = angle_outline(a, ANGLE_R / self.px(a.at)).iter().map(|&p| self.project(p)).collect();
@@ -1000,7 +1068,7 @@ impl View3 {
         let strokes = Strokes::new(self, &self.axis_lines(set), all.iter().copied());
         all.reverse();
         all.iter().find_map(|(n, v)| {
-            let tag = label(self, set, n, v, &strokes)?;
+            let tag = label(self, doc, set, n, v, &strokes)?;
             let b = label_box(tag.at, tag.anchor, &tag.text, font_of(set, n));
             (s[0] >= b[0] - 2.0 && s[0] <= b[2] + 2.0 && s[1] >= b[1] && s[1] <= b[3]).then_some((n.id, tag.off))
         })

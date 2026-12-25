@@ -90,7 +90,7 @@ pub static TOOLS: &[Tool] = tools! {
     "parallel" Form { (P, L) => "ParallelLine($1, $2)"; }
     "perpBisector" Form { (P, P) => "PerpendicularBisector($1, $2)"; (S) => "PerpendicularBisector($1)"; }
     "angleBisector" Form { (P, P, P) => "AngleBisector($1, $2, $3)"; (L, L) => "AngleBisector($1, $2)"; }
-    "tangent" Form { (P, C) => "Tangent($1, $2)"; (L, C) => "Tangent($1, $2)"; (C, C) => "Tangent($1, $2)"; }
+    "tangent" Form { (P, C) => "Tangent($1, $2)"; (L, C) => "Tangent($1, $2)"; (C, C) => "Tangent($1, $2)"; (P, Fn) => "Tangent($1, $2)"; (L, Fn) => "Tangent($1, $2)"; }
     "polar" Form { (P, C) => "Polar($1, $2)"; }
     "commonPerp" Form !yes { (L, L) => "PerpendicularLine($1, $2)"; }
     "locus" Form !yes { (P, P) => "Locus($1, $2)"; }
@@ -138,6 +138,7 @@ pub static TOOLS: &[Tool] = tools! {
         (P, P) => "Distance($1, $2)";
         (P, L) => "Distance($1, $2)";
         (L, L) => "Distance($1, $2)";
+        (P, Fn) => "Distance($1, $2)";
         // From a face the distance is measured at right angles, not from its nearest side.
         [space] (P, G) => "Distance($1, Plane($2))";
         [space] (P, F) => "Distance($1, $2)";
@@ -198,12 +199,28 @@ pub static TOOLS: &[Tool] = tools! {
         [space] (Sphere, Sphere) => "Intersect($1, $2)";
     }
 
+    "derivative" Form !yes { (Fn) => "$1'(x)"; }
+    "root" Form !yes { (Fx) => "Root($1)"; }
+    "extremum" Form !yes { (Fx) => "Extremum($1)"; }
+    "inflection" Form !yes { (Fx) => "InflectionPoint($1)"; }
+    "asymptote" Form !yes { (Fx) => "Asymptote($1)"; }
+    // The points are the limits. New ones move on the x-axis.
+    "integral" Form { (Fx, P, P) => "Integral($1, x($2), x($3))"; }
+    "areaBetween" Form !yes { (Fx, Fx) => "Area($1, $2)"; }
+    "lowerSum" Form = "8" { (Fx, P, P, N) => "LowerSum($1, x($2), x($3), $4)"; }
+    "upperSum" Form = "8" { (Fx, P, P, N) => "UpperSum($1, x($2), x($3), $4)"; }
+
     "text" Text {}
     "hide" Hide {}
     "label" Label {}
     "delete" Delete {}
     "copyStyle" CopyStyle {}
 };
+
+/// Do the points of this tool stand for numbers on the x-axis?
+pub fn is_on_axis(id: &str) -> bool {
+    matches!(id, "integral" | "lowerSum" | "upperSum")
+}
 
 pub fn find_tool(id: &str) -> Option<&'static Tool> {
     TOOLS.iter().find(|t| t.id == id)

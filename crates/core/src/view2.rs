@@ -2,9 +2,12 @@
 
 use crate::doc::*;
 use crate::draw::*;
+use crate::function::Fun;
+use crate::graph;
 use crate::math::*;
 use crate::ops::{Kind, Op};
 use crate::show;
+use crate::study;
 use crate::value::*;
 use crate::view::*;
 
@@ -13,8 +16,10 @@ pub struct View2 {
     /// Centre of the window in construction coordinates
     pub x: f64,
     pub y: f64,
-    /// Pixels per unit
+    /// Pixels per unit on the x-axis
     pub scale: f64,
+    /// How much larger a unit is on the y-axis
+    pub ratio: f64,
     pub w: f64,
     pub h: f64,
     /// See [`View2::resize`]
@@ -23,23 +28,27 @@ pub struct View2 {
 
 impl Default for View2 {
     fn default() -> View2 {
-        View2 { x: 0.0, y: 0.0, scale: 50.0, w: 800.0, h: 600.0, frame: None }
+        View2 { x: 0.0, y: 0.0, scale: 50.0, ratio: 1.0, w: 800.0, h: 600.0, frame: None }
     }
 }
 
 impl Proj for View2 {
     fn at(&self, p: V3) -> [f64; 2] {
-        [self.w / 2.0 + (p.x - self.x) * self.scale, self.h / 2.0 - (p.y - self.y) * self.scale]
+        [self.w / 2.0 + (p.x - self.x) * self.scale, self.h / 2.0 - (p.y - self.y) * self.sy()]
     }
     fn window(&self) -> P2 {
         [self.w, self.h]
     }
     fn px(&self, _: V3) -> f64 {
-        self.scale
+        self.scale.max(self.sy())
+    }
+    fn frame(&self) -> Option<graph::Frame> {
+        let (a, b) = (self.world([0.0, self.h]), self.world([self.w, 0.0]));
+        Some(graph::Frame { x0: a.x, x1: b.x, y0: a.y, y1: b.y, sx: self.scale, sy: self.sy() })
     }
     fn clip(&self, l: &Line, m: f64) -> Option<(f64, f64)> {
         let p = self.at(l.p);
-        let d = [l.d.x * self.scale, -l.d.y * self.scale];
+        let d = [l.d.x * self.scale, -l.d.y * self.sy()];
         clip_half(
             &[(p[0] + m, d[0]), (self.w + m - p[0], -d[0]), (p[1] + m, d[1]), (self.h + m - p[1], -d[1])],
             l.range(),
@@ -68,28 +77,42 @@ pub fn is_flat(v: &Value) -> bool {
 type P2 = [f64; 2];
 
 impl View2 {
+    /// Pixels per unit on the y-axis
+    pub fn sy(&self) -> f64 {
+        self.scale * self.ratio
+    }
     pub fn world(&self, s: P2) -> V3 {
-        v3(self.x + (s[0] - self.w / 2.0) / self.scale, self.y - (s[1] - self.h / 2.0) / self.scale, 0.0)
+        v3(self.x + (s[0] - self.w / 2.0) / self.scale, self.y - (s[1] - self.h / 2.0) / self.sy(), 0.0)
     }
     /// What was fitted or loaded stays in the window when its size changes, until somebody moves the view.
     pub fn resize(&mut self, w: f64, h: f64) {
         (self.w, self.h) = (w, h);
         if let Some(f) = self.frame {
-            let (k, off) = f.place(w, h);
+            let (k, off) = Frame { half: [f.half[0], f.half[1] * self.ratio], ..f }.place(w, h);
             self.scale = k.clamp(1e-6, 1e10);
-            (self.x, self.y) = (f.mid.x - off[0] / self.scale, f.mid.y - off[1] / self.scale);
+            (self.x, self.y) = (f.mid.x - off[0] / self.scale, f.mid.y - off[1] / self.sy());
         }
     }
     pub fn pan(&mut self, dx: f64, dy: f64) {
         self.frame = None;
         self.x = (self.x - dx / self.scale).clamp(-1e12, 1e12);
-        self.y = (self.y + dy / self.scale).clamp(-1e12, 1e12);
+        self.y = (self.y + dy / self.sy()).clamp(-1e12, 1e12);
     }
     /// Scales around a screen point.
     pub fn zoom(&mut self, at: P2, k: f64) {
+        self.stretch(at, k, k);
+    }
+    /// The same with a factor for each axis
+    pub fn stretch(&mut self, at: P2, kx: f64, ky: f64) {
+        if !(kx > 0.0 && ky > 0.0) {
+            return;
+        }
         self.frame = None;
         let p = self.world(at);
-        self.scale = (self.scale * k).clamp(1e-6, 1e10);
+        let ratio = if kx == ky { self.ratio } else { (self.ratio * ky / kx).clamp(1e-9, 1e9) };
+        // Almost the same is the same.
+        self.ratio = if (ratio - 1.0).abs() < 1e-3 { 1.0 } else { ratio };
+        self.scale = (self.scale * kx).clamp(1e-6, 1e10);
         let q = self.world(at);
         self.x = (self.x + p.x - q.x).clamp(-1e12, 1e12);
         self.y = (self.y + p.y - q.y).clamp(-1e12, 1e12);
@@ -97,6 +120,15 @@ impl View2 {
     /// Shows everything beside the controls.
     pub fn fit(&mut self, doc: &Doc, cover: Cover) {
         let all = extent(doc, |_, v| is_flat(v));
+        let graphs: Vec<&Fun> = doc.iter().filter(|(n, _)| doc.is_shown(n)).filter_map(|(_, v)| if let Value::Function(f) = v { Some(&**f) } else { None }).collect();
+        if !graphs.is_empty() {
+            // Circles and angles should look like some.
+            let round = doc.iter().any(|(n, _)| doc.is_shown(n) && matches!(n.kind, Kind::Circle | Kind::Arc | Kind::Angle | Kind::Polygon));
+            let (mid, half, ratio) = room(&graphs, &all, round, self.w / self.h);
+            self.ratio = ratio;
+            self.frame = Some(Frame { mid, half, cover });
+            return self.resize(self.w, self.h);
+        }
         let range = |k: fn(V3) -> f64| all.iter().map(|p| k(p.0)).fold((f64::MAX, f64::MIN), |m, v| (m.0.min(v), m.1.max(v)));
         let ((x0, x1), (y0, y1)) = (range(|p| p.x), range(|p| p.y));
         if x0 > x1 {
@@ -113,20 +145,65 @@ impl View2 {
         self.resize(self.w, self.h);
     }
     pub fn reset(&mut self) {
-        (self.x, self.y, self.scale, self.frame) = (0.0, 0.0, 50.0, None);
+        (self.x, self.y, self.scale, self.ratio, self.frame) = (0.0, 0.0, 50.0, 1.0, None);
     }
-    /// Distance between grid lines that carry a number.
-    pub fn step(&self) -> f64 {
-        nice_step(80.0 / self.scale)
+    /// Distance between grid lines that carry a number, on each axis
+    pub fn steps(&self) -> [f64; 2] {
+        [nice_step(80.0 / self.scale), nice_step(80.0 / self.sy())]
     }
     /// Nearest crossing of the fine grid if it is close.
     pub fn snap(&self, p: V3) -> V3 {
-        let s = self.fine_step();
-        let q = v3((p.x / s).round() * s, (p.y / s).round() * s, 0.0);
-        if q.dist(p) * self.scale <= 6.0 { q } else { p }
+        let [s, t] = self.fine_steps();
+        let q = v3((p.x / s).round() * s, (p.y / t).round() * t, 0.0);
+        if self.apart(p, q) <= 6.0 { q } else { p }
     }
-    pub fn fine_step(&self) -> f64 {
-        self.step() / if nice_lead(self.step()) == 2 { 4.0 } else { 5.0 }
+    pub fn fine_steps(&self) -> [f64; 2] {
+        self.steps().map(|s| s / if nice_lead(s) == 2 { 4.0 } else { 5.0 })
+    }
+    /// Distance in pixels
+    fn apart(&self, p: V3, q: V3) -> f64 {
+        if self.ratio == 1.0 { p.dist(q) * self.scale } else { hypot((p.x - q.x) * self.scale, (p.y - q.y) * self.sy()) }
+    }
+    /// The object as it is on the screen, for finding what is nearest there. Positions on it are the same.
+    fn on_screen(&self, v: &Value) -> Option<Value> {
+        let at = |p: &V3| {
+            let [x, y] = self.at(*p);
+            v3(x, y, 0.0)
+        };
+        Some(match v {
+            Value::Line(l) => Value::Line(Line { p: at(&l.p), d: v3(l.d.x * self.scale, -l.d.y * self.sy(), 0.0), ext: l.ext }),
+            Value::Polygon(p) => Value::Polygon(p.iter().map(at).collect()),
+            Value::Curve { runs, closed } => Value::Curve { runs: runs.iter().map(|r| r.iter().map(at).collect()).collect(), closed: *closed },
+            _ => return None,
+        })
+    }
+    /// Position on an object nearest to a point of the screen, in the form [`crate::ops::place`] understands
+    pub fn project(&self, v: &Value, inside: bool, p: V3) -> Option<[f64; 3]> {
+        if let Value::Function(f) = v {
+            return Some([study::near(f, p, &self.frame()?)?, 0.0, 0.0]);
+        }
+        if self.ratio == 1.0 {
+            return crate::ops::project(v, inside, p);
+        }
+        if let Value::Conic(c) = v
+            && !inside
+        {
+            // The nearest one of many points
+            let s = self.at(p);
+            let runs = self.conic_points(c);
+            let (_, q) = runs.iter().flat_map(|r| r.windows(2)).map(|w| {
+                let (d, t) = segment_dist(s, w[0], w[1]);
+                (d, [w[0][0] + (w[1][0] - w[0][0]) * t, w[0][1] + (w[1][1] - w[0][1]) * t])
+            }).min_by(|a, b| a.0.total_cmp(&b.0))?;
+            return crate::ops::project(v, inside, self.world(q));
+        }
+        match self.on_screen(v) {
+            Some(w) => {
+                let [x, y] = self.at(p);
+                crate::ops::project(&w, inside, v3(x, y, 0.0))
+            }
+            None => crate::ops::project(v, inside, p),
+        }
     }
 
     /// Points of a curve, dense where it is visible and coarse elsewhere.
@@ -207,7 +284,7 @@ impl View2 {
             .map(|q| self.world(q).dist(c.c))
             .into_iter()
             .fold(0.0, f64::max)
-            + 40.0 / self.scale;
+            + 40.0 / self.scale.min(self.sy());
         match c.kind {
             ConicKind::Ellipse => {
                 let (s, w) = c.arc.unwrap_or((0.0, TAU));
@@ -226,7 +303,7 @@ impl View2 {
 
     /// Adds the outline of a conic. Small ellipses use the native curve.
     fn conic(&self, out: &mut DrawList, c: &Conic, fill: bool) {
-        let native = c.kind == ConicKind::Ellipse && c.a.max(c.b) * self.scale < 4000.0;
+        let native = self.ratio == 1.0 && c.kind == ConicKind::Ellipse && c.a.max(c.b) * self.scale < 4000.0;
         if native {
             let o = self.at(c.c);
             let flip = if c.n().z > 0.0 { -1.0 } else { 1.0 };
@@ -312,6 +389,12 @@ impl View2 {
                 p.push(self.at(k.at));
                 out.poly(&p, true);
             }
+            Value::Area(k) => {
+                let Some(f) = self.frame() else { return };
+                for p in study::region(k, &f) {
+                    self.area(out, &p.iter().map(|q| self.at(v3(q.0, q.1, 0.0))).collect::<Vec<_>>());
+                }
+            }
             _ => return,
         }
         out.fill(c, a);
@@ -321,9 +404,32 @@ impl View2 {
         let start = out.ops.len();
         let mut head = None;
         let mut width = n.style.width;
+        if let Value::Function(f) = v {
+            return self.graph(sc, out, n, f, alpha);
+        }
         out.begin();
         match v {
             Value::Line(l) => self.line(out, l),
+            Value::Area(k) if n.style.fill > 0.0 => {
+                width *= 0.5;
+                for b in &k.bars {
+                    let q = self.bar(b);
+                    // Only the steps, if the bars are too narrow
+                    let narrow = (q[2][0] - q[1][0]).abs() < 3.0;
+                    self.trace(out, if narrow { &q[1..3] } else { &q });
+                }
+                if k.bars.is_empty() {
+                    for x in [k.from, k.to] {
+                        let y = |f: &Fun| {
+                            let y = f.tape.val(x);
+                            y.is_finite().then_some(y)
+                        };
+                        if let (Some(p), Some(q)) = (y(&k.f), k.g.as_ref().map_or(Some(0.0), |g| y(g))) {
+                            self.trace(out, &[self.at(v3(x, p, 0.0)), self.at(v3(x, q, 0.0))]);
+                        }
+                    }
+                }
+            }
             Value::Vector { at, v } => {
                 let (a, b) = (self.at(*at), self.at(*at + *v));
                 if hypot(a[0] - b[0], a[1] - b[1]) > 0.5 {
@@ -387,11 +493,51 @@ impl View2 {
         }
     }
 
+    /// The graph of a function with its ends and missing points
+    fn graph(&self, sc: &Scene, out: &mut DrawList, n: &Node, f: &Fun, alpha: f32) {
+        let Some(v) = self.frame() else { return };
+        let plot = f.plot(&v);
+        let color = sc.theme.color(n.style.color);
+        let width = n.style.width;
+        let at = |x: f64, y: f64| self.at(v3(x, y, 0.0));
+        // Parts that are too dense to see single waves; lighter if it is not proven that the graph is everywhere there
+        for (sure, k) in [(true, 0.6), (false, 0.25)] {
+            let start = out.ops.len();
+            out.begin();
+            let empty = out.ops.len();
+            for b in plot.bands.iter().filter(|b| b.sure == sure) {
+                let (p, q) = (at(b.x0, b.y1), at(b.x1, b.y0));
+                let h = 0.5 * (f64::from(width) - (q[1] - p[1])).max(0.0);
+                out.poly(&[[p[0], p[1] - h], [q[0], p[1] - h], [q[0], q[1] + h], [p[0], q[1] + h]], true);
+            }
+            if out.ops.len() == empty {
+                out.ops.truncate(start);
+            } else {
+                out.fill(color, alpha * k);
+            }
+        }
+        out.begin();
+        for r in &plot.runs {
+            self.trace(out, &r.iter().map(|p| at(p.0, p.1)).collect::<Vec<_>>());
+        }
+        if let Some((c, a)) = sc.glow(n.id) {
+            out.stroke(c, a, width + 6.0, 0);
+        }
+        out.stroke(color, alpha, width, n.style.dash);
+        plot.marks.iter().for_each(|m| draw_mark(out, sc, n, at(m.x, m.y), m, alpha));
+    }
+
+    /// Corners of a bar, first the one on the left at the bottom
+    fn bar(&self, b: &[f64; 4]) -> [P2; 5] {
+        let c = |x: f64, y: f64| self.at(v3(x, y, 0.0));
+        [c(b[0], 0.0), c(b[0], b[2]), c(b[1], b[3]), c(b[1], 0.0), c(b[0], 0.0)]
+    }
+
     fn grid(&self, sc: &Scene, out: &mut DrawList) {
-        for (step, k) in [(self.fine_step(), 0.45), (self.step(), 1.0)] {
+        for (steps, k) in [(self.fine_steps(), 0.45), (self.steps(), 1.0)] {
             out.begin();
             let (a, b) = (self.world([0.0, self.h]), self.world([self.w, 0.0]));
-            for (lo, hi, vertical) in [(a.x, b.x, true), (a.y, b.y, false)] {
+            for (lo, hi, step, vertical) in [(a.x, b.x, steps[0], true), (a.y, b.y, steps[1], false)] {
                 for i in (lo / step).ceil() as i64..=(hi / step).floor() as i64 {
                     let v = i as f64 * step;
                     if vertical {
@@ -412,8 +558,8 @@ impl View2 {
     fn axes(&self, sc: &Scene, out: &mut DrawList) {
         let c = sc.theme.axis;
         let o = self.at(ORIGIN);
-        let step = self.step();
-        let digits = (-step.log10().floor()).clamp(0.0, 10.0) as usize;
+        let digits = |step: f64| (-step.log10().floor()).clamp(0.0, 10.0) as usize;
+        let [step, tall] = self.steps();
         let (a, b) = (self.world([0.0, self.h]), self.world([self.w, 0.0]));
         let mut arm = |p: P2, q: P2| {
             let (tri, end) = arrow(p, q, 0.6);
@@ -438,17 +584,17 @@ impl View2 {
                 if (0.0..=self.h).contains(&o[1]) {
                     out.line([px, o[1] - 3.0], [px, o[1] + 3.0], c, 1.0, 1.0, 0);
                 }
-                out.text([px, y + 13.0], 11.5, c, 1.0, Anchor::Middle, true, &show::number(v, digits));
+                out.text([px, y + 13.0], 11.5, c, 1.0, Anchor::Middle, true, &show::number(v, digits(step)));
             }
         }
-        for i in (a.y / step).ceil() as i64..=(b.y / step).floor() as i64 {
-            let v = i as f64 * step;
+        for i in (a.y / tall).ceil() as i64..=(b.y / tall).floor() as i64 {
+            let v = i as f64 * tall;
             let py = self.at(v3(0.0, v, 0.0))[1];
             if i != 0 && py > 16.0 {
                 if (0.0..=self.w).contains(&o[0]) {
                     out.line([o[0] - 3.0, py], [o[0] + 3.0, py], c, 1.0, 1.0, 0);
                 }
-                out.text([x - 7.0, py], 11.5, c, 1.0, Anchor::Right, true, &show::number(v, digits));
+                out.text([x - 7.0, py], 11.5, c, 1.0, Anchor::Right, true, &show::number(v, digits(tall)));
             }
         }
         if (0.0..=self.w).contains(&o[0]) && (0.0..=self.h).contains(&o[1]) {
@@ -461,33 +607,35 @@ impl View2 {
         let p = self.world(s);
         let mut out = vec![];
         for (n, v) in doc.iter().filter(|(n, v)| doc.is_shown(n) && is_flat(v)) {
-            let d = |q: V3| q.dist(p) * self.scale;
+            let d = |q: V3| self.apart(q, p);
             let hit = |rank: u8, d: f64, at: V3| Hit { id: n.id, rank, d, at, depth: n.id as f64, part: None };
             let reach = tol * 0.65 + n.style.width as f64 / 2.0;
             let curve = |q: V3| (d(q) <= reach).then(|| hit(2, d(q), q));
             let found = match v {
                 Value::Point(q) => (d(*q) <= tol + n.style.size as f64).then(|| hit(0, d(*q), *q)),
-                Value::Text { .. } | Value::Num(_) => label(self, set, n, v, &Strokes::default()).and_then(|Tag { at: q, anchor: a, text: t, .. }| {
+                Value::Text { .. } | Value::Num(_) | Value::Area(_) => label(self, doc, set, n, v, &Strokes::default()).and_then(|Tag { at: q, anchor: a, text: t, .. }| {
                     let b = label_box(q, a, &t, font_of(set, n));
                     let m = tol * 0.3;
                     (s[0] >= b[0] - m && s[0] <= b[2] + m && s[1] >= b[1] - m && s[1] <= b[3] + m).then(|| hit(1, 0.0, p))
-                }),
+                }).or_else(|| matches!(v, Value::Area(k) if n.style.fill > 0.0 && k.has(p)).then(|| hit(3, 0.0, p))),
+                Value::Function(f) => self.frame().and_then(|v| study::nearest(f, p, &v)).filter(|h| h.0 <= reach).map(|(r, x, y)| hit(2, r, v3(x, y, 0.0))),
                 Value::Angle(a) => {
-                    let r = d(a.at);
-                    let k = (p - a.at).dot(a.u.rotated(a.n, a.v / 2.0)) * self.scale;
+                    let r = a.at.dist(p) * self.px(p);
+                    let k = (p - a.at).dot(a.u.rotated(a.n, a.v / 2.0)) * self.px(p);
                     // The corner itself belongs to the point there.
                     (r > 5.0 && r <= ANGLE_R + tol * 0.4 && k >= r * (a.v / 2.0).cos().min(0.98) - 1e-9).then(|| hit(1, 1.0, p))
                 }
-                Value::Line(l) => curve(l.at(l.clamp(l.param(p)))),
+                Value::Line(l) => self.project(v, false, p).and_then(|s| curve(l.at(s[0]))),
                 Value::Vector { at, v } => {
                     let l = Line { p: *at, d: *v, ext: Extent::Segment };
-                    curve(l.at(if v.len() > 0.0 { l.clamp(l.param(p)) } else { 0.0 }))
+                    let t = if v.len() > 0.0 { self.project(&Value::Line(l), false, p) } else { None };
+                    curve(l.at(t.map_or(0.0, |t| t[0])))
                 }
                 Value::Conic(c) => {
-                    curve(c.at(c.nearest(p))).or_else(|| (n.style.fill > 0.0 && c.inside(p)).then(|| hit(3, 0.0, p)))
+                    self.project(v, false, p).and_then(|s| crate::ops::place(v, false, s)).and_then(curve).or_else(|| (n.style.fill > 0.0 && c.inside(p)).then(|| hit(3, 0.0, p)))
                 }
                 Value::Polygon(_) | Value::Curve { .. } => {
-                    let pos = crate::ops::project(v, false, p);
+                    let pos = self.project(v, false, p);
                     let near = pos.and_then(|s| crate::ops::place(v, false, s));
                     let part = match (v, pos) {
                         (Value::Polygon(q), Some(s)) => Some((Op::Edge, s[0] as u32 % q.len() as u32 + 1)),
@@ -514,11 +662,64 @@ impl View2 {
         let strokes = Strokes::new(self, &self.axis_lines(set), all.iter().copied());
         all.reverse();
         all.iter().find_map(|(n, v)| {
-            let tag = label(self, set, n, v, &strokes)?;
+            let tag = label(self, doc, set, n, v, &strokes)?;
             let b = label_box(tag.at, tag.anchor, &tag.text, font_of(set, n));
             (s[0] >= b[0] - 2.0 && s[0] <= b[2] + 2.0 && s[1] >= b[1] && s[1] <= b[3]).then_some((n.id, tag.off))
         })
     }
+}
+
+/// What to look at so that graphs show what matters: zeros, extrema, asymptotes, and the
+/// objects beside them. Gives the middle, half of the width and height, and the ratio of the axes.
+fn room(graphs: &[&Fun], other: &[(V3, f64)], round: bool, shape: f64) -> (V3, [f64; 2], f64) {
+    use crate::calculus::{asymptotes, bound, spots};
+    let mut p: Vec<(f64, f64)> = other.iter().map(|q| (q.0.x, q.0.y)).collect();
+    let mut x: Vec<f64> = p.iter().map(|p| p.0).collect();
+    for f in graphs {
+        for d in 0..3 {
+            let Some(b) = bound(&f.tape, d).filter(|_| f.tape.cost < 200) else { continue };
+            let s = spots(&f.tape, d, -b, b);
+            for s in s.list.iter().take(20) {
+                let y = f.tape.val(s.x());
+                x.push(s.x());
+                p.extend(y.is_finite().then_some((s.x(), y)));
+            }
+        }
+        if let Some(a) = asymptotes(&f.tape, None) {
+            x.extend(a.vertical.iter().take(20).map(|s| s.x()));
+        }
+    }
+    let range = |v: &mut dyn Iterator<Item = f64>| v.fold((f64::MAX, f64::MIN), |m, v| (m.0.min(v), m.1.max(v)));
+    // With the origin, if it is not far away
+    let with_0 = |(a, b): (f64, f64)| if a - 3.0 * (b - a) <= 0.0 && b + 3.0 * (b - a) >= 0.0 { (a.min(0.0), b.max(0.0)) } else { (a, b) };
+    let (a, b) = if x.is_empty() { (0.0, 0.0) } else { with_0(range(&mut x.iter().copied())) };
+    let (mx, hx) = if b - a > 1e-9 * (a.abs() + b.abs()) { ((a + b) / 2.0, b - a) } else { (0.0, a.abs().mul_add(1.5, 5.0)) };
+    // Most of the values in that range
+    let mut y: Vec<f64> = graphs.iter().flat_map(|f| (0..=100).map(move |i| f.tape.val(mx + hx * (f64::from(i) / 50.0 - 1.0)))).filter(|y| y.is_finite()).collect();
+    y.sort_by(f64::total_cmp);
+    let most = if y.is_empty() { (0.0, 0.0) } else { (y[y.len() / 10], y[(y.len() * 9 / 10).min(y.len() - 1)]) };
+    // What has to be seen in any case
+    let need = if p.is_empty() { (0.0, 0.0) } else { with_0(range(&mut p.iter().map(|p| p.1))) };
+    let high = hx / shape;
+    let middle = |r: (f64, f64)| ((r.0 + r.1) / 2.0, (r.1 - r.0) / 2.0);
+    let (my, hy) = middle(need);
+    let loose = if round { 20.0 } else { 2.0 };
+    if hy * 1.25 <= loose * high {
+        // A graph like 1000 x²: nothing but a line would be seen.
+        let all = with_0((most.0.min(need.0), most.1.max(need.1)));
+        let (ma, ha) = middle(all);
+        let flat = ha * 1.25 < high / 40.0 && ha > 0.0;
+        if (ha > 8.0 * high || flat) && !round {
+            return (v3(mx, ma, 0.0), [hx, ha * 1.25], nice_ratio(high / (ha * 1.25)));
+        }
+        return (v3(mx, my, 0.0), [hx, (hy * 1.25).max(high * 0.5)], 1.0);
+    }
+    (v3(mx, my, 0.0), [hx, hy * 1.25], nice_ratio(high / (hy * 1.25)))
+}
+
+/// 1, 2 or 5 times a power of ten that is not larger, or one divided by such a number
+fn nice_ratio(r: f64) -> f64 {
+    if r < 1.0 { 1.0 / nice_step(1.0 / r) } else { nice_step(r) }
 }
 
 fn nice_lead(s: f64) -> u32 {
@@ -586,6 +787,6 @@ mod tests {
     #[test]
     fn steps_are_nice() {
         assert_eq!([0.7, 1.0, 1.5, 3.0, 6.0, 0.02].map(nice_step), [1.0, 1.0, 2.0, 5.0, 10.0, 0.02]);
-        assert_eq!(View2 { scale: 50.0, ..Default::default() }.fine_step(), 0.5);
+        assert_eq!(View2 { scale: 50.0, ..Default::default() }.fine_steps(), [0.5, 0.5]);
     }
 }

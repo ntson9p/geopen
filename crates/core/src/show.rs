@@ -130,7 +130,7 @@ pub fn formula(e: &Expr, s: &dyn Scope) -> String {
 }
 
 /// Slider values are rounded, unless they are short.
-fn short(v: f64, d: usize) -> String {
+pub fn short(v: f64, d: usize) -> String {
     let n = (d..=6).find(|&n| number(v, n).replace('−', "-").parse() == Ok(v)).unwrap_or(d);
     number(v, n)
 }

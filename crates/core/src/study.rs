@@ -501,17 +501,14 @@ fn defined(f: &Fun, x: f64) -> Option<f64> {
     near.map(|d| x + d).find(|&x| f.tape.val(x).is_finite())
 }
 
-/// The place of the point of the graph that is nearest to `p` in the picture
-pub fn near(f: &Fun, p: V3, v: &Frame) -> Option<f64> {
-    if f.tape.val(p.x) == p.y {
-        return Some(p.x);
-    }
+/// The point of the graph in the picture that is nearest to `p`: distance in pixels, x and y
+pub fn nearest(f: &Fun, p: V3, v: &Frame) -> Option<(f64, f64, f64)> {
     let plot = f.plot(v);
-    let mut best: Option<(f64, f64)> = None;
+    let mut best: Option<(f64, f64, f64)> = None;
     let mut test = |x: f64, y: f64| {
         let d = hypot((x - p.x) * v.sx, (y - p.y) * v.sy);
         if best.is_none_or(|b| d < b.0) {
-            best = Some((d, x));
+            best = Some((d, x, y));
         }
     };
     for r in &plot.runs {
@@ -527,10 +524,93 @@ pub fn near(f: &Fun, p: V3, v: &Frame) -> Option<f64> {
     for b in &plot.bands {
         test(p.x.clamp(b.x0, b.x1), p.y.clamp(b.y0, b.y1));
     }
-    let x = best.map(|b| b.1).or_else(|| defined(f, p.x))?;
+    best
+}
+
+/// The place of the point of the graph that is nearest to `p` in the picture
+pub fn near(f: &Fun, p: V3, v: &Frame) -> Option<f64> {
+    if f.tape.val(p.x) == p.y {
+        return Some(p.x);
+    }
+    let x = nearest(f, p, v).map(|b| b.1).or_else(|| defined(f, p.x))?;
     // Right at an open end there is nothing.
     let w = (v.x1 - v.x0) * 1e-6;
     [0.0, w, -w, 100.0 * w, -100.0 * w].into_iter().map(|d| x + d).find(|&x| f.tape.val(x).is_finite())
+}
+
+/// The part of an area that can be seen, as polygons: the bars, or what is between the graph and
+/// the axis or the other graph
+pub fn region(k: &Area, v: &Frame) -> Vec<Vec<(f64, f64)>> {
+    if !k.bars.is_empty() {
+        return k.bars.iter().map(|b| vec![(b[0], 0.0), (b[0], b[2]), (b[1], b[3]), (b[1], 0.0)]).collect();
+    }
+    let (from, to) = (k.from.max(v.x0), k.to.min(v.x1));
+    if from >= to {
+        return vec![];
+    }
+    let h = v.y1 - v.y0;
+    let f = k.f.plot(v);
+    let g = k.g.as_ref().map(|g| (g, g.plot(v)));
+    // Where the graph is above or below the window, there is no line, but there is an area.
+    let far = |f: &Fun, x: f64| f.tape.val(x).clamp(v.y0 - h, v.y1 + h);
+    let edge = |f: &Fun, plot: &crate::graph::Plot, a: f64, b: f64| {
+        let mut p: Vec<(f64, f64)> = vec![];
+        for r in &plot.runs {
+            for w in r.windows(2).filter(|w| w[1].0 >= a && w[0].0 <= b) {
+                let ((x0, y0), (x1, y1)) = (w[0], w[1]);
+                let at = |x: f64| if x1 > x0 { y0 + (y1 - y0) * ((x - x0) / (x1 - x0)).clamp(0.0, 1.0) } else { y0 };
+                for q in [if x0 < a { (a, at(a)) } else { (x0, y0) }, if x1 > b { (b, at(b)) } else { (x1, y1) }] {
+                    if p.last() != Some(&q) {
+                        p.push(q);
+                    }
+                }
+            }
+        }
+        for (i, x) in [(0, a), (1, b)] {
+            let end = if i == 0 { p.first() } else { p.last() };
+            if end.is_none_or(|e| (e.0 - x).abs() * v.sx > 0.5) {
+                let y = far(f, x);
+                if y.is_finite() {
+                    p.insert(if i == 0 { 0 } else { p.len() }, (x, y));
+                }
+            }
+        }
+        p
+    };
+    // Waves that are too dense for a line are drawn as columns, which are part of the area.
+    let mut dense: Vec<(f64, f64, f64, f64)> = vec![];
+    let mut columns = |plot: &crate::graph::Plot, other: &dyn Fn(f64) -> f64| {
+        for b in plot.bands.iter().filter(|b| b.x1 > from && b.x0 < to) {
+            let (a, c) = (b.x0.max(from), b.x1.min(to));
+            let y = other(a + (c - a) / 2.0);
+            if y.is_finite() {
+                dense.push((a, c, b.y0.min(y), b.y1.max(y)));
+            }
+        }
+    };
+    columns(&f, &|x| g.as_ref().map_or(0.0, |g| far(g.0, x)));
+    if let Some(g) = &g {
+        columns(&g.1, &|x| far(&k.f, x));
+    }
+    dense.sort_by(|p, q| p.0.total_cmp(&q.0));
+    let mut out = vec![];
+    let mut part = |a: f64, b: f64| {
+        if (b - a) * v.sx < 1e-3 {
+            return;
+        }
+        let mut p = edge(&k.f, &f, a, b);
+        let floor = g.as_ref().map_or(vec![(a, 0.0), (b, 0.0)], |g| edge(g.0, &g.1, a, b));
+        p.extend(floor.into_iter().rev());
+        out.push(p);
+    };
+    let mut a = from;
+    for &(x0, x1, ..) in &dense {
+        part(a, x0);
+        a = a.max(x1);
+    }
+    part(a, to);
+    out.extend(dense.into_iter().map(|(a, b, lo, hi)| vec![(a, lo), (a, hi), (b, hi), (b, lo)]));
+    out
 }
 
 /// The frame to look at when nobody says which one

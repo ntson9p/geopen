@@ -82,6 +82,8 @@ pub enum Ty {
     Path,
     /// The graph of a function, or a line or parabola that is one
     Fx,
+    /// A function that is written as one
+    Fn,
     /// Anything that can be moved by a transformation
     X,
 }
@@ -106,6 +108,7 @@ impl Ty {
                 Ty::L.accepts(k) || Ty::F.accepts(k) || matches!(k, K::Sphere | K::Solid | K::Function)
             }
             Ty::Fx => matches!(k, K::Function | K::Line | K::Conic),
+            Ty::Fn => k == K::Function,
             Ty::X => !matches!(k, K::Num | K::Angle | K::Bool | K::Function),
         }
     }
@@ -1012,6 +1015,23 @@ pub fn trouble(op: Op, a: &[Value]) -> Option<&'static str> {
         return None;
     }
     study::find(op, a).map_or(Some("graph"), |r| r.why)
+}
+
+/// Common points of two objects as [`Op::Intersect`] numbers them, and the range of x that has to
+/// be given with graphs that could meet too often
+pub fn crossings(a: &Value, b: &Value, range: (f64, f64)) -> (Vec<Option<V3>>, bool) {
+    if ![a, b].iter().any(|v| matches!(v, Value::Function(_))) {
+        return (crate::geo::intersect(a, b), false);
+    }
+    let mut args = vec![a.clone(), b.clone()];
+    let mut found = study::find(Op::Meet, &args);
+    let ranged = found.as_ref().is_some_and(|f| f.why == Some("range"));
+    if ranged {
+        args.extend([Value::num(range.0), Value::num(range.1)]);
+        found = study::find(Op::Meet, &args);
+    }
+    let point = |v: &(Value, bool)| if let Value::Point(p) = v.0 { Some(p) } else { None };
+    (found.map_or(vec![], |f| f.list.iter().map(point).collect()), ranged)
 }
 
 /// Number of results that a command can have when the numbers it depends on change

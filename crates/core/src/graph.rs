@@ -371,7 +371,7 @@ pub fn plot(t: &Tape, v: &Frame) -> Plot {
 }
 
 /// The parts of a line between two heights. What is far outside would only be large numbers.
-fn clip(r: &[(f64, f64)], lo: f64, hi: f64) -> Vec<Vec<(f64, f64)>> {
+pub fn clip(r: &[(f64, f64)], lo: f64, hi: f64) -> Vec<Vec<(f64, f64)>> {
     let mut out: Vec<Vec<(f64, f64)>> = vec![];
     let mut open = false;
     for w in r.windows(2) {

@@ -100,6 +100,10 @@ pub trait Proj {
     fn clip(&self, l: &Line, margin: f64) -> Option<(f64, f64)>;
     /// Width and height of the window
     fn window(&self) -> [f64; 2];
+    /// The part of the drawing plane in the window, where graphs are drawn
+    fn frame(&self) -> Option<crate::graph::Frame> {
+        None
+    }
 }
 
 /// An object under the pointer.
@@ -126,15 +130,18 @@ pub fn sort_hits(v: &mut [Hit]) {
     });
 }
 
-pub fn label_text(s: &Settings, n: &Node, v: &Value) -> Option<String> {
+/// `sure` tells whether the value is proven.
+pub fn label_text(s: &Settings, n: &Node, v: &Value, sure: bool) -> Option<String> {
     let d = s.digits as usize;
+    let about = if sure { "" } else { "≈ " };
     match (n.style.label, v) {
         (_, Value::Undef) | (Label::None, _) => None,
         (_, Value::Text { s, .. }) => Some(s.clone()),
         (Label::Name, _) => Some(marked(&n.name)),
-        (Label::Value, _) => Some(show::value(v, d)).filter(|s| !s.is_empty()),
+        (Label::Value, _) => Some(show::value(v, d)).filter(|s| !s.is_empty()).map(|s| format!("{about}{s}")),
+        (Label::NameValue, Value::Function(f)) => Some(format!("{}({}) = {}", marked(&n.name), n.var(), f.text)),
         (Label::NameValue, Value::Point(_)) => Some(format!("{} {}", marked(&n.name), show::value(v, d))),
-        (Label::NameValue, _) => Some(format!("{} = {}", marked(&n.name), show::value(v, d))),
+        (Label::NameValue, _) => Some(format!("{} {} {}", marked(&n.name), if sure { "=" } else { "≈" }, show::value(v, d))),
         (Label::Caption, _) if n.style.caption.is_empty() => Some(marked(&n.name)),
         (Label::Caption, _) => Some(n.style.caption.replace("%n", &marked(&n.name)).replace("%v", &show::value(v, d))),
     }
@@ -183,7 +190,29 @@ pub fn label_place(pr: &impl Proj, n: &Node, v: &Value) -> Option<([f64; 2], Anc
     };
     let mid = |p: V3| pr.sees(p).then(|| (pr.at(p), Anchor::Middle));
     Some(match v {
-        Value::Undef | Value::Bool(_) | Value::Function(_) | Value::Area(_) => return None,
+        Value::Undef | Value::Bool(_) => return None,
+        Value::Area(a) => mid(a.at)?,
+        // Above its last place on the right that is not too close to the border
+        Value::Function(f) => {
+            let [w, h] = pr.window();
+            let v = pr.frame()?;
+            let runs: Vec<_> = f.plot(&v).runs.iter().flat_map(|r| crate::graph::clip(r, v.y0, v.y1)).collect();
+            let inside = |p: &[f64; 2]| p[0] > 24.0 && p[0] < w - 24.0 && p[1] > 24.0 && p[1] < h - 24.0;
+            let at = |p: &(f64, f64)| pr.at(v3(p.0, p.1, 0.0));
+            let steps = runs.iter().flat_map(|r| r.windows(2)).filter(|w| w.iter().all(|p| pr.sees(v3(p.0, p.1, 0.0)))).filter_map(|w| {
+                // A long step can leave the window.
+                let (p, q) = (at(&w[0]), at(&w[1]));
+                let n = (hypot(q[0] - p[0], q[1] - p[1]) / 8.0).ceil().clamp(1.0, 400.0) as usize;
+                let on = (0..=n).rev().map(|i| i as f64 / n as f64).map(|t| [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]).find(inside)?;
+                Some((on, [q[0] - p[0], q[1] - p[1]]))
+            });
+            let (p, d) = steps.max_by(|a, b| a.0[0].total_cmp(&b.0[0]))?;
+            let l = hypot(d[0], d[1]).max(1e-9);
+            // To the upper left of it
+            let (nx, ny) = (d[1] / l, -d[0].abs() / l);
+            let nx = if d[0] < 0.0 { -nx } else { nx };
+            ([p[0] + nx * 13.0, p[1] + ny * 13.0], Anchor::Middle)
+        }
         Value::Point(p) => near(*p, 4.0 + n.style.size as f64 * 0.8, -6.0 - n.style.size as f64 * 0.8)?,
         Value::Text { at, .. } => (pr.at(*at), Anchor::Left),
         Value::Num(k) => match n.op {
@@ -269,6 +298,13 @@ impl Strokes {
                     chain(&mut (0..=72).map(|i| c.at(a + w * i as f64 / 72.0)), false);
                 }
                 Value::Polygon(p) => chain(&mut p.iter().copied(), true),
+                Value::Function(f) => {
+                    if let Some(v) = pr.frame() {
+                        for r in f.plot(&v).runs.iter().filter(|r| r.len() < 4000).flat_map(|r| crate::graph::clip(r, v.y0, v.y1)) {
+                            chain(&mut r.iter().map(|p| v3(p.0, p.1, 0.0)), false);
+                        }
+                    }
+                }
                 Value::Curve { runs, closed } => runs.iter().filter(|r| r.len() < 400).for_each(|r| chain(&mut r.iter().copied(), *closed)),
                 Value::Solid(s) => {
                     if let Solid::Poly { verts, .. } = s {
@@ -380,8 +416,8 @@ pub struct Tag {
     pub off: [f32; 2],
 }
 
-pub fn label(pr: &impl Proj, s: &Settings, n: &Node, v: &Value, st: &Strokes) -> Option<Tag> {
-    let text = label_text(s, n, v)?;
+pub fn label(pr: &impl Proj, doc: &Doc, s: &Settings, n: &Node, v: &Value, st: &Strokes) -> Option<Tag> {
+    let text = label_text(s, n, v, !doc.in_doubt(n.id))?;
     let off = label_off(pr, s, n, v, &text, st)?;
     let (p, anchor) = label_place(pr, n, v)?;
     Some(Tag { at: [p[0] + off[0], p[1] + off[1]], anchor, text, off: off.map(|v| v as f32) })
@@ -405,9 +441,9 @@ pub fn font_of(s: &Settings, n: &Node) -> f64 {
 }
 
 pub fn draw_label(out: &mut DrawList, pr: &impl Proj, sc: &Scene, n: &Node, v: &Value, st: &Strokes) {
-    let Some(Tag { at: p, anchor: a, text: t, .. }) = label(pr, sc.set, n, v, st) else { return };
+    let Some(Tag { at: p, anchor: a, text: t, .. }) = label(pr, sc.doc, sc.set, n, v, st) else { return };
     let size = font_of(sc.set, n);
-    if let Some((c, k)) = sc.glow(n.id).filter(|_| matches!(v, Value::Text { .. } | Value::Num(_))) {
+    if let Some((c, k)) = sc.glow(n.id).filter(|_| matches!(v, Value::Text { .. } | Value::Num(_) | Value::Area(_))) {
         let b = label_box(p, a, &t, size);
         out.begin();
         out.poly(&[[b[0] - 4.0, b[1] - 2.0], [b[2] + 4.0, b[1] - 2.0], [b[2] + 4.0, b[3] + 2.0], [b[0] - 4.0, b[3] + 2.0]], true);
@@ -453,6 +489,19 @@ pub fn arrow(a: [f64; 2], b: [f64; 2], width: f64) -> ([[f64; 2]; 3], [f64; 2]) 
 pub fn draw_trace_point(out: &mut DrawList, sc: &Scene, n: &Node, p: [f64; 2]) {
     out.dot(p, n.style.size as f64 * 0.45);
     out.fill(sc.theme.color(n.style.color), 0.55);
+}
+
+/// The end of a graph: a circle if the point does not belong to it
+pub fn draw_mark(out: &mut DrawList, sc: &Scene, n: &Node, p: [f64; 2], m: &crate::graph::Mark, alpha: f32) {
+    let color = sc.theme.color(n.style.color);
+    let a = if m.sure { alpha } else { 0.4 * alpha };
+    out.dot(p, 2.2 + 0.7 * f64::from(n.style.width));
+    if m.open {
+        out.fill(sc.theme.paper, 1.0);
+        out.stroke(color, a, 1.6, 0);
+    } else {
+        out.fill(color, a);
+    }
 }
 
 pub fn draw_point(out: &mut DrawList, sc: &Scene, n: &Node, p: [f64; 2], alpha: f32) {
@@ -524,6 +573,7 @@ pub fn extent(doc: &Doc, keep: impl Fn(&Node, &Value) -> bool) -> Vec<(V3, f64)>
             Value::Conic(c) => each(&[c.c, c.at(1.5)]),
             Value::Polygon(p) => each(p),
             Value::Sphere { c, r } => out.push((*c, *r)),
+            Value::Area(a) => each(&[v3(a.from, 0.0, 0.0), v3(a.to, 0.0, 0.0), a.at]),
             Value::Solid(Solid::Poly { verts, .. }) => each(verts),
             Value::Solid(k) => {
                 k.rims().iter().for_each(|c| each(&ring(c)));
