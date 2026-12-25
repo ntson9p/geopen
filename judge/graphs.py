@@ -43,13 +43,6 @@ def near_graph(g, c, sx, sy, px, py):
                 y = None if y is None else (Y1 - y) * sy - py
                 if y is not None and (abs(y) <= LIMIT or last is not None and last * y < 0): return True
                 last = y
-    # ln(-ln(x)) gets to 16 at e^-e^16: it grows by the same amount from 10^-100 to 10^-10000 as from there to 10^-1000000.
-    if c["f"].count("ln") + c["f"].count("log") > 1:
-        for q in {Fraction(q).limit_denominator(1000) for q in rs if abs(q - X0 - px / sx) * sx <= LIMIT}:
-            for s in (-1, 1):
-                v = [value(g(place(q) + s * arb(10) ** -(10 ** k))) for k in (2, 4, 6)]
-                if None in v or abs(v[1] - v[0]) < 1e-2 or (v[2] - v[1]) / (v[1] - v[0]) < .5: continue
-                if ((Y1 - v[2]) * sy - py) * (v[2] - v[1]) > 0: return True
     G = lambda q: value(g(arb(X0) + q / arb(sx)))
     for N in (6, 80, 900):
         prev, most, last = None, (0, 0, 0), None
@@ -75,7 +68,23 @@ def near_graph(g, c, sx, sy, px, py):
             if prev is not None: most = max(most, (abs(qy - prev[1]), prev[0], qx))
             last, prev = prev, (qx, qy)
     if most[0] > 4 * LIMIT and steep(G, sy, Y1, py, *map(arb, most[1:])): return True
-    return spike(G, sy, Y1, py, arb(px - LIMIT), arb(px + LIMIT))
+    return spike(G, sy, Y1, py, arb(px - LIMIT), arb(px + LIMIT)) or slow(g, c, sx, sy, px, py)
+
+def slow(g, c, sx, sy, px, py):
+    """ln(20 x + 1) / 400 gets to -15 at a distance of e^-6000 from -0.05, and ln(-ln(x)) to 16 at e^-e^16."""
+    if "ln" not in c["f"] and "log" not in c["f"]: return False
+    X0, Y1 = c["view"][0], c["view"][3]
+    ctx.prec = 14000
+    try:
+        for q in {Fraction(X0 + px / sx).limit_denominator(n) for n in (1, 10, 100, 1000)}:
+            if abs(float(q) - X0 - px / sx) * sx > LIMIT: continue
+            for s in (-1, 1):
+                v = [value(g(place(q) + s * arb(10) ** -k)) for k in (40, 400, 4000)]
+                if None in v or abs(v[1] - v[0]) < 1e-2 or (v[2] - v[1]) / (v[1] - v[0]) < .5: continue
+                # It goes on like that, so it passes everything beyond the first value.
+                if ((Y1 - v[0]) * sy - py) * (v[2] - v[1]) > 0: return True
+        return False
+    finally: ctx.prec = 256
 
 def spike(G, sy, Y1, py, lo, hi):
     """10^11 - 1/x crosses everything within 10^-11, right beside a pole that nothing shows from afar but its bend."""
