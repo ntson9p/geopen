@@ -504,7 +504,9 @@ class Judge:
                 else: a = m
             if float(here) ** .5 > low ** .5 + 1e-8 * (1 + low ** .5): self.fail(src, "closer:", low ** .5, "than", here.sqrt())
         # On the graph, or at the end of a piece
-        near = [self.f(Q(v[0]) + i * Q(1, 10 ** 15) * (1 + abs(Q(v[0])))) for i in (-8, -1, 0, 1, 8)] + [self.f(Q(repr(v[0])))]
+        # A point of its own at 1/3 is not at 0.3333333333333333.
+        third = Q(v[0]).limit_denominator(1000)
+        near = [self.f(Q(v[0]) + i * Q(1, 10 ** 15) * (1 + abs(Q(v[0])))) for i in (-8, -1, 0, 1, 8)] + [self.f(Q(repr(v[0])))] + [self.f(third)] * (abs(third - Q(v[0])) < 1e-14)
         near = [w for w in near if w not in (None, UNKNOWN)]
         # A cube root is steep at its end: as far again as the values beside it are apart.
         far = 3 * (max(near, key=float) - min(near, key=float)) if near else 0

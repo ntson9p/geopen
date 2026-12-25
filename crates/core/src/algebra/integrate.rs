@@ -1283,7 +1283,15 @@ fn joined(e: &Expr, x: &Expr, v: K) -> Option<Expr> {
             return None;
         }
         // The edge belongs to a piece beside it, if it has a value at all.
-        homes.push(here.and(if owner[i].is_some_and(|o| parts[o].0.has(p) == Some(true)) || owner[i + 1].is_none() { Some(i) } else { Some(i + 1) }));
+        homes.push(if let (Some(h), Some(o)) = (&here, owner[i].xor(owner[i + 1])) {
+            // At the end of the function: a value there that does not fit, like that of {√x, √x > 0; −1} at 0, is a jump.
+            if !(parts[o].0.has(p)? || value(&read(parts[o].1)?, p).is_some_and(|v| equal(&v, h))) {
+                return None;
+            }
+            Some(if owner[i].is_some() { i } else { i + 1 })
+        } else {
+            here.map(|_| if owner[i].is_some_and(|o| parts[o].0.has(p) == Some(true)) || owner[i + 1].is_none() { i } else { i + 1 })
+        });
         plus.push(step.unwrap_or(Frac::int(0)));
     }
     // The same formula once only

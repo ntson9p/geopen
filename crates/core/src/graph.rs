@@ -123,6 +123,35 @@ impl Special {
         let i = self.p.i;
         if self.p.q.known() || i.width() > 1e-13 * i.mag() { i.mid() } else { i.simplest() }
     }
+    /// The same place in a narrower interval: what is proven for both sides tells for most numbers in there on which side
+    /// they lie.
+    fn narrowed(mut self, t: &Tape) -> Special {
+        let can = |s: &Side, j: &Jet| match s.lim {
+            Lim::Undefined => !j.def,
+            _ => !j.is_none() && !(s.whole && j.c[0].and(s.all).is_empty()) && !(s.sign != 0 && j.c[0].sign() == -s.sign),
+        };
+        let I { lo, hi } = self.p.i;
+        if self.p.q.known() || !self.sides.iter().all(|s| s.sure && s.reach > hi - lo) {
+            return self;
+        }
+        for (k, dir) in [-1, 1].into_iter().enumerate() {
+            // From the last number that is surely on this side to the first one that may not be
+            let (mut on, mut off) = if dir < 0 { (lo, hi) } else { (hi, lo) };
+            for _ in 0..80 {
+                let m = on + (off - on) * 0.5;
+                if m == on || m == off {
+                    break;
+                }
+                let j = t.jet(I::at(m), 1);
+                if can(&self.sides[k], &j) && !can(&self.sides[1 - k], &j) { on = m } else { off = m }
+            }
+            if dir < 0 { self.p.i.lo = on } else { self.p.i.hi = on }
+        }
+        if self.p.i.lo > self.p.i.hi {
+            self.p.i = I { lo, hi };
+        }
+        self
+    }
     /// A place that is too narrow for the numbers of the machine, like the top of a wave in
     /// `floor(sin(x))`: what is there is not known, only what they suggest.
     fn guess(t: &Tape, i: I) -> Special {
@@ -235,7 +264,7 @@ pub fn tears(t: &Tape, a: f64, b: f64, px: f64) -> Tears {
                 if !tight && wild(t, hull) {
                     r.crowds.push(hull);
                 } else {
-                    r.list.push(one.filter(|s| s.sure() && !s.joined()).unwrap_or_else(|| Special::guess(t, hull)));
+                    r.list.push(one.filter(|s| s.sure() && !s.joined()).map_or_else(|| Special::guess(t, hull), |s| s.narrowed(t)));
                 }
             }
         } else if found.len() > 8 {
@@ -322,6 +351,10 @@ fn refine(t: &Tape, g: I, size: f64, budget: &mut usize, list: &mut Vec<Special>
             let [l, r] = &s.sides;
             let fine = (covers(l, p.hi - g.lo) || far(l, g.lo, (p.lo - l.reach).next_up().min(p.lo.next_down())))
                 && (covers(r, g.hi - p.lo) || far(r, (p.hi + r.reach).next_down().max(p.hi.next_up()), g.hi));
+            // Nothing happens there, not even a corner, nor anywhere else around: sqrt(ceil(x)) is 0 from −1 to 0.
+            if fine && s.calm() && s.sides.iter().all(|s| s.flat) {
+                continue;
+            }
             // Where nothing happens at the fraction itself, the place is another one close to it.
             let tiny = g.width() <= 1e-6 * px;
             if fine || !gap && !s.calm() && (tiny || g.width() <= 16.0 * f64::EPSILON * g.mag()) {

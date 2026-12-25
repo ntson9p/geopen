@@ -1856,7 +1856,7 @@ mod tests {
             ("sin(x)/x", "0,0"),
             ("x + 1/x", "x=0 1,0"),
             // Close to 0, x has far more digits than x − 4.
-            ("1/(pi^(x - 4) - 0.01)", "x=-0.022931735176121938 0,-100 0,0"),
+            ("1/(pi^(x - 4) - 0.01)", "x=-0.02293173517612157 0,-100 0,0"),
         ] {
             if show(f) != want {
                 wrong += &format!("{f}: {}, not {want}\n", show(f));
