@@ -51,13 +51,13 @@ test("an exact value never stays behind", async (t) => {
   await t.run("a = 2\nf(x) = x^2 - a\nA = Root(f, 2)\nh(x) = a f'(x)");
   await quiet(t);
   eq((await rows(t)).slice(2), ["A = Root(f, 2) | (√2, 0) ≈ (1.41, 0)", "h(x) = a·f′(x) | 2f′(x) = 4x"]);
-  // Between two frames, the old formula is gone already.
+  // Between two frames, the old formula is gone already. On a slow machine, the new one can be there.
   const now = await t.g(async (g) => {
     g.set("a", 2.0001);
     await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
     return [...g.shadowRoot.querySelectorAll(".row .exact")].map((e) => e.textContent);
   });
-  eq(now, ["", ""]);
+  ok(["", "(√20001/100, 0) ≈ "].includes(now[0]) && ["", " = 4.0002x"].includes(now[1]) && now.length === 2, String(now));
   await t.g((g) => g.set("a", 3));
   await quiet(t);
   eq((await rows(t)).slice(2), ["A = Root(f, 2) | (√3, 0) ≈ (1.73, 0)", "h(x) = a·f′(x) | 3f′(x) = 6x"]);

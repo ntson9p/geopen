@@ -1316,3 +1316,22 @@ Factor(((x y - a y)/sqrt(a - 1))/cos(arccos(a)))  →  ?
 Derivative(arcsin(x^2+1))       →  ?
 Simplify(ln(-a^2) x)            →  ?
 Integral(sqrt(-x) + sqrt(x-1))  →  ?
+Expand(tan(x)^(1/4+x))          →  |cos(x)|(sin(x)·cos³(x))^(1/4)·tan(x)^x/cos²(x), sin(x)·cos(x) > 0
+Solve(pi - x = sin(x))          →  x = π
+Solve(pi - x > sin(x))          →  x < π
+Solve(pi - x >= sin(x) && 0 <= x <= 5)  →  0 ≤ x ≤ π
+Solve(e^x = e x)                →  x = 1
+Solve(e^x > e x)                →  x ≠ 1
+Solve(e^x >= e x)               →  ℝ
+Solve(x - pi/2 = -cos(x))       →  x = π/2
+Solve(x ln(x) = x - 1)          →  x = 1
+Solve(ln(x) <= x/e)             →  x > 0
+Solve(cos(x) = 1 - x^2/2)       →  Hard
+Solve(ln(x) = x/e)              →  x = e
+Solve(x e^(-x) <= 1/e)          →  ℝ
+Solve(x ln(x) >= -1/e)          →  x > 0
+Solve(2^x = 2 ln(2) (x-1) + 2)  →  x = 1
+Solve(sqrt(x) <= x/4 + 1)       →  x ≥ 0
+Solve(sin(x) = 1/2 + sqrt(3)/2 (x - pi/6))  →  x ≈ −1.06 ∨ x = π/6
+Solve(ln(x) <= ln(2) + (x-2)/2)  →  x > 0
+Solve(x e^x = e^(-2) (-4 - x))  →  x = −2

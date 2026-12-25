@@ -10,7 +10,7 @@ use super::simplify::{forms, letter, all, bin, cond, equals, name, neat, only, t
 use super::spend;
 use super::write::{Writer, cost};
 use super::zeros::*;
-use crate::calculus::{Spots, bound, spots};
+use crate::calculus::{Spot, Spots, bound, spots};
 use crate::expr::{Expr, Func};
 use crate::function::{Fun, with_doubt};
 use crate::interval::I;
@@ -241,7 +241,8 @@ fn by_engine(l: &Expr, r: &Expr, u: &Frac, conds: &[Cond], test: Test, v: K, ran
 }
 fn seen(f: &Fun, u: &Frac, conds: &[Cond], test: Test, v: K, from: f64, to: f64) -> Option<Set> {
     let (s, t) = with_doubt(|| (spots(&f.tape, 0, from, to), tears(&f.tape, from, to, (to - from) * 1e-5))).0;
-    if !s.all || s.flat || !t.crowds.is_empty() || s.list.len() + t.list.len() > 64 || !s.list.iter().all(|s| s.sure) || !t.list.iter().all(|t| t.known()) {
+    let sure = |s: &Spot| s.sure || recognized(&u.n, v, conds, s.p.i).is_some_and(|c| is_single(&u.n, v, &c, s.p.i));
+    if !s.all || s.flat || !t.crowds.is_empty() || s.list.len() + t.list.len() > 64 || !s.list.iter().all(sure) || !t.list.iter().all(|t| t.known()) {
         return None;
     }
     let exact = some(&u.n, v, 0).map_or(vec![], |s| s.0);
@@ -458,7 +459,7 @@ fn equation(l: &Expr, r: &Expr, x: &Expr, v: K, k: &Expr) -> Result<Solved, Why>
         parts.push(match z {
             Some(z) if z.step.is_none() => written(x, &z.at),
             _ if p.p.q.known() && p.sure => bin('≡', x.clone(), super::write::rat(&Rat::of(p.p.q).ok_or(Why::Hard)?)),
-            _ if p.sure && let Some(c) = u.as_ref().and_then(|u| recognized(&u.n, v, &rd.conds, p.p.i)) => written(x, &c),
+            _ if let Some(u) = &u && let Some(c) = recognized(&u.n, v, &rd.conds, p.p.i) && (p.sure || is_single(&u.n, v, &c, p.p.i)) => written(x, &c),
             _ => bin('≈', x.clone(), Expr::Near(p.p.i.best())),
         });
     }
@@ -485,6 +486,26 @@ fn recognized(s: &Sum, v: K, conds: &[Cond], i: I) -> Option<Frac> {
             && r.conds.is_empty()
             && fits(conds, v, &One { at: c.clone(), step: None }) == Some(true)
     })
+}
+/// Is there no other zero beside one that is known, but where the engine is not sure? If the first m − 1 derivatives are
+/// exactly 0 there as well, and the next one is not 0 anywhere around it, then it is the only one: x = π for π − x = sin(x).
+fn is_single(s: &Sum, v: K, at: &Frac, i: I) -> bool {
+    let go = || {
+        let mut d = Frac::sum(s.clone());
+        for m in 1..=6 {
+            d = super::derive::derive(&d, v)?;
+            if put(&d, v, at).ok()?.is_zero() {
+                continue;
+            }
+            // So close to it, the values are too small to be told from 0.
+            let far = 2.0 * i.width() + 4.0 * 1e-15f64.powf(1.0 / f64::from(m)) * (1.0 + i.mag());
+            let e = super::check::with(&Writer(&[]).frac(&d), &name(v), &Expr::Var(0));
+            let j = Fun::new(&e, &Nobody).tape.jet(I { lo: i.lo - far, hi: i.hi + far }, 1);
+            return Some(j.def && j.der(0).is_finite() && !j.der(0).has(0.0));
+        }
+        None
+    };
+    go().unwrap_or(false)
 }
 /// Is it `at` and a whole number of steps?
 fn is_one_of(p: &Frac, at: &Frac, step: &Frac) -> bool {

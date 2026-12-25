@@ -494,21 +494,24 @@ fn rewritten(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
                 _ => Way::Factor,
             };
             let r = alone(|| flat(&rewrite(&f, way)?, &|e| rewrite(e, way))).ok_or(Fail::Hard)?;
-            let l = letters(&f);
-            let v = |f: &Expr| match if l.contains(&Expr::Var(0)) { Some(&Expr::Var(0)) } else { l.first() } {
-                Some(x) => compare(f, 0, &r, x, &[]),
-                None => equal(f, &r),
-            };
-            // aᵐ · aⁿ = aᵐ⁺ⁿ is said for a > 0.
-            let v = match (v(&f), &r) {
-                (Verdict::Gap | Verdict::Other, Expr::Cmd(Op::If, k, p)) if p.len() == 2 => v(&Expr::Cmd(Op::If, *k, vec![p[0].clone(), f.clone()])),
-                (v, _) => v,
-            };
-            judged(v, r)
+            judged(alike(&f, &r), r)
         }
     }
 }
 
+/// Is it the same formula, written in another way?
+pub(super) fn alike(f: &Expr, r: &Expr) -> Verdict {
+    let l = letters(f);
+    let v = |f: &Expr| match if l.contains(&Expr::Var(0)) { Some(&Expr::Var(0)) } else { l.first() } {
+        Some(x) => compare(f, 0, r, x, &[]),
+        None => equal(f, r),
+    };
+    // aᵐ · aⁿ = aᵐ⁺ⁿ is said for a > 0.
+    match (v(f), r) {
+        (Verdict::Gap | Verdict::Other, Expr::Cmd(Op::If, k, p)) if p.len() == 2 => v(&Expr::Cmd(Op::If, *k, vec![p[0].clone(), f.clone()])),
+        (v, _) => v,
+    }
+}
 /// max(x, 2) is x for x ≥ 2 and 2 otherwise, and |x| is x for x ≥ 0 and −x otherwise.
 fn in_pieces(f: &Expr) -> Option<Expr> {
     let mut any = false;

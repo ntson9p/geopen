@@ -213,7 +213,7 @@ mod tests {
                     }
                     continue;
                 };
-                match compare(&e, u8::from(way == 3), &r, &x, &[]) {
+                match if way == 3 { compare(&e, 1, &r, &x, &[]) } else { command::alike(&e, &r) } {
                     Verdict::Same => {}
                     Verdict::Unknown => open += 1,
                     // |x|³ is flat at 0, but 3x³/|x| has no value there.
@@ -481,6 +481,63 @@ mod tests {
         assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
     }
 
+    /// Graphs and their tangents at special places: eˣ ≥ e x, sin(x) = 1/2 + √3/2 (x − π/6). They touch there, and numbers
+    /// alone cannot tell whether they do.
+    #[test]
+    fn tangents() {
+        let d = Doc::new();
+        let read = |s: &str| match parse(s, &d) {
+            Ok((_, Stmt::Expr(e) | Stmt::Function(_, e))) => e,
+            e => panic!("{s}: {e:?}"),
+        };
+        let (mut bad, mut hard, mut all) = (vec![], 0, 0);
+        for (f, places) in [
+            ("e^x", ["0", "1", "-1", "ln(2)", "1/2"]),
+            ("ln(x)", ["1", "e", "2", "e^2", "1/2"]),
+            ("sin(x)", ["0", "pi", "pi/2", "pi/6", "-pi/4"]),
+            ("cos(x)", ["0", "pi", "pi/2", "pi/3", "2pi/3"]),
+            ("sqrt(x)", ["1", "4", "2", "1/4", "3"]),
+            ("x e^x", ["-1", "0", "-2", "1", "1/2"]),
+            ("ln(x)/x", ["1", "e", "e^2", "sqrt(e)", "2"]),
+            ("arctan(x)", ["0", "1", "sqrt(3)", "-1", "2"]),
+            ("2^x", ["0", "1", "3", "-1", "1/2"]),
+            ("x^4 - x", ["0", "1", "sqrt(2)", "-1/2", "3"]),
+            ("1/x", ["1", "-3", "sqrt(2)", "1/2", "e"]),
+            ("x ln(x)", ["1", "e", "1/e", "2", "1/2"]),
+        ] {
+            let (f, x) = (read(f), Expr::Var(0));
+            let slope = alone(|| derive::derivative(&f, &x, 1)).unwrap();
+            for p in places {
+                let p = read(p);
+                let at = |e: &Expr| Box::new(check::with(e, &x, &p));
+                let line = Expr::Bin('+', at(&f), Box::new(Expr::Bin('*', at(&slope), Box::new(Expr::Bin('-', Box::new(x.clone()), Box::new(p.clone()))))));
+                for op in ['≡', '<', '≥', '≠'] {
+                    all += 1;
+                    let e = Expr::Bin(op, Box::new(f.clone()), Box::new(line.clone()));
+                    let show = |e: &Expr| crate::show::formula(e, &d);
+                    match command::recall(crate::ops::Op::Solve, vec![e.clone(), Expr::Tuple(vec![Expr::Num(-5.0), Expr::Num(9.0)])]) {
+                        Ok(s) => {
+                            let range = Expr::Bin('∧', Box::new(Expr::Bin('≤', Box::new(Expr::Num(-5.0)), Box::new(x.clone()))), Box::new(Expr::Bin('≤', Box::new(x.clone()), Box::new(Expr::Num(9.0)))));
+                            let e = Expr::Bin('∧', Box::new(e), Box::new(range));
+                            if let Some(why) = differs(&e, &solve::Solved { e: s.e.clone(), k: s.k }, -6.0, 10.0) {
+                                bad.push(format!("{}   →   {}   {why}", show(&e), show(&s.e)));
+                            }
+                        }
+                        Err(command::Fail::Mistake) => bad.push(show(&e)),
+                        Err(_) => {
+                            hard += 1;
+                            if std::env::var("NONE").is_ok() {
+                                println!("{}", show(&e));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        println!("{all} equations and inequalities, {hard} too hard");
+        assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+        assert!(hard <= 8, "{hard} not solved");
+    }
     /// Truth of a condition at a place as plain numbers say it. None if it is too close to tell, or if there is no value,
     /// but x is not `small`, because numbers can become too large.
     fn plainly(e: &Expr, small: bool) -> Option<bool> {
@@ -575,7 +632,15 @@ mod tests {
                 // cosh(x³)^(x² + 2x) = 1: plain numbers do not see the difference between 0 and −0.0048.
                 let step = std::f64::consts::PI / 24.0;
                 let flat = |there: f64| (there - a).abs() < 0.02 && said(there) == Some(true) && value(f, there).is_some_and(|w| w.abs() < 1e-15);
-                let hole = hole || flat(there) || flat((a / step).round() * step);
+                // And x − sin(x) is 0 for them up to 10⁻⁵, so that a solution right beside it is the one.
+                let mut beside = false;
+                check::change(&s.e, &mut |e| {
+                    if let Expr::Bin('≡', x, n) = e && **x == Expr::Var(0) && value(f, a).is_some_and(|w| w.abs() < 1e-15) {
+                        beside |= n.eval(&check::Nobody).number().is_some_and(|n| (n - a).abs() < 2e-5);
+                    }
+                    None
+                });
+                let hole = hole || beside || flat(there) || flat((a / step).round() * step);
                 if !hole && near(a) && near(b) && plainly(&at(e, a), true) != Some(false) && said(a) == Some(false) {
                     return Some(format!("{a} is missing"));
                 }
