@@ -28,6 +28,20 @@ pub enum Fail {
     Mistake,
 }
 
+impl Fail {
+    /// What is said to somebody who has typed it. Something without a value is no mistake.
+    pub fn key(self, op: Op) -> Option<&'static str> {
+        Some(match (self, op) {
+            (Fail::Undefined, _) => return None,
+            (Fail::Range, _) => "range",
+            (Fail::Unknown, _) => "which",
+            (_, Op::Antiderivative) => "nointegral",
+            (_, Op::Solve) => "unsolved",
+            _ => "noformula",
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Answer {
     /// A formula without objects, or for `Solve` conditions like x = 1 ∨ x = 2
@@ -43,7 +57,8 @@ pub const LONGEST: usize = 3000;
 /// The highest derivative
 const MOST: f64 = 50.0;
 
-type Known = ((Op, Vec<Expr>), Result<Answer, Fail>);
+/// Command, arguments, and whether there was little time
+type Known = ((Op, Vec<Expr>, bool), Result<Answer, Fail>);
 thread_local! {
     /// The last answers. The same question comes again whenever something else in the figure changes.
     static MEMORY: RefCell<Vec<Known>> = const { RefCell::new(vec![]) };
@@ -52,11 +67,23 @@ thread_local! {
 /// The answer to a command with these arguments
 pub fn answer(op: Op, args: &[Expr], s: &dyn Scope) -> Result<Answer, Fail> {
     let mut left = LONGEST;
-    let v = args.iter().map(|a| closed(a, s, &mut left)).collect::<Result<Vec<_>, _>>()?;
+    let mut v = args.iter().map(|a| closed(a, s, &mut left)).collect::<Result<Vec<_>, _>>()?;
+    if op == Op::Solve
+        && let Some(i) = range(args, s)
+    {
+        let ends = v.split_off(i);
+        v.push(Expr::Tuple(ends));
+    }
     recall(op, v)
 }
-fn recall(op: Op, v: Vec<Expr>) -> Result<Answer, Fail> {
-    let key = (op, v);
+/// Where the two numbers behind an equation start that say in which range to look
+pub fn range(args: &[Expr], s: &dyn Scope) -> Option<usize> {
+    let i = args.len().checked_sub(2).filter(|i| *i > 0)?;
+    let number = |e: &Expr| matches!(e.kind(s), Ok(Kind::Num | Kind::Angle)) && letters(e).is_empty();
+    args[i..].iter().all(number).then_some(i)
+}
+pub(super) fn recall(op: Op, v: Vec<Expr>) -> Result<Answer, Fail> {
+    let key = (op, v, super::is_brief());
     let known = MEMORY.with_borrow_mut(|m| {
         let i = m.iter().position(|k| k.0 == key)?;
         let k = m.remove(i);
@@ -89,6 +116,15 @@ fn is_measured(e: &Expr) -> bool {
     found
 }
 
+/// Has it a part like this?
+fn any(e: &Expr, f: impl Fn(&Expr) -> bool) -> bool {
+    let mut found = false;
+    change(e, &mut |e| {
+        found |= f(e);
+        None
+    });
+    found
+}
 /// The number of parts of an expression
 fn size(e: &Expr) -> usize {
     let mut n = 0;
@@ -205,7 +241,7 @@ fn lift(e: &Expr, left: &mut usize) -> Result<Expr, Fail> {
     Ok(Expr::Cmd(Op::If, *k, out))
 }
 /// The opposite of a condition, where it has an answer
-fn opposite(e: &Expr) -> Result<Expr, Fail> {
+pub(super) fn opposite(e: &Expr) -> Result<Expr, Fail> {
     Ok(match e {
         Expr::Bin(o, a, b) => {
             let p = match o {
@@ -227,7 +263,7 @@ fn opposite(e: &Expr) -> Result<Expr, Fail> {
     })
 }
 /// A condition without `!` and without pieces in it. A formula alone must be 0.
-fn plain(e: &Expr) -> Result<Expr, Fail> {
+pub(super) fn plain(e: &Expr) -> Result<Expr, Fail> {
     match e {
         Expr::Not(a) => opposite(&plain(a)?),
         Expr::Bool(_) => Ok(e.clone()),
@@ -306,7 +342,8 @@ fn run(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
             // The engine knows only the first few derivatives, so it looks at a part of them after the other.
             let (mut e, mut left, mut sure) = (f, n as u32, true);
             loop {
-                let step = left.min(6);
+                // And after each step it is asked about the edges between pieces.
+                let step = if any(&e, |e| matches!(e, Expr::Cmd(Op::If, ..))) { left.min(1) } else { left.min(6) };
                 let r = alone(|| super::derive::derivative(&e, &x, step)).ok_or(Fail::Hard)?;
                 let a = judged(compare(&e, step as u8, &r, &x, &[]), r)?;
                 (e, sure, left) = (a.e, sure && a.sure, left - step);
@@ -339,9 +376,12 @@ fn run(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
 
 fn solutions(v: &[Expr]) -> Result<Answer, Fail> {
     let is_name = |e: &Expr| matches!(e, Expr::Var(_) | Expr::Letter(_));
-    let (mut conds, mut asked) = (vec![], vec![]);
+    let (mut conds, mut asked, mut range) = (vec![], vec![], None);
     for (i, e) in v.iter().enumerate() {
-        if i > 0 && is_name(e) {
+        if let Expr::Tuple(v) = e {
+            let ends = v.iter().map(|e| e.eval(&super::check::Nobody).number()).collect::<Option<Vec<_>>>().ok_or(Fail::Undefined)?;
+            range = Some(if ends[0] <= ends[1] { (v[0].clone(), v[1].clone()) } else { (v[1].clone(), v[0].clone()) });
+        } else if i > 0 && is_name(e) {
             asked.push(e.clone());
         } else {
             conds.push(plain(e)?);
@@ -372,6 +412,11 @@ fn solutions(v: &[Expr]) -> Result<Answer, Fail> {
         }
     }
     asked.dedup();
+    let one = list.len() == 1;
+    if let Some((a, b)) = range {
+        let [x] = &asked[..] else { return Err(Fail::Unknown) };
+        list.extend([bin('≤', a, x.clone()), bin('≤', x.clone(), b)]);
+    }
     let whole = all('∧', list.clone()).ok_or(Fail::Hard)?;
     let why = |w: Why| match w {
         Why::Hard => Fail::Hard,
@@ -382,7 +427,7 @@ fn solutions(v: &[Expr]) -> Result<Answer, Fail> {
     let s = match &asked[..] {
         // 1 < 2
         [] => return alone(|| solve(&whole, &Expr::Var(0))).map(|s| Answer { e: s.e, k: None, sure: true }).map_err(why),
-        [x] if !others || list.len() == 1 => alone(|| solve(&whole, x)),
+        [x] if !others || one => alone(|| solve(&whole, x)),
         _ => alone(|| system(&list, &asked)),
     }.map_err(why)?;
     if others && !all_fit(&s.e, None, &whole, &names, s.k.as_ref()) {
@@ -439,11 +484,7 @@ fn holds(e: &Expr) -> bool {
 impl Answer {
     /// As it is written by hand
     pub fn text(&self, s: &dyn Scope) -> String {
-        let t = match &self.e {
-            Expr::Bool(false) => "∅".into(),
-            Expr::Bool(true) => "ℝ".into(),
-            e => crate::show::formula(e, s),
-        };
+        let t = crate::show::formula(&sets(&self.e), s);
         match &self.k {
             Some(k) => format!("{t}, {} ∈ ℤ", crate::show::formula(k, s)),
             None => t,
@@ -454,5 +495,126 @@ impl Answer {
             return Some(self.e.eval(s));
         }
         Some(Value::Formula(std::sync::Arc::new(crate::value::Formula { text: self.text(s), e: self.e })))
+    }
+}
+
+/// `∅` for no solution and `ℝ` for all numbers, also as the parts of a case distinction
+fn sets(e: &Expr) -> Expr {
+    match e {
+        Expr::Bool(b) => Expr::Letter(if *b { "ℝ" } else { "∅" }.into()),
+        Expr::Cmd(Op::If, k, v) => {
+            let n = v.len();
+            Expr::Cmd(Op::If, *k, v.iter().enumerate().map(|(i, a)| if i % 2 == 1 || i + 1 == n { sets(a) } else { a.clone() }).collect())
+        }
+        e => e.clone(),
+    }
+}
+
+/// Longest exact value that is shown when nobody has asked for it
+pub const SHOWN: usize = 24;
+
+/// The text for an exact value `e` of a number that is shown as `v`. `Some(None)` if the decimal number says it all,
+/// and None if it is not the same number, or too long to read.
+pub fn exact_number(e: &Expr, v: f64, digits: usize, most: usize, s: &dyn Scope) -> Option<Option<String>> {
+    let a = recall(Op::Simplify, vec![e.clone()]).ok().filter(|a| a.sure && letters(&a.e).is_empty())?;
+    let w = a.e.eval(&super::check::Nobody).number()?;
+    if (w - v).abs() > 1e-9 * (1e-3 + v.abs()) {
+        return None;
+    }
+    // Everything can be seen in 0.25.
+    let whole = |v: f64| Expr::Num(v);
+    let r = (v * 10f64.powi(digits as i32)).round();
+    if r.abs() < 1e15 && equal(&a.e, &bin('/', whole(r), whole(10f64.powi(digits as i32)))) == Verdict::Same && (w * 10f64.powi(digits as i32) - r).abs() < 1e-9 {
+        return Some(None);
+    }
+    let t = crate::show::formula(&a.e, s);
+    (t.chars().count() <= most && !t.contains('…')).then_some(Some(t))
+}
+
+/// Exact values for what the engine has found with numbers
+pub mod exact {
+    use super::*;
+
+    /// Is it 0, at least on a part of the axis?
+    pub fn is_flat(f: Expr) -> bool {
+        let zero = |e: &Expr| *e == Expr::Num(0.0);
+        match recall(Op::Simplify, vec![f]) {
+            Ok(Answer { e: Expr::Cmd(Op::If, _, v), .. }) => v.chunks(2).any(|p| p.last().is_some_and(zero)),
+            r => r.is_ok_and(|a| zero(&a.e)),
+        }
+    }
+    pub fn derivative(f: &Expr, n: u32) -> Option<Expr> {
+        if n == 0 { Some(f.clone()) } else { recall(Op::Derivative, vec![f.clone(), Expr::Num(f64::from(n))]).ok().filter(|a| a.sure).map(|a| a.e) }
+    }
+    /// F(b) − F(a). The engine has the value from its own way, so a jump of F between them cannot go unseen.
+    pub fn integral(f: &Expr, a: &Expr, b: &Expr) -> Option<Expr> {
+        let g = recall(Op::Antiderivative, vec![f.clone()]).ok().filter(|a| a.sure)?.e;
+        let g = if let Expr::Cmd(Op::If, _, v) = g { v.get(1)?.clone() } else { g };
+        let mut left = LONGEST;
+        Some(bin('-', put(&g, b, &mut left).ok()?, put(&g, a, &mut left).ok()?))
+    }
+    /// The area between f and g, or the x-axis: the signs change only at zeros of f − g.
+    pub fn area(f: &Expr, g: Option<&Expr>, ends: Option<(Expr, Expr)>) -> Option<Expr> {
+        let h = match g {
+            Some(g) => bin('-', f.clone(), g.clone()),
+            None => f.clone(),
+        };
+        let range = match &ends {
+            Some((a, b)) => Some((value(a)?, value(b)?)).map(|(a, b)| (a.min(b), a.max(b))),
+            None => None,
+        };
+        let mut z = zeros(&h, range)?;
+        z.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if let (Some((a, b)), Some((lo, hi))) = (ends, range) {
+            z.retain(|p| lo < p.0 && p.0 < hi);
+            let (a, b) = if value(&a)? <= value(&b)? { (a, b) } else { (b, a) };
+            z.insert(0, (lo, a));
+            z.push((hi, b));
+        }
+        let parts = z.windows(2).map(|w| Some(Expr::Fn(Func::Abs, vec![integral(&h, &w[0].1, &w[1].1)?]))).collect::<Option<Vec<_>>>()?;
+        all('+', parts)
+    }
+    fn value(e: &Expr) -> Option<f64> {
+        e.eval(&super::super::check::Nobody).number()
+    }
+    /// The zeros of `h` with their formulas. If there are rows of them, those in a range
+    fn zeros(h: &Expr, range: Option<(f64, f64)>) -> Option<Vec<(f64, Expr)>> {
+        let a = recall(Op::Solve, vec![bin('≡', h.clone(), Expr::Num(0.0))]).ok().filter(|a| a.sure)?;
+        let mut todo = vec![&a.e];
+        let mut out: Vec<(f64, Expr)> = vec![];
+        while let Some(e) = todo.pop() {
+            match e {
+                Expr::Bool(false) => {}
+                Expr::Bin('∨', a, b) => todo.extend([&**a, &**b]),
+                Expr::Bin('≡', l, r) if **l == Expr::Var(0) => {
+                    let Some(k) = &a.k else {
+                        out.push((value(r)?, (**r).clone()));
+                        continue;
+                    };
+                    let at = |n: f64| with(r, k, &Expr::Num(n));
+                    let (zero, one, (lo, hi)) = (value(&at(0.0))?, value(&at(1.0))?, range?);
+                    let ((a, b), step) = (((lo - zero) / (one - zero), (hi - zero) / (one - zero)), one - zero);
+                    let (first, last) = (a.min(b).ceil() - 1.0, a.max(b).floor() + 1.0);
+                    if step == 0.0 || last - first > 50.0 || !(last - first).is_finite() {
+                        return None;
+                    }
+                    for n in first as i64..=last as i64 {
+                        let e = at(n as f64);
+                        out.push((value(&e)?, e));
+                    }
+                }
+                _ => return None,
+            }
+        }
+        Some(out)
+    }
+    /// The zero of `h` at `x`, and the value of `f` there
+    pub fn point(f: &Expr, h: &Expr, x: f64) -> Option<(Expr, Expr)> {
+        let far = 1e-9 * (1e-3 + x.abs());
+        let mut found: Vec<Expr> = zeros(h, Some((x - far, x + far)))?.into_iter().filter(|z| (z.0 - x).abs() <= far).map(|z| z.1).collect();
+        found.dedup();
+        let [r] = &found[..] else { return None };
+        let mut left = LONGEST;
+        Some((r.clone(), put(f, r, &mut left).ok()?))
     }
 }

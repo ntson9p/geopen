@@ -467,7 +467,7 @@ impl Writer<'_> {
         }
         // sin(x) − cos(x) rather than −cos(x) + sin(x)
         if terms.first().is_some_and(starts_minus)
-            && s.kernels().iter().any(|k| !is_fixed(*k) && !is_letter(*k))
+            && (s.is_fixed() || s.kernels().iter().any(|k| !is_fixed(*k) && !is_letter(*k)))
             && let Some(i) = terms.iter().position(|t| !starts_minus(t))
         {
             let t = terms.remove(i);

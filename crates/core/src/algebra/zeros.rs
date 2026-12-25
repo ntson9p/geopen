@@ -308,27 +308,25 @@ pub fn some(s: &Sum, v: K, depth: u32) -> Option<(Vec<One>, bool)> {
         };
         for z in list {
             // The other factors must have a value there: x ln(x) is not 0 at 0.
-            if many {
-                match put(&Frac::sum(s.clone()), v, &z.at) {
-                    Err(true) => continue,
-                    Err(false) => return None,
-                    Ok(_) => {}
-                }
-                if z.step.is_some() && !trouble_free(s, v) {
-                    for z in lasting(&z, v, &[&Frac::sum(s.clone())])? {
-                        match put(&Frac::sum(s.clone()), v, &z.at) {
-                            Err(true) => {}
-                            Err(false) => return None,
-                            Ok(_) => add(&mut out, z)?,
-                        }
-                    }
-                    continue;
-                }
-            }
-            add(&mut out, z)?;
+            if many { with_value(&Frac::sum(s.clone()), v, z, &mut out)? } else { add(&mut out, z)? }
         }
     }
     Some((out, whole))
+}
+/// Adds a solution if the formula has a value there. If it has steps, but the formula is not the same after them, all of
+/// them are added: πk for sin(x) e^(1/x). Then the conditions of the formula have to say that 0 is none, and everyone who
+/// asks for solutions looks at them.
+fn with_value(u: &Frac, v: K, z: One, out: &mut Vec<One>) -> Option<()> {
+    let safe = z.step.is_none() || trouble_free(&u.n, v) && moving(&u.d, v).is_empty();
+    let Some(list) = (if safe { Some(vec![z.clone()]) } else { lasting(&z, v, &[u]) }) else { return add(out, z) };
+    for z in list {
+        match put(u, v, &z.at) {
+            Ok(_) => add(out, z)?,
+            Err(true) => {}
+            Err(false) => return None,
+        }
+    }
+    Some(())
 }
 /// Does the formula have a value for every number? Only what is known at a glance
 fn trouble_free(s: &Sum, v: K) -> bool {
@@ -427,13 +425,7 @@ fn of_one(f: &Sum, v: K, depth: u32) -> Option<Vec<One>> {
         let u = Frac::sum(f.clone());
         let mut out = vec![];
         for z in list {
-            for z in if trouble_free(f, v) { vec![z] } else { lasting(&z, v, &[&u])? } {
-                match put(&u, v, &z.at) {
-                    Ok(_) => add(&mut out, z)?,
-                    Err(true) => {}
-                    Err(false) => return None,
-                }
-            }
+            with_value(&u, v, z, &mut out)?;
         }
         Some(out)
     };
@@ -697,11 +689,7 @@ fn linear(u: &Frac, a: &Frac, step: Option<&Frac>, v: K, depth: u32) -> Option<V
         // Where the denominator is 0, there is no solution.
         let mut out = vec![];
         for z in list {
-            match put(u, v, &z.at) {
-                Ok(_) => add(&mut out, z)?,
-                Err(true) => {}
-                Err(false) => return None,
-            }
+            with_value(u, v, z, &mut out)?;
         }
         return Some(out);
     };
@@ -921,7 +909,8 @@ impl Table {
         }
     }
 }
-fn continuous(k: K, v: K) -> bool {
+/// Does it change without jumps, wherever it has a value?
+pub fn continuous(k: K, v: K) -> bool {
     match &*kernel(k) {
         Kernel::Fn(Func::Sign | Func::Floor | Func::Ceil | Func::Round, _) => false,
         Kernel::Fn(_, a) => a.iter().all(|u| u.kernels().iter().all(|k| !has(*k, v) || continuous(*k, v))),
@@ -934,6 +923,11 @@ fn continuous(k: K, v: K) -> bool {
 /// Where do all conditions hold, and the formula has this sign? Every root, logarithm and denominator in the formula
 /// must have its condition in the list.
 pub fn region(v: K, conds: &[Cond], test: Option<(&Frac, Test)>) -> Option<Set> {
+    region_in(v, conds, test, None)
+}
+/// The same, but if there is no step after which everything is the same again, only what lies in a range is right:
+/// x sin(x) > 0 for 0 ≤ x ≤ 20.
+pub fn region_in(v: K, conds: &[Cond], test: Option<(&Frac, Test)>, range: Option<&(Frac, Frac)>) -> Option<Set> {
     let mut t = Table { v, atoms: vec![] };
     for c in conds {
         match c {
@@ -945,6 +939,68 @@ pub fn region(v: K, conds: &[Cond], test: Option<(&Frac, Test)>) -> Option<Set> 
         t.atom(&u.n)?;
         t.atom(&u.d)?;
     }
+    let (at, step) = match (places(&t), range) {
+        (Some(p), _) => p,
+        (None, Some(r)) => (places_in(&t, r)?, None),
+        _ => return None,
+    };
+    // Outside of the range, nothing is known.
+    let ranged = step.is_none() && t.atoms.iter().any(|a| a.1.iter().any(|z| z.step.is_some()));
+    if at.len() > 200 {
+        return None;
+    }
+    let at = sorted(at)?;
+    let truth = |p: &Frac| -> Option<bool> {
+        for c in conds {
+            if !t.holds(c, p)? {
+                return Some(false);
+            }
+        }
+        Some(match test {
+            None => true,
+            Some((u, k)) => match t.of(u, p) {
+                Ok(s) => k.of(s),
+                // All conditions hold, so there is a value, like 0 for xˣ⁺¹ at x = 0. But the formula with a logarithm
+                // does not show it.
+                Err(_) => return None,
+            },
+        })
+    };
+    let on = at.iter().map(&truth).collect::<Option<Vec<_>>>()?;
+    let limits: Vec<(Rat, Rat)> = at.iter().map(|p| match p.as_rat() {
+        Some(r) => Some((r.clone(), r)),
+        None => limits(p.interval()?),
+    }).collect::<Option<_>>()?;
+    let mut open = vec![];
+    if at.is_empty() {
+        open.push(truth(&Frac::rat(Rat::frac(1, 3)))?);
+    } else {
+        let after = |r: &Rat| Rat::whole(r.floor()).add(&Rat::ONE);
+        open.push(!ranged && truth(&Frac::rat(match &step {
+            // Between the last one, a step to the left, and the first
+            Some(p) => {
+                let last = at.last()?.sub(p)?;
+                let last = match last.as_rat() {
+                    Some(r) => r,
+                    None => self::limits(last.interval()?)?.1,
+                };
+                between(&last, &limits[0].0)?
+            }
+            None => after(&limits[0].0.neg()).neg(),
+        }))?);
+        for w in limits.windows(2) {
+            open.push(truth(&Frac::rat(between(&w[0].1, &w[1].0)?))?);
+        }
+        if step.is_none() {
+            open.push(!ranged && truth(&Frac::rat(after(&limits.last()?.1)))?);
+        }
+    }
+    let mut set = Set { at, on, open, step };
+    set.tidy();
+    Some(set)
+}
+/// Where the sign of something can change, and a step after which everything is the same again
+fn places(t: &Table) -> Option<(Vec<Frac>, Option<Frac>)> {
     let all: Vec<&One> = t.atoms.iter().flat_map(|a| &a.1).collect();
     // A step that all of them have
     let mut step: Option<Frac> = None;
@@ -965,7 +1021,7 @@ pub fn region(v: K, conds: &[Cond], test: Option<(&Frac, Test)>) -> Option<Set> 
             return None;
         }
         // Half a turn takes sin(x) to −sin(x). And atoms like sin(x) + 2 have no zeros, but their own step.
-        let same = |s: &Sum, p: &Frac| moving(s, v).is_empty() || repeats(&Frac::sum(s.clone()), v, p);
+        let same = |s: &Sum, p: &Frac| moving(s, t.v).is_empty() || repeats(&Frac::sum(s.clone()), t.v, p);
         let n = (1..=12i64).find(|n| t.atoms.iter().all(|a| same(&a.0, &p.scale(&Rat::int(*n)))))?;
         *p = p.scale(&Rat::int(n));
         for z in &all {
@@ -985,57 +1041,41 @@ pub fn region(v: K, conds: &[Cond], test: Option<(&Frac, Test)>) -> Option<Set> 
             }
         }
     }
-    if at.len() > 200 {
-        return None;
-    }
-    let at = sorted(at)?;
-    let truth = |p: &Frac| -> Option<bool> {
-        for c in conds {
-            if !t.holds(c, p)? {
-                return Some(false);
-            }
-        }
-        Some(match test {
-            None => true,
-            Some((u, k)) => match t.of(u, p) {
-                Ok(s) => k.of(s),
-                Err(true) => false,
-                Err(false) => return None,
-            },
-        })
+    Some((at, step))
+}
+/// The ends of a range and the places in it
+fn places_in(t: &Table, (from, to): &(Frac, Frac)) -> Option<Vec<Frac>> {
+    let mut at = match order(from, to)? {
+        -1 => vec![from.clone(), to.clone()],
+        0 => vec![from.clone()],
+        _ => return None,
     };
-    let on = at.iter().map(&truth).collect::<Option<Vec<_>>>()?;
-    let limits: Vec<(Rat, Rat)> = at.iter().map(|p| match p.as_rat() {
-        Some(r) => Some((r.clone(), r)),
-        None => limits(p.interval()?),
-    }).collect::<Option<_>>()?;
-    let mut open = vec![];
-    if at.is_empty() {
-        open.push(truth(&Frac::rat(Rat::frac(1, 3)))?);
-    } else {
-        let after = |r: &Rat| Rat::whole(r.floor()).add(&Rat::ONE);
-        open.push(truth(&Frac::rat(match &step {
-            // Between the last one, a step to the left, and the first
-            Some(p) => {
-                let last = at.last()?.sub(p)?;
-                let last = match last.as_rat() {
-                    Some(r) => r,
-                    None => self::limits(last.interval()?)?.1,
-                };
-                between(&last, &limits[0].0)?
+    let (a, b) = (from.interval()?, to.interval()?);
+    for z in t.atoms.iter().flat_map(|a| &a.1) {
+        let p = z.at.interval()?;
+        let (first, last) = match &z.step {
+            None => (0.0, 0.0),
+            Some(s) => {
+                let s = s.interval().filter(|s| s.lo > 0.0)?;
+                (((a.lo - p.hi) / s.lo).floor() - 1.0, ((b.hi - p.lo) / s.lo).ceil() + 1.0)
             }
-            None => after(&limits[0].0.neg()).neg(),
-        }))?);
-        for w in limits.windows(2) {
-            open.push(truth(&Frac::rat(between(&w[0].1, &w[1].0)?))?);
+        };
+        if last - first > 200.0 {
+            return None;
         }
-        if step.is_none() {
-            open.push(truth(&Frac::rat(after(&limits.last()?.1)))?);
+        for n in first as i64..=last as i64 {
+            let q = match &z.step {
+                Some(s) => z.at.add(&s.scale(&Rat::int(n)))?,
+                None => z.at.clone(),
+            };
+            let i = q.interval()?;
+            // What is outside does not matter, but it must not be left out if this is not sure.
+            if i.hi >= a.lo && i.lo <= b.hi && !at.iter().any(|a| order(a, &q) == Some(0)) {
+                at.push(q);
+            }
         }
     }
-    let mut set = Set { at, on, open, step };
-    set.tidy();
-    Some(set)
+    Some(at)
 }
 /// A short fraction between two others
 fn between(a: &Rat, b: &Rat) -> Option<Rat> {

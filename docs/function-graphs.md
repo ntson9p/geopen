@@ -178,10 +178,10 @@ Each step is complete and usable on its own.
 - `Root`, `Extremum`, `InflectionPoint`, `Asymptote`, `Integral` with the shaded area, area between two graphs, sums of rectangles.
 - A table of values. Axes with different scales, which functions like `x¹⁰` need.
 
-**Step 2: exact algebra**
+**Step 2: exact algebra (built)**
 - Exact fractions, roots and multiples of π: `√2/2` in place of 0.7071.
 - Expand, factor, simplify, solve; the derivative as a formula; antiderivatives of the usual school types.
-- Every result is checked by the engine of step 1 before it is shown.
+- Every result is checked by the engine of step 1 before it is shown. What cannot be checked is not shown.
 
 **Step 3: more kinds of curves**
 - Equations like `x³ + y³ = 3xy`, curves with a parameter, polar curves, inequalities as areas.
@@ -192,15 +192,16 @@ Each step is complete and usable on its own.
 - The judge from this study runs in CI on every change, with chosen and with new random formulas: `judge/run.sh 7` does the same
   with the random formulas number 7. Some of them can be anything, others are like those of a school book, have steps with stretches
   without values, or have logarithms. It checks the graphs (`graphs.py`), zeros, extrema and integrals in a range (`calculus.py`), and
-  what a command says without one, with asymptotes, tangents, sums and derivatives at special places (`commands.py`). A complaint of
-  the judge can be its own mistake, so every one is looked at before something is changed.
+  what a command says without one, with asymptotes, tangents, sums and derivatives at special places (`commands.py`), and the algebra:
+  formulas, derivatives, antiderivatives and solutions of equations and inequalities (`algebra.py`). A complaint of the judge can be
+  its own mistake, so every one is looked at before something is changed.
 - Every rule for intervals is checked with exact fractions, every function with Arb.
 - A second look at difficult pictures by eye, as for the geometry.
 - GeoGebra is not used as a judge: its licence restricts commercial use, and Arb gives guaranteed limits.
 
 ## What has not been checked
 
-- Equations in x and y, curves with a parameter, and the exact algebra: planned, but not tried out.
+- Equations in x and y, and curves with a parameter: planned, but not tried out.
 - The prototype knows `+ − · / ^`, roots, `exp`, `ln`, `sin`, `cos`, `|x|` and `floor`. Others follow the same rules.
 - Arb could not judge 1,282 of 2,158 random cases for zeros, mostly formulas with gaps. There the prototype was not contradicted, but
   not confirmed either.

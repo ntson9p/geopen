@@ -12,6 +12,8 @@ WebAssembly in the reader's browser. There is no server, no framework and no dep
 - **Functions**: graphs that are proven, not guessed from single points: with gaps, jumps, open and filled ends. Zeros, extrema,
   inflection points, asymptotes, derivatives, tangents, integrals, areas between graphs, sums of rectangles, tables of values,
   axes with different scales. What cannot be proven is marked with `≈`
+- **Algebra**: exact values like `√2/2` and `2π/3`, expand, factor, simplify, solve equations, inequalities and systems, derivatives
+  and antiderivatives as formulas, letters without a value. Every result is checked before it is shown
 - **Editor**: more than 90 tools, a command line, object list, undo, styles, copy and paste, comparison of objects, step by step playback, mouse,
   touch and keyboard, English and Vietnamese, light and dark
 - **Export**: SVG, PNG, LaTeX (TikZ), a file of its own (JSON), HTML to paste into another page
@@ -81,6 +83,7 @@ await g.ready;
 
 g.run("A = (1, 2)\nB = (4, 3)\nc = Circle(A, B)"); // → ["A", "B", "c"]
 g.value("A");                                     // → [1, 2, 0]
+g.exact("x");                                     // → "√2/2", or undefined if none is known
 g.set("A", [0, 0]);
 g.setStyle(["c"], { color: "#c62828", fill: 0.2, dash: 1 });
 g.setStyle("c", { when: "Distance(A, B) > 2" });  // shown only then
@@ -120,7 +123,7 @@ cd web && npm ci && npm run build && npm run serve
 | Test | Command |
 |---|---|
 | Kernel | `cargo test -p geopen-core` |
-| Graphs and calculus against another library | `judge/run.sh`, with a number for other random formulas. Needs `pip install python-flint numpy` |
+| Graphs, calculus and algebra against another library | `judge/run.sh`, with a number for other random formulas. Needs `pip install python-flint numpy` |
 | Browser | `cd web && npm test`, with `BROWSER=firefox` or `webkit` for the others |
 
 ## How it is made
@@ -129,7 +132,7 @@ cd web && npm ci && npm run build && npm run serve
 crates/core    the kernel: objects, commands, tools, undo, files, cameras, hidden lines. Pure Rust without dependencies
 crates/wasm    a thin layer that makes the kernel callable from JavaScript
 web/src        the element: buttons, forms, keyboard, and a painter that draws the kernel's lists on a canvas
-judge          compares graphs, zeros, extrema, integrals and all commands with Arb, a library that shares no code with the kernel
+judge          compares graphs, zeros, integrals, algebra and all commands with Arb, a library that shares no code with the kernel
 ```
 
 The kernel knows no browser. It takes pointer positions and returns a list of lines, areas and texts to draw, for the plane and for

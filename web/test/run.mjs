@@ -4,5 +4,6 @@ import "./embed.mjs";
 import "./care.mjs";
 import "./round3.mjs";
 import "./graphs.mjs";
+import "./algebra.mjs";
 
 await main(process.argv[2]);

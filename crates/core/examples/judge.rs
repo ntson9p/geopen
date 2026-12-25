@@ -1,13 +1,16 @@
 //! Prints what the engine makes of formulas, for the independent checks in `judge/`.
 //!
-//! `cargo run --release --example judge -- graphs < cases`, or `calculus` or `commands` instead of `graphs`:
+//! `cargo run --release --example judge -- graphs < cases`, or `calculus`, `commands` or `algebra` instead of `graphs`:
 //! one case per line, `formula ; x0 x1 y0 y1`
 
 use std::io::Read;
 
+use geopen_core::algebra::command::answer;
 use geopen_core::calculus;
 use geopen_core::doc::Doc;
+use geopen_core::expr::{Expr, Stmt, parse};
 use geopen_core::graph::Frame;
+use geopen_core::ops::Op;
 use geopen_core::value::Value;
 
 /// What a command gives, as it is shown: numbers, null for undefined, and whether it is marked with ≈
@@ -40,6 +43,33 @@ fn commands() -> Vec<String> {
     }
     out.extend(["(0, 0)", "(1, 2)", "(-3, 0.5)"].map(|p| format!("ClosestPoint({p}, f)")));
     out
+}
+
+/// Commands for algebra
+const ALGEBRA: &[&str] = &[
+    "Simplify(f)", "Expand(f)", "Factor(f)", "Derivative(f)", "Derivative(f, 2)", "Integral(f)", "Solve(f(x) = 0)", "Solve(f(x) = 1, -5, 5)", "Solve(f(x) > 1)",
+    "Solve(f(x) <= 1/2, 0, 3)", "Solve(f(x) = x)",
+];
+/// An answer as a list for JSON: ["∨", a, b], ["≡", "x", "sqrt(2)"], ["if", condition, a, …], or a formula as text
+fn tree(e: &Expr, d: &Doc) -> String {
+    match e {
+        Expr::Bin(o @ ('∨' | '∧'), a, b) => format!("[\"{o}\",{},{}]", tree(a, d), tree(b, d)),
+        Expr::Bin(o @ ('≡' | '≈' | '≠' | '<' | '>' | '≤' | '≥'), a, b) => format!("[\"{o}\",{:?},{:?}]", a.show(d), b.show(d)),
+        Expr::Bool(b) => b.to_string(),
+        Expr::Cmd(Op::If, _, v) => format!("[\"if\",{}]", v.iter().map(|e| tree(e, d)).collect::<Vec<_>>().join(",")),
+        e => format!("{:?}", e.show(d)),
+    }
+}
+fn algebra(d: &Doc, src: &str) -> String {
+    let start = std::time::Instant::now();
+    let r = match parse(src, d) {
+        Ok((_, Stmt::Expr(Expr::Cmd(op, _, v)) | Stmt::Function(_, Expr::Cmd(op, _, v)))) => match answer(op, &v, d) {
+            Ok(a) => format!("{},{}", tree(&a.e, d), a.k.map_or("null".into(), |k| format!("{:?}", k.show(d)))),
+            Err(e) => format!("[\"no\",\"{e:?}\"],null"),
+        },
+        r => panic!("{src}: {r:?}"),
+    };
+    format!("[{src:?},{r},{:.1}]", start.elapsed().as_secs_f64() * 1000.0)
 }
 
 fn main() {
@@ -91,6 +121,10 @@ fn main() {
             "commands" => {
                 let all: Vec<_> = commands().iter().map(|c| ask(&mut d, c)).collect();
                 out.push(format!("{{\"f\":{:?},\"view\":{n:?},\"all\":[{}]}}", f.trim(), all.join(",")));
+            }
+            "algebra" => {
+                let all: Vec<_> = ALGEBRA.iter().map(|c| algebra(&d, c)).collect();
+                out.push(format!("{{\"f\":{:?},\"all\":[{}]}}", f.trim(), all.join(",")));
             }
             _ => panic!("{mode}?"),
         }

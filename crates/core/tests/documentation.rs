@@ -1,7 +1,7 @@
 //! Every command in docs/commands.md works, and every command is in there.
 
 use geopen_core::doc::Doc;
-use geopen_core::ops::{CMDS, is_cmd};
+use geopen_core::ops::{ALGEBRA, CMDS, is_cmd};
 
 fn page() -> String {
     std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/commands.md")).unwrap()
@@ -24,12 +24,16 @@ fn examples_work() {
     for l in page.split("```").nth(3).unwrap().lines().filter(|l| !l.is_empty()) {
         d.define_with_sliders(l.split("   ").next().unwrap().trim(), None).unwrap_or_else(|e| panic!("{l}: {e:?}"));
     }
+    let mut d = Doc::new();
+    for l in page.split("```").nth(5).unwrap().lines().filter(|l| !l.is_empty()) {
+        d.define(l.split("   ").next().unwrap().trim()).unwrap_or_else(|e| panic!("{l}: {e:?}"));
+    }
 
     let mut tried = 0;
     let mut functions = false;
     for row in page.lines().filter(|l| l.starts_with("| `") || l.starts_with("## ")) {
         if row.starts_with('#') {
-            functions = row == "## Functions";
+            functions = row == "## Functions" || row == "## Algebra";
             continue;
         }
         for cmd in row.split('|').nth(1).unwrap().split('`').skip(1).step_by(2) {
@@ -89,8 +93,8 @@ fn readme_works() {
 #[test]
 fn nothing_is_missing() {
     let page = page();
-    for c in CMDS {
-        assert!(page.contains(&format!("`{}(", c.name)), "{} is not described", c.name);
+    for name in CMDS.iter().map(|c| c.name).chain(ALGEBRA.iter().map(|a| a.0)) {
+        assert!(page.contains(&format!("`{name}(")), "{name} is not described");
     }
     for alias in page.split("Other spellings").nth(1).unwrap().split('`').skip(1).step_by(2) {
         assert!(is_cmd(alias), "{alias}");

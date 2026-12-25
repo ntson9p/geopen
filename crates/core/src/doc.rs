@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::algebra::command::{Fail, answer, by_equation, closed, number};
+use crate::algebra::command::{Fail, LONGEST, SHOWN, answer, by_equation, closed, exact, exact_number, number};
 use crate::expr::*;
 use crate::function::{Fun, with_doubt};
 use crate::json::{Json, ObjW};
@@ -150,10 +150,7 @@ impl Scope for Doc {
             (Op::Free, Kind::Angle, _) => Ok(Expr::Deg(Box::new(Expr::Num(in_degrees(n.st[0]))))),
             (Op::Expr, Kind::Function, Some(e)) => closed(e, &Within(self, n.var()), left),
             (Op::Expr, Kind::Num | Kind::Angle | Kind::Bool, Some(e)) => closed(e, self, left),
-            (op, _, _) if op.is_algebra() => {
-                let a = answer(op, &n.args, self)?;
-                Ok(a.e)
-            }
+            (op, _, _) if op.is_algebra() => Ok(answer(op, &n.args, self)?.e),
             (Op::Expr, Kind::Line | Kind::Conic, Some(e)) if let Some(f) = closed(e, self, left).ok().and_then(|e| by_equation(&e)) => Ok(f),
             (_, Kind::Line | Kind::Conic, _) => {
                 let [a, b, c] = crate::study::numbers(self.value(id)).ok_or(Fail::Undefined)?.map(|v| Box::new(Expr::Near(v)));
@@ -714,19 +711,35 @@ impl Doc {
 
     /// Reads a definition such as `Circle(A, 3)`. A missing solution index gives all of them.
     pub fn read(&self, src: &str) -> Result<(Option<String>, Vec<Def>), Error> {
-        self.read_as(src, None, None)
+        self.read_as(src, None, None, &[])
+    }
+    /// The same for something new. A command for algebra must have an answer, or it is said why there is none.
+    fn read_new(&self, src: &str, var: Option<&str>) -> Result<(Option<String>, Vec<Def>), Error> {
+        let r = self.read_as(src, None, var, &[])?;
+        for d in &r.1 {
+            let mut bad = Ok(());
+            let mut look = |op: Op, args: &[Expr]| {
+                if op.is_algebra() && bad.is_ok() {
+                    bad = answer(op, args, self).map(|_| ()).or_else(|f| f.key(op).map_or(Ok(()), |k| err(k, src)));
+                }
+            };
+            d.args.iter().for_each(|e| e.commands(&mut look));
+            look(d.op, &d.args);
+            bad?;
+        }
+        Ok(r)
     }
 
     /// The same with the known kind of an equation, which may have no solution at the moment, or
-    /// with the variable of a function.
-    fn read_as(&self, src: &str, known: Option<Kind>, var: Option<&str>) -> Result<(Option<String>, Vec<Def>), Error> {
-        self.read_once(src, known, var).or_else(|e| {
+    /// with the variable of a function. `letters` are names that stand for nothing in formulas with letters.
+    fn read_as(&self, src: &str, known: Option<Kind>, var: Option<&str>, letters: &[String]) -> Result<(Option<String>, Vec<Def>), Error> {
+        self.read_once(src, known, var, letters).or_else(|e| {
             let Some(other) = with_points(src) else { return Err(e) };
-            self.read_once(&other, known, var).map_err(|o| if o.key == "unknown" { o } else { e })
+            self.read_once(&other, known, var, letters).map_err(|o| if o.key == "unknown" { o } else { e })
         })
     }
-    fn read_once(&self, src: &str, known: Option<Kind>, var: Option<&str>) -> Result<(Option<String>, Vec<Def>), Error> {
-        let (name, mut stmt) = parse_as(src, self, var)?;
+    fn read_once(&self, src: &str, known: Option<Kind>, var: Option<&str>, letters: &[String]) -> Result<(Option<String>, Vec<Def>), Error> {
+        let (name, mut stmt) = parse_as(src, &Without(self, letters), var)?;
         // Inside of other commands `Intersect(f, c)` means the first solution.
         match &mut stmt {
             Stmt::Expr(Expr::Cmd(_, _, v)) => v.iter_mut().for_each(|e| e.first_solution(self)),
@@ -782,7 +795,7 @@ impl Doc {
                         if many || op == Op::AreaF {
                             let a: Vec<Value> = args.iter().map(|e| e.eval(self)).collect();
                             if let Some(key) = trouble(op, &a) {
-                                return err(key, src);
+                                return err(if key != "flat?" { key } else if self.is_flat(&args) { "flat" } else { "unproven" }, src);
                             }
                             if !many {
                                 return Ok((name, vec![Def::new(op, kind, args)]));
@@ -815,6 +828,8 @@ impl Doc {
                         }
                         d
                     }
+                    // F + 1 for a formula F with letters
+                    Expr::Bin(..) | Expr::Neg(_) | Expr::Fn(..) if kind == Kind::Formula => Def::new(Op::Simplify, kind, vec![e]),
                     Expr::Ref(_) if kind != Kind::Bool && kind != Kind::Num && kind != Kind::Point && kind != Kind::Angle => {
                         return err("copy", src);
                     }
@@ -827,7 +842,7 @@ impl Doc {
 
     /// Runs one line of input and returns the new objects.
     pub fn define(&mut self, src: &str) -> Result<Vec<Id>, Error> {
-        let (name, defs) = self.read(src)?;
+        let (name, defs) = self.read_new(src, None)?;
         if let Some(n) = &name {
             if !valid_name(n) {
                 return err("name", n.clone());
@@ -887,7 +902,7 @@ impl Doc {
     /// Like [`Doc::define`], but skips crossings and what a graph has if they exist already. If nothing is new,
     /// this is the error `copy`.
     pub fn define_new(&mut self, src: &str) -> Result<Vec<Id>, Error> {
-        let (name, defs) = self.read(src)?;
+        let (name, defs) = self.read_new(src, None)?;
         let (mut out, mut known) = (vec![], None);
         for mut d in defs {
             if let (Op::Intersect, [Expr::Ref(a), Expr::Ref(b), ..]) = (d.op, &d.args[..])
@@ -922,9 +937,13 @@ impl Doc {
     /// Changes the definition of an object and keeps its name, look and dependents.
     pub fn redefine(&mut self, id: Id, src: &str) -> Result<(), Error> {
         let var = self.get(id).filter(|n| n.kind == Kind::Function).map(|n| n.var().to_string());
-        let (_, defs) = self.read_as(src, None, var.as_deref()).or_else(|e| match &var {
+        // The same text as before: its letters stay what they are.
+        if self.get(id).is_some_and(|n| !letters_of(n).is_empty() && self.show_def(n) == src.trim()) {
+            return Ok(());
+        }
+        let (_, defs) = self.read_new(src, var.as_deref()).or_else(|e| match &var {
             // x is always understood.
-            Some(v) if v != "x" => self.read_as(src, None, None).ok().filter(|d| d.1.iter().all(|d| d.kind == Kind::Function)).ok_or(e),
+            Some(v) if v != "x" => self.read_new(src, None).ok().filter(|d| d.1.iter().all(|d| d.kind == Kind::Function)).ok_or(e),
             _ => Err(e),
         })?;
         self.replace(id, defs, src)
@@ -945,7 +964,7 @@ impl Doc {
                 Ok(v) => return Ok((v, sliders)),
                 Err(e) => e,
             };
-            let other = with_points(src).filter(|s| self.read_once(src, None, var.as_deref()).is_err() && missing(s, self, var.as_deref()).is_some());
+            let other = with_points(src).filter(|s| self.read_once(src, None, var.as_deref(), &[]).is_err() && missing(s, self, var.as_deref()).is_some());
             match missing(other.as_deref().unwrap_or(src), self, var.as_deref()).filter(|_| e.key == "unknown" && sliders.len() < 8) {
                 Some(n) => sliders.push(self.add(Some(n), Def::free(Kind::Num, [1.0, 0.0, 0.0]))),
                 None => {
@@ -1068,7 +1087,9 @@ impl Doc {
             return Ok(());
         }
         self.check_name(&plain_name(name), self.kind(id), Some(id)).map_err(|e| if e.detail == plain_name(name) { Error { detail: name.into(), ..e } } else { e })?;
-        if self.is_variable(&plain_name(name), id) {
+        // A letter in a formula that also uses this object
+        let letter = Expr::Letter(plain_name(name).into());
+        if self.is_variable(&plain_name(name), id) || self.nodes.iter().any(|n| n.deps.contains(&id) && letters_of(n).contains(&letter)) {
             return err("taken", name);
         }
         match self.get_mut(id) {
@@ -1116,6 +1137,101 @@ impl Doc {
         let Some(st) = st.filter(|s| s.iter().all(|v| v.is_finite())) else { return false };
         self.set_state(id, st);
         true
+    }
+
+    /// The exact value of a number or a point, if there is a short formula for it: √2 for 1.41. This takes its time,
+    /// so it is not for every picture of a movement.
+    pub fn exact_text(&self, id: Id) -> Option<String> {
+        let n = self.get(id)?;
+        if self.in_doubt(id) {
+            return None;
+        }
+        if let (true, Value::Num(w)) = (n.op.is_algebra(), self.value(id)) {
+            let a = answer(n.op, &n.args, self).ok().filter(|a| a.sure)?;
+            return exact_number(&a.e, w.v, self.digits, usize::MAX, self)?;
+        }
+        crate::algebra::brief(|| if n.kind == Kind::Function { self.exact_formula(n) } else { self.exact_value(n) })
+    }
+    /// 2x + 1 for a function that is given as f′(x) + 1
+    fn exact_formula(&self, n: &Node) -> Option<String> {
+        let mut any = false;
+        let e = n.args.first()?;
+        e.derivatives(&mut |_, _| any = true);
+        let a = answer(Op::Simplify, &n.args, self).ok().filter(|a| any && a.sure)?;
+        Some(crate::show::formula(&a.e, self)).filter(|t| t.chars().count() <= 3 * SHOWN)
+    }
+    /// Changes whenever [`Doc::exact_text`] could change.
+    pub fn exact_key(&self, id: Id) -> String {
+        let Some(n) = self.get(id) else { return String::new() };
+        match self.value(id) {
+            Value::Function(_) => format!("{:?}", n.args.iter().map(|e| closed(e, self, &mut { LONGEST })).collect::<Vec<_>>()),
+            Value::Point(p) => format!("{} {} {}", self.digits, p.x, p.y),
+            v => format!("{} {:?}", self.digits, v.number()),
+        }
+    }
+    fn exact_value(&self, n: &Node) -> Option<String> {
+        let id = n.id;
+        let v = self.value(id);
+        let e = |e: &Expr| closed(e, self, &mut { LONGEST }).ok();
+        let f = |i: usize| self.formula_of(n.args.get(i)?);
+        let digits = self.digits;
+        let text = |x: &Expr, v: f64| exact_number(x, v, digits, SHOWN, self);
+        match (n.op, n.kind, v) {
+            (Op::Free, ..) => None,
+            (Op::Expr, Kind::Num, Value::Num(w)) => {
+                let x = e(n.args.first()?)?;
+                text(&x, w.v)?.filter(|t| *t != crate::show::formula(&x, self))
+            }
+            (Op::Integral, _, v) if let (Some(v), Some(f)) = (v.number(), f(0)) => text(&exact::integral(&f, &e(n.args.get(1)?)?, &e(n.args.get(2)?)?)?, v)?,
+            (Op::AreaF, _, v) if let (Some(v), Some(h)) = (v.number(), f(0)) => {
+                // `Area(f, g)`, `Area(f, g, a, b)` or `Area(f, a, b)`
+                let two = n.args.len() != 3;
+                let g = if two { Some(f(1)?) } else { None };
+                let ends = match &n.args[if two { 2 } else { 1 }..] {
+                    [a, b] => Some((e(a)?, e(b)?)),
+                    _ => None,
+                };
+                text(&exact::area(&h, g.as_ref(), ends)?, v)?
+            }
+            (Op::Root | Op::Extremum | Op::Inflection, _, Value::Point(p)) => {
+                let f = f(0)?;
+                let d = match n.op {
+                    Op::Root => 0,
+                    Op::Extremum => 1,
+                    _ => 2,
+                };
+                exact::point(&f, &exact::derivative(&f, d)?, p.x).and_then(|(x, y)| self.exact_point(&x, &y, *p))
+            }
+            (Op::Intersect, _, Value::Point(p)) if let (Some(f), Some(g)) = (f(0), f(1)) => {
+                exact::point(&f, &Expr::Bin('-', Box::new(f.clone()), Box::new(g)), p.x).and_then(|(x, y)| self.exact_point(&x, &y, *p))
+            }
+            _ => None,
+        }
+    }
+    /// The formula of an argument that is a function
+    fn formula_of(&self, e: &Expr) -> Option<Expr> {
+        match e {
+            Expr::Lambda(f) => closed(f, self, &mut { LONGEST }).ok(),
+            Expr::Ref(i) => self.exact(*i, &mut { LONGEST }).ok(),
+            _ => None,
+        }
+    }
+    /// Is this function, or the difference of two, 0 on a part of the axis, like sin²(x) + cos²(x) − 1?
+    fn is_flat(&self, args: &[Expr]) -> bool {
+        let f = args.first().and_then(|a| self.formula_of(a));
+        exact::is_flat(match (f, args.get(1).and_then(|a| self.formula_of(a))) {
+            (Some(f), Some(g)) => Expr::Bin('-', Box::new(f), Box::new(g)),
+            (Some(f), None) => f,
+            _ => return false,
+        })
+    }
+    fn exact_point(&self, x: &Expr, y: &Expr, p: V3) -> Option<String> {
+        let text = |e: &Expr, v: f64| exact_number(e, v, self.digits, SHOWN, self);
+        let (x, y) = (text(x, p.x)?, text(y, p.y)?);
+        (x.is_some() || y.is_some()).then(|| {
+            let one = |t: Option<String>, v: f64| t.unwrap_or_else(|| crate::show::number(v, self.digits));
+            format!("({}, {})", one(x, p.x), one(y, p.y))
+        })
     }
 
     /// The formula of a function as it is written by hand, with the names of its sliders
@@ -1195,6 +1311,15 @@ impl Doc {
             if n.var() != "x" {
                 o.str("var", n.var());
             }
+            // Letters that have the same names as objects, if they would become these objects when they are read again
+            let letters: Vec<String> = letters_of(n).iter().map(|l| l.show(self)).filter(|l| self.lookup(l).is_some()).collect();
+            if !letters.is_empty() {
+                let var = (n.kind == Kind::Function).then_some(n.var());
+                let same = self.read_as(&format!("{}: {}", n.name, self.show_def(n)), None, var, &[]).is_ok_and(|r| r.1.len() == 1 && r.1[0].args == n.args);
+                if !same {
+                    o.str("letters", &letters.join(" "));
+                }
+            }
             if let Some(p) = n.owner.filter(|&p| keep(p)).and_then(|p| self.get(p)) {
                 o.str("owner", &p.name);
             }
@@ -1258,7 +1383,8 @@ impl Doc {
             // With the name in front `k = y` stays an equation.
             let known = [Kind::Line, Kind::Plane, Kind::Circle, Kind::Conic, Kind::Sphere].into_iter().find(|k| o.str("kind") == Some(k.name()));
             let var = (o.str("kind") == Some(Kind::Function.name())).then(|| o.str("var").unwrap_or("x"));
-            let (_, mut defs) = d.read_as(&format!("{name}: {def}"), known, var)?;
+            let letters: Vec<String> = o.str("letters").map_or(vec![], |l| l.split(' ').map(String::from).collect());
+            let (_, mut defs) = d.read_as(&format!("{name}: {def}"), known, var, &letters)?;
             if defs.len() != 1 || var.is_some() && defs[0].kind != Kind::Function || d.is_taken(name, defs[0].kind) {
                 return err("file", name);
             }
@@ -1281,6 +1407,11 @@ impl Doc {
         }
         Ok(d)
     }
+}
+
+/// Letters without a value in the definition of an object
+fn letters_of(n: &Node) -> Vec<Expr> {
+    n.args.iter().flat_map(crate::algebra::check::letters).filter(|l| matches!(l, Expr::Letter(_))).collect()
 }
 
 fn write_style(o: &mut ObjW, s: &Style, d: &Style) {

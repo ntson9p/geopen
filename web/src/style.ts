@@ -63,6 +63,7 @@ svg text { fill: currentColor; font-weight: 600; font-family: inherit; }
 .txt { min-width: 0; text-align: left; padding: 6px 2px; border-radius: 4px; overflow-wrap: anywhere; cursor: default; user-select: text; width: 100%; }
 .txt b { font-weight: 600; }
 .txt .val { color: var(--soft); }
+.txt .exact { font-weight: 500; }
 .txt sub { font-size: .72em; line-height: 0; }
 .slide { grid-column: 1 / -1; display: grid; grid-template-columns: 34px 1fr 34px; align-items: center; padding: 0 0 6px; }
 .slide input { grid-column: 2; width: 100%; accent-color: var(--accent); min-height: 24px; }

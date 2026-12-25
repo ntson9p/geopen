@@ -129,6 +129,33 @@ pub trait Scope {
     }
 }
 
+/// The same objects, but some names are letters without a meaning.
+pub struct Without<'a>(pub &'a dyn Scope, pub &'a [String]);
+
+impl Scope for Without<'_> {
+    fn lookup(&self, name: &str) -> Option<Id> {
+        self.0.lookup(name).filter(|_| !self.1.iter().any(|n| n == name))
+    }
+    fn kind(&self, id: Id) -> Kind {
+        self.0.kind(id)
+    }
+    fn value(&self, id: Id) -> &Value {
+        self.0.value(id)
+    }
+    fn name(&self, id: Id) -> &str {
+        self.0.name(id)
+    }
+    fn var_of(&self, id: Id) -> &str {
+        self.0.var_of(id)
+    }
+    fn digits(&self) -> usize {
+        self.0.digits()
+    }
+    fn exact(&self, id: Id, left: &mut usize) -> Result<Expr, Fail> {
+        self.0.exact(id, left)
+    }
+}
+
 /// The same objects, seen from a function with another variable
 pub struct Within<'a>(pub &'a dyn Scope, pub &'a str);
 
@@ -181,6 +208,22 @@ impl Expr {
         }
     }
 
+    /// Calls `f` with every command in it.
+    pub fn commands(&self, f: &mut impl FnMut(Op, &[Expr])) {
+        match self {
+            Expr::Call(_, _, a) | Expr::Deg(a) | Expr::Neg(a) | Expr::Not(a) | Expr::Lambda(a) => a.commands(f),
+            Expr::Bin(_, a, b) => {
+                a.commands(f);
+                b.commands(f);
+            }
+            Expr::Fn(_, v) | Expr::Tuple(v) => v.iter().for_each(|e| e.commands(f)),
+            Expr::Cmd(op, _, v) => {
+                v.iter().for_each(|e| e.commands(f));
+                f(*op, v);
+            }
+            _ => {}
+        }
+    }
     /// Calls `f` with every derivative `f'(…)` in it: the object, and which derivative.
     pub fn derivatives(&self, f: &mut impl FnMut(Id, u8)) {
         match self {
@@ -741,7 +784,10 @@ pub fn show_cmd(op: Op, args: &[Expr], s: &dyn Scope) -> String {
         return cmd_name(op, &[]).into();
     }
     let kinds: Vec<Kind> = args.iter().map(|a| a.kind(s).unwrap_or(Kind::Num)).collect();
-    format!("{}({})", cmd_name(op, &kinds), args.iter().map(|e| e.show(s)).collect::<Vec<_>>().join(", "))
+    let args = args.iter().map(|e| e.show(s)).collect::<Vec<_>>().join(", ");
+    // An equation has one sign only.
+    let args = if op == Op::Solve { args.replace(" == ", " = ") } else { args };
+    format!("{}({args})", cmd_name(op, &kinds))
 }
 
 /// A power of two near `v`, which scales without rounding.
@@ -1044,7 +1090,11 @@ fn parser<'a>(src: &str, s: &'a dyn Scope, var: Option<&str>) -> Result<Parser<'
     if src.len() > 100_000 {
         return err("syntax", "too long");
     }
-    Ok(Parser { t: lex(src)?, i: 0, s, depth: 0, high: 0, var: var.map(String::from), bars: 0, missing: None, equal: false, free: None })
+    let t = lex(src)?;
+    // In `E - a^2`, where E is a formula with letters, a is one of them.
+    let formula = |t: &Tok| matches!(t, Tok::Name(n) if s.lookup(n).is_some_and(|i| s.kind(i) == Kind::Formula));
+    let free = t.iter().any(formula).then(Vec::new);
+    Ok(Parser { t, i: 0, s, depth: 0, high: 0, var: var.map(String::from), bars: 0, missing: None, equal: false, free })
 }
 
 /// The letter in a function or an equation that has no meaning yet: `a` in `f(x) = a x^2`.
@@ -1137,6 +1187,10 @@ impl Parser<'_> {
             }
             self.end()?;
             return if e.has_vars() || r.has_vars() { Ok((name, Stmt::Equation(e, r))) } else { err("equation", src) };
+        }
+        if self.var.is_none() && self.free.is_some() && e.kind(self.s) == Ok(Kind::Formula) {
+            self.end()?;
+            return Ok((name, Stmt::Expr(e)));
         }
         if e.only_x() || self.var.is_some() && is_number(self.s, &e) {
             // `f(x) = x^2, 0 <= x < 3`
@@ -1699,6 +1753,16 @@ impl Parser<'_> {
             // `Derivative(f, n)` with a number n
             (self.t, self.i) = start;
             v = self.with_free(op, self.free.clone().unwrap_or_default())?;
+        } else if op == Op::Solve
+            && let Some(at) = v.len().checked_sub(2).filter(|i| *i > 0)
+        {
+            // `Solve(f(x) = 0, a, b)` with two numbers a and b
+            let known = |e: &Expr| matches!(e, Expr::Letter(c) if self.s.lookup(c).is_some() && !v[..at].iter().any(|f| letters(f).contains(e)));
+            if v[at..].iter().any(known) {
+                let names = v[1..].iter().filter(|e| !known(e)).filter_map(|e| if let Expr::Letter(c) = e { Some(c.to_string()) } else { None }).collect();
+                (self.t, self.i) = start;
+                v = self.with_free(op, names)?;
+            }
         }
         // The formula of a line or a parabola
         for e in &mut v {
@@ -1719,7 +1783,11 @@ impl Parser<'_> {
                 n => n == 3 && unknown(&v[1]) && fixed(2),
             },
             Op::Antiderivative => formula(k[0]) && v.iter().skip(1).all(unknown),
-            Op::Solve => k.iter().all(|&k| formula(k) || k == Kind::Bool),
+            // Numbers only as the two ends of a range
+            Op::Solve => {
+                let n = (0..v.len()).filter(|&i| fixed(i)).count();
+                k.iter().all(|&k| formula(k) || k == Kind::Bool) && (n == 0 || n == 2 && crate::algebra::command::range(&v, self.s).is_some())
+            }
             _ => v.len() == 1 && formula(k[0]),
         };
         if !fits {

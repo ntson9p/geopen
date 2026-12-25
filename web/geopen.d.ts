@@ -5,7 +5,8 @@ export type Layout = "2d" | "3d" | "split";
 export interface ObjectInfo {
   id: number;
   name: string;
-  /** number, angle, boolean, text, point, vector, line, ray, segment, plane, circle, arc, conic, polygon, sphere, solid, curve, function */
+  /** number, angle, boolean, text, point, vector, line, ray, segment, plane, circle, arc, conic, polygon, sphere, solid, curve, function,
+   *  formula (with letters that have no value, or the solutions of an equation) */
   kind: string;
   /** Definition in the command language, for example `Circle(A, 3)`. */
   def: string;
@@ -102,6 +103,9 @@ export class GeoPen extends HTMLElement {
   /** Coordinates of a point or vector, the value of a number (angles in radians), or true or false. For functions, `at` is the x:
    *  `value("f", 2)`, undefined where the function has no value. */
   value(name: string, at?: number): number | boolean | number[] | undefined;
+  /** The exact value of a number or a point, for example `√2` or `(π/6, 1/2)`. Undefined if there is no short formula for it,
+   *  or if the decimal number is exact. */
+  exact(name: string): string | undefined;
   /** Moves a free point, or changes a free number or a check box. */
   set(name: string, value: number | boolean | readonly number[]): boolean;
   /** Changes the look. `when: "a > 2"` shows objects only under a condition, `when: ""` always. */

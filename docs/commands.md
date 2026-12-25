@@ -165,6 +165,43 @@ A graph ends where the formula has no value: `sqrt(x)` for x < 0, `1/x` at 0, `x
 in the exponent needs a positive base, or the base 0 and a positive exponent. So does one with a fraction in it, such as
 `x^(1/3)`; the roots `cbrt(x)` and `root(5, x)` have values for negative numbers, too.
 
+## Algebra
+
+```
+f(x) = x^3 - 6x                 a function to work with
+g(x) = Derivative(f)            the derivative as a formula: 3x² − 6
+Solve(f(x) = 0)                 x = −√6 or x = 0 or x = √6
+Expand((a + b)^2)               a² + 2ab + b²; letters without a value stay letters
+```
+
+Results are exact: `√2` and not 1.41. Here `f` is a function, and `a` and `b` are letters.
+
+| Command | Result |
+|---|---|
+| `Simplify((x^2 - 1)/(x - 1))`, `Simplify(sqrt(8) + sqrt(2))`, `Simplify(f)` | The shortest way to write it: x + 1 for x ≠ 1, and 3√2 |
+| `Expand((x + 1)^3)`, `Expand(f)` | Products and powers of sums multiplied out |
+| `Factor(x^2 - 5x + 6)`, `Factor(f)` | A product of factors: (x − 3)(x − 2) |
+| `Derivative(f)`, `Derivative(f, 2)`, `Derivative(a t^2, t)` | Derivative as a formula, the second one, the one for the letter t |
+| `Integral(f)`, `Integral(a t^2, t)` | Antiderivative as a formula. It is one of them; any number can be added to it |
+| `Solve(x^2 = 2)`, `Solve(f(x) = 1)`, `Solve(x^2 - 2)` | Solutions of an equation. Without a sign, the formula has to be 0 |
+| `Solve(a x^2 = b, x)`, `Solve(x^2 = a)` | Solutions for one letter, with the conditions for the others |
+| `Solve(x^2 > 4)`, `Solve(1 < x^2 < 9)`, `Solve(x^2 > 4 && x < 5)` | Solutions of inequalities, also of several at once |
+| `Solve({x + y = 3, x y = 2}, {x, y})`, `Solve(x + y = 3, x - y = 1)` | Solutions of a system of equations |
+| `Solve(sin(x) = 1/2)`, `Solve(sin(x) = 1/2, 0, 2pi)` | Endless many solutions are written with a letter k for all whole numbers. With a range, only those in it are given |
+
+If the result is a formula in x, it is a function with a graph. Other results, with letters or solutions, are only written in the list.
+
+A letter with a value, such as a slider, stands for its value. The others stay letters, and a slider that is made later does not change that.
+
+If there is no formula, the command says so and makes nothing: `Integral(e^(x^2))` has none, but `Integral(e^(x^2), 0, 1)` has a value.
+Where an equation has no exact solution, like `cos(x) = x`, the solutions are decimal numbers with `≈` in front.
+Every result is compared with the numbers that the calculation of graphs gives before it is shown.
+
+A condition such as `x ≠ 1` or `a ≠ 0` belongs to the result. Outside of it, the result says nothing: `Solve(a x = 1, x)` gives
+x = 1/a for a ≠ 0.
+
+In the list, numbers and points are shown with their exact value, if there is a short one: √2 ≈ 1.41 or (π/6, 1/2) ≈ (0.52, 0.5).
+
 ## Choosing
 
 | Command | Result |
@@ -182,4 +219,5 @@ in the exponent needs a positive base, or the base 0 and a positive exponent. So
 | `Locus(M, P)`, `Locus(M, r)` | Path of `M` while `P` moves on its object or the slider `r` runs |
 
 Other spellings that are understood: `Perpendicular`, `Parallel`, `Bisector`, `Centre`, `Circumcentre`, `Incentre`, `Orthocentre`,
-`Circumcircle`, `Mirror`, `Enlarge`, `Intersection`, `CrossSection`, `RegularPolygon`, `CommonPerpendicular`, `Foot`.
+`Circumcircle`, `Mirror`, `Enlarge`, `Intersection`, `CrossSection`, `RegularPolygon`, `CommonPerpendicular`, `Foot`,
+`Factorise`, `Factorize`, `Antiderivative`, `Solutions`.

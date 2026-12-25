@@ -135,7 +135,7 @@ fn solve_it(e: &Expr, x: &Expr, bases: &[Expr]) -> Result<Solved, Why> {
 }
 
 /// Where a condition holds. With a range, only what is in it has to be right.
-fn truth(e: &Expr, v: K, range: Option<&(Frac, Frac)>) -> Result<Set, Why> {
+pub(super) fn truth(e: &Expr, v: K, range: Option<&(Frac, Frac)>) -> Result<Set, Why> {
     match e {
         Expr::Bin('∨', a, b) => {
             let (a, b) = (truth(a, v, range)?, truth(b, v, range)?);
@@ -177,11 +177,11 @@ fn truth(e: &Expr, v: K, range: Option<&(Frac, Frac)>) -> Result<Set, Why> {
             let Some(u) = read() else {
                 return if rd.nowhere { truth(&Expr::Bool(false), v, None) } else { Err(Why::Hard) };
             };
-            let set = match where_true(v, &rd.conds, &u, test, 0) {
+            let set = match where_true(v, &rd.conds, &u, test, range, 0) {
                 Some(s) => s,
                 None => return by_engine(l, r, &u, test, v, range),
             };
-            if disagrees(&set, l, r, test, v) {
+            if disagrees(&set, l, r, test, v, range) {
                 return Err(Why::Mistake);
             }
             match range {
@@ -192,11 +192,11 @@ fn truth(e: &Expr, v: K, range: Option<&(Frac, Frac)>) -> Result<Set, Why> {
         _ => Err(Why::Hard),
     }
 }
-fn where_true(v: K, conds: &[Cond], u: &Frac, test: Test, depth: u32) -> Option<Set> {
+fn where_true(v: K, conds: &[Cond], u: &Frac, test: Test, range: Option<&(Frac, Frac)>, depth: u32) -> Option<Set> {
     if vanishes(u) {
-        return if test.of(0) { region(v, conds, None) } else { Some(Set { at: vec![], on: vec![], open: vec![false], step: None }) };
+        return if test.of(0) { region_in(v, conds, None, range) } else { Some(Set { at: vec![], on: vec![], open: vec![false], step: None }) };
     }
-    if let Some(s) = region(v, conds, Some((u, test))) {
+    if let Some(s) = region_in(v, conds, Some((u, test)), range) {
         return Some(s);
     }
     // |x| > x: where x is not negative, x > x, and −x > x elsewhere
@@ -211,7 +211,7 @@ fn where_true(v: K, conds: &[Cond], u: &Frac, test: Test, depth: u32) -> Option<
         let mut conds = conds.to_vec();
         conds.push(c);
         let w = u.map(&mut |j, e| if j == k { Some(Frac::sum(s.pow(e.n as u32)?)) } else { Frac::power_of(j, e) })?;
-        where_true(v, &conds, &w, test, depth + 1)
+        where_true(v, &conds, &w, test, range, depth + 1)
     };
     side(&s, Cond::NonNeg(s.clone()))?.with(&side(&s.neg(), Cond::Pos(s.neg()))?, |a, b| a || b)
 }
@@ -289,14 +289,41 @@ fn closest(z: &One, i: I) -> Option<Frac> {
     z.at.add(&t.scale(&exact(n)?))
 }
 /// Does the engine find a number for which the answer is another one?
-fn disagrees(set: &Set, l: &Expr, r: &Expr, test: Test, v: K) -> bool {
+fn disagrees(set: &Set, l: &Expr, r: &Expr, test: Test, v: K, range: Option<&(Frac, Frac)>) -> bool {
     let to = |e: &Expr| super::check::with(e, &name(v), &Expr::Var(0));
     let f = Fun::new(&bin('-', to(l), to(r)), &Nobody);
+    // Every place where the engine is sure to see 0 has to be there, and what is between two of them is looked at below.
+    let (from, to) = range.and_then(|(a, b)| Some((a.interval()?.lo, b.interval()?.hi))).filter(|r| r.0.abs().max(r.1.abs()) < 1e9).unwrap_or((-10.0, 10.0));
+    let zeros = with_doubt(|| spots(&f.tape, 0, from, to)).0;
+    for p in zeros.list.iter().filter(|p| p.sure) {
+        let edge = set.at.iter().zip(&set.on).find(|(at, _)| {
+            let near = closest(&One { at: (*at).clone(), step: set.step.clone() }, p.p.i).and_then(|a| a.interval());
+            near.is_some_and(|a| a.lo <= p.p.i.hi && p.p.i.lo <= a.hi)
+        });
+        let is = edge.map(|e| *e.1).or_else(|| set.has(&Frac::rat(exact(p.p.i.mid())?)));
+        if is.is_some_and(|is| is != test.of(0)) {
+            return true;
+        }
+    }
     let mut c = Chance(0x1234_5678_9abc_def1);
     let mut places: Vec<(Frac, Point)> = vec![];
-    let mut add = |r: Rat| if r.q().known() { places.push((Frac::rat(r.clone()), Point::frac(r.q()))) };
-    for _ in 0..24 {
+    // Outside of a range, the set can be wrong.
+    let mut add = |r: Rat| if r.q().known() {
+        let p = Point::frac(r.q());
+        if range.is_none() || p.i.lo >= from && p.i.hi <= to {
+            places.push((Frac::rat(r), p));
+        }
+    };
+    for i in 0..24 {
         if let Some(r) = Rat::of(c.fraction()) {
+            add(r);
+        }
+        if range.is_some() && let Some(r) = exact(from + (to - from) * f64::from(2 * i + 1) / 48.0) {
+            add(r);
+        }
+    }
+    for w in zeros.list.windows(2) {
+        if let Some(r) = exact((0.5 * (w[0].p.i.hi + w[1].p.i.lo) * 1024.0).round() / 1024.0) {
             add(r);
         }
     }
@@ -374,8 +401,8 @@ fn equation(l: &Expr, r: &Expr, x: &Expr, v: K, k: &Expr) -> Result<Solved, Why>
     // |x| = x holds for whole parts of the axis.
     if !whole
         && let Some(u) = &u
-        && let Some(s) = where_true(v, &rd.conds, u, Test::Equal, 0)
-        && !disagrees(&s, l, r, Test::Equal, v)
+        && let Some(s) = where_true(v, &rd.conds, u, Test::Equal, None, 0)
+        && !disagrees(&s, l, r, Test::Equal, v, None)
     {
         let e = s.write(x, Some(k)).ok_or(Why::Hard)?;
         return Ok(Solved { e: e.unwrap_or(Expr::Bool(true)), k: s.step.map(|_| k.clone()) });
@@ -402,7 +429,11 @@ fn equation(l: &Expr, r: &Expr, x: &Expr, v: K, k: &Expr) -> Result<Solved, Why>
                 Some((u, sure)) => sure && !u.has(0.0) || s.all && far.is_some() && z.step.is_none() && !s.list.iter().any(|p| near(z, p.p.i)),
             }
         });
-        if missed || wrong || s.flat {
+        // 0 to the power of something positive is 0, but the formula with a logarithm does not show it.
+        if missed && rd.conds.iter().any(|c| matches!(c, Cond::Power(..))) {
+            return Err(Why::Hard);
+        }
+        if missed || wrong || s.flat && s.all {
             return Err(Why::Mistake);
         }
         return Ok(Solved { e: list(x, &found, Some(k)).ok_or(Why::Hard)?, k: steps.then(|| k.clone()) });

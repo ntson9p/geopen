@@ -227,6 +227,15 @@ impl Figure {
     pub fn values(&self) -> String {
         self.e.values()
     }
+    /// √2 for 1.41, if there is such a formula. Ask for it when nothing else is to be done.
+    pub fn exact(&self, id: u32) -> Option<String> {
+        self.e.exact(id)
+    }
+    /// Another text if `exact` can have changed. This is quick.
+    #[wasm_bindgen(js_name = exactKey)]
+    pub fn exact_key(&self, id: u32) -> String {
+        self.e.exact_key(id)
+    }
     pub fn unmet(&self) -> Vec<u32> {
         self.e.unmet()
     }
@@ -250,6 +259,7 @@ pub fn commands() -> Vec<String> {
         })
         .collect();
     v.push("Polygon(P,P,P,…)".into());
+    v.extend(ops::ALGEBRA.iter().map(|a| format!("{}(…)", a.0)));
     v
 }
 

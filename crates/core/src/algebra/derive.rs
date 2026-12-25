@@ -1,13 +1,18 @@
 //! Derivatives as formulas
 
+use super::check::{Nobody, letters, with};
 use super::form::*;
 use super::int::Rat;
 use super::read::*;
 use super::simplify::{forms, missing, only, pieces};
+use super::solve::truth;
 use super::write::cost;
-use super::zeros::has;
+use super::zeros::{Set, continuous, has, order};
 use crate::expr::{Expr, Func};
+use crate::function::{Fun, with_doubt};
+use crate::limits::Point;
 use crate::ops::Op;
+use crate::rational::Q;
 
 /// The derivative. Where it has a value and the function goes through, this is the slope there.
 pub fn derive(u: &Frac, v: K) -> Option<Frac> {
@@ -88,7 +93,7 @@ fn inside(k: K, v: K) -> Option<Inner> {
 
 /// The `n`-th derivative with respect to a letter
 pub fn derivative(e: &Expr, v: &Expr, n: u32) -> Option<Expr> {
-    let v = match v {
+    let x = match v {
         Expr::Var(i) => number_of(Kernel::Var(*i)),
         Expr::Letter(c) => number_of(Kernel::Letter((**c).into())),
         _ => return None,
@@ -96,29 +101,101 @@ pub fn derivative(e: &Expr, v: &Expr, n: u32) -> Option<Expr> {
     let e2 = pieces(e, &mut |e| {
         let mut r = Reader::default();
         let mut u = r.read(e)?;
-        for _ in 0..n {
-            u = derive(&u, v)?;
+        for i in 0..n {
+            u = derive(&u, x)?;
+            if i + 1 < n && has_letter(&u.d, x) {
+                // Where |x| has no slope, there is no second derivative either.
+                r.nonzero(&Frac::sum(u.d.clone()))?;
+            }
+        }
+        // Where 1/ceil(x) ends, it has a value but no slope.
+        if n > 0 && r.conds.iter().any(|c| parts(c).iter().any(|k| has(*k, x) && !continuous(*k, x))) {
+            return None;
         }
         let e = forms(&u, &r.conds).into_iter().min_by_key(cost)?;
-        Some(only(missing(&e, &r.conds, (n > 0).then_some(v))?, e))
+        Some(only(missing(&e, &r.conds, (n > 0).then_some(x))?, e))
     })?;
-    if n == 0 || !matches!(e, Expr::Cmd(Op::If, ..)) {
-        return Some(e2);
-    }
-    let Expr::Cmd(Op::If, k, mut p) = e2 else { return None };
-    // The slope at the edges of the pieces is another question.
-    for i in (0..p.len() - 1).step_by(2) {
-        p[i] = inner(&p[i])?;
-    }
-    Some(Expr::Cmd(Op::If, k, p))
+    if n == 0 || !matches!(e, Expr::Cmd(Op::If, ..)) { Some(e2) } else { joined(e, &e2, v, x) }
 }
-/// A condition without its edges
-fn inner(c: &Expr) -> Option<Expr> {
-    Some(match c {
-        Expr::Bin('≤', a, b) => Expr::Bin('<', a.clone(), b.clone()),
-        Expr::Bin('≥', a, b) => Expr::Bin('>', a.clone(), b.clone()),
-        Expr::Bin(o @ ('∧' | '∨'), a, b) => Expr::Bin(*o, Box::new(inner(a)?), Box::new(inner(b)?)),
-        Expr::Bin('<' | '>' | '≠', ..) => c.clone(),
-        _ => return None,
-    })
+fn parts(c: &Cond) -> Vec<K> {
+    match c {
+        Cond::NonZero(s) | Cond::NonNeg(s) | Cond::Pos(s) => s.kernels(),
+        Cond::Power(u, w) => [u.kernels(), w.kernels()].concat(),
+    }
+}
+fn has_letter(s: &Sum, v: K) -> bool {
+    s.kernels().iter().any(|k| has(*k, v))
+}
+
+/// The pieces of a derivative. Where two pieces meet, there is a slope only if both have the same one, and no gap is
+/// between them. The engine is asked about these places.
+fn joined(e: &Expr, d: &Expr, v: &Expr, x: K) -> Option<Expr> {
+    let (Expr::Cmd(Op::If, _, old), Expr::Cmd(Op::If, k, new)) = (e, d) else { return None };
+    let conds: Vec<&Expr> = old[..old.len() / 2 * 2].iter().step_by(2).collect();
+    if conds.iter().all(|c| !letters(c).contains(v)) {
+        return Some(d.clone());
+    }
+    if letters(e).iter().any(|l| l != v) {
+        return None;
+    }
+    // Where each piece stands
+    let whole = Set { at: vec![], on: vec![], open: vec![true], step: None };
+    let (mut rest, mut parts) = (whole.clone(), vec![]);
+    for c in conds {
+        // Where a condition has no value, like ln(x) > 1 for x < 0, its opposite has none either.
+        let c = super::command::plain(c).ok()?;
+        let (yes, no) = (truth(&c, x, None).ok()?, truth(&super::command::opposite(&c).ok()?, x, None).ok()?);
+        parts.push(yes.with(&rest, |a, b| a && b)?);
+        rest = rest.with(&no, |a, b| a && b)?;
+    }
+    if old.len() % 2 == 1 {
+        parts.push(rest);
+    }
+    if parts.iter().any(|s| s.step.is_some()) {
+        return None;
+    }
+    let mut edges: Vec<Frac> = vec![];
+    for p in parts.iter().flat_map(|s| &s.at) {
+        if !edges.iter().any(|q| order(p, q) == Some(0)) {
+            edges.push(p.clone());
+        }
+    }
+    let fun = |e: &Expr| Fun::new(&with(e, v, &Expr::Var(0)), &Nobody);
+    let f = fun(e);
+    let slopes: Vec<Fun> = (0..parts.len()).map(|i| fun(&new[(2 * i + 1).min(new.len() - 1)])).collect();
+    let mut gaps = false;
+    for p in &edges {
+        let at = Point { i: p.interval()?, q: p.as_rat().map_or(Q::NONE, |r| r.q()) };
+        let there = |f: &Fun, k: u8| match with_doubt(|| f.on(at, k)) {
+            (Some((i, true)), false) => Some(Some(i)),
+            (None, false) => Some(None),
+            _ => None,
+        };
+        let one = Set { at: vec![p.clone()], on: vec![true], open: vec![false, false], step: None };
+        let slope = there(&f, 1)?;
+        for (s, d) in parts.iter_mut().zip(&slopes) {
+            if !s.has(p)? {
+                continue;
+            }
+            // The piece to which the place belongs has to show the slope there.
+            match slope {
+                Some(i) if there(d, 0)?.is_some_and(|j| !i.and(j).is_empty()) => {}
+                Some(_) => return None,
+                None if there(d, 0)?.is_none() => {}
+                None => {
+                    *s = s.with(&one, |a, b| a && !b)?;
+                    gaps = true;
+                }
+            }
+        }
+    }
+    if !gaps {
+        return Some(d.clone());
+    }
+    let mut out = vec![];
+    for (i, s) in parts.iter().enumerate().filter(|p| !p.1.is_empty()) {
+        out.push(s.write(v, None)?.unwrap_or(Expr::Bool(true)));
+        out.push(new[(2 * i + 1).min(new.len() - 1)].clone());
+    }
+    if out.is_empty() { None } else { Some(Expr::Cmd(Op::If, *k, out)) }
 }

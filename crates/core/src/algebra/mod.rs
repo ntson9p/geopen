@@ -28,6 +28,18 @@ const STEPS: usize = 3_000_000;
 
 thread_local! {
     static LEFT: Cell<usize> = const { Cell::new(0) };
+    static MOST: Cell<usize> = const { Cell::new(STEPS) };
+}
+
+/// Runs something that nobody has asked for, with far fewer steps.
+pub(crate) fn brief<T>(f: impl FnOnce() -> T) -> T {
+    let before = MOST.replace(STEPS / 30);
+    let r = f();
+    MOST.set(before);
+    r
+}
+pub(crate) fn is_brief() -> bool {
+    MOST.get() < STEPS
 }
 
 /// Counts the steps of a calculation. None if there were too many.
@@ -53,7 +65,7 @@ pub(crate) fn attempt<T>(most: usize, f: impl FnOnce() -> Option<T>) -> Option<T
 
 /// Runs a calculation with its own number of steps and its own list of kernels.
 pub(crate) fn alone<T>(f: impl FnOnce() -> T) -> T {
-    let before = LEFT.replace(STEPS);
+    let before = LEFT.replace(MOST.get());
     let r = form::with_table(f);
     LEFT.set(before);
     r
@@ -257,7 +269,7 @@ mod tests {
     fn random_equations() {
         let d = Doc::new();
         let show = |e: &Expr| crate::show::formula(e, &d);
-        let (mut bad, mut hard, mut range, mut all) = (vec![], 0, 0, 0);
+        let (mut bad, mut hard, mut range, mut within, mut all) = (vec![], 0, 0, 0, 0);
         for i in seeds(300) {
             let mut c = check::Chance(i.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
             let depth = 1 + c.next(3) as u32;
@@ -283,14 +295,130 @@ mod tests {
                 println!("{i}: {}   →   {}", show(&e), match &s { Ok(s) => show(&s.e), Err(w) => format!("{w:?}") });
             }
             match s {
-                Ok(_) => {}
+                Ok(s) => {
+                    if let Some(why) = differs(&e, &s, -9.0, 9.0) {
+                        bad.push(format!("{i}: {}   →   {}   {why}", show(&e), show(&s.e)));
+                    }
+                }
                 Err(solve::Why::Hard) => hard += 1,
                 Err(solve::Why::Range) => range += 1,
                 Err(solve::Why::Mistake) => bad.push(format!("{i}: {}", show(&e))),
             }
+            // The same in a range
+            let (a, b) = (c.next(9) as f64 - 6.0, c.next(9) as f64);
+            let v = vec![e.clone(), Expr::Tuple(vec![Expr::Num(a), Expr::Num(b)])];
+            match command::recall(crate::ops::Op::Solve, v) {
+                Ok(s) => {
+                    let e = Expr::Bin('∧', Box::new(e), Box::new(Expr::Bin('∧', Box::new(Expr::Bin('≤', Box::new(Expr::Num(a.min(b))), Box::new(Expr::Var(0)))), Box::new(Expr::Bin('≤', Box::new(Expr::Var(0)), Box::new(Expr::Num(a.max(b))))))));
+                    if let Some(why) = differs(&e, &solve::Solved { e: s.e.clone(), k: s.k }, a.min(b) - 1.0, a.max(b) + 1.0) {
+                        bad.push(format!("{i}: {}   →   {}   {why}", show(&e), show(&s.e)));
+                    }
+                }
+                Err(command::Fail::Mistake) => bad.push(format!("{i}: {} from {a} to {b}", show(&e))),
+                Err(_) => within += 1,
+            }
         }
-        println!("{all} equations, {hard} too hard, {range} without end");
+        println!("{all} equations, {hard} too hard, {range} without end, {within} too hard in a range");
         assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+    }
+
+    /// Truth of a condition at a place as plain numbers say it. None if it is too close to tell, or if there is no value,
+    /// but x is not `small`, because numbers can become too large.
+    fn plainly(e: &Expr, small: bool) -> Option<bool> {
+        let v = |e: &Expr| e.eval(&check::Nobody).number();
+        match e {
+            Expr::Bin('∧', a, b) => match (plainly(a, small), plainly(b, small)) {
+                (Some(false), _) | (_, Some(false)) => Some(false),
+                (Some(true), Some(true)) => Some(true),
+                _ => None,
+            },
+            Expr::Bin('∨', a, b) => match (plainly(a, small), plainly(b, small)) {
+                (Some(true), _) | (_, Some(true)) => Some(true),
+                (Some(false), Some(false)) => Some(false),
+                _ => None,
+            },
+            Expr::Bool(b) => Some(*b),
+            Expr::Bin(o, a, b) => {
+                let (Some(a), Some(b)) = (v(a), v(b)) else { return small.then_some(false) };
+                if (a - b).abs() <= 1e-6 * (1.0 + a.abs() + b.abs()) {
+                    return None;
+                }
+                Some(match o {
+                    '<' | '≤' => a < b,
+                    '>' | '≥' => a > b,
+                    '≠' => true,
+                    _ => false,
+                })
+            }
+            _ => None,
+        }
+    }
+    /// Compares solutions with what plain numbers say, without any part of the program that has found them.
+    fn differs(e: &Expr, s: &solve::Solved, from: f64, to: f64) -> Option<String> {
+        let x = Expr::Var(0);
+        let at = |e: &Expr, v: f64| check::with(e, &x, &Expr::Near(v));
+        let k = s.k.clone();
+        let said = |v: f64| {
+            let e = at(&s.e, v);
+            let Some(k) = &k else { return plainly(&e, v.abs() < 1.5) };
+            let all: Vec<_> = (-60..=60).map(|n| plainly(&check::with(&e, k, &Expr::Num(f64::from(n))), true)).collect();
+            if all.contains(&Some(true)) { Some(true) } else if all.contains(&None) { None } else { Some(false) }
+        };
+        let (mut leaves, mut zeros) = (vec![], vec![]);
+        check::change(e, &mut |e| {
+            if let Expr::Bin(o @ ('≡' | '≠' | '<' | '>' | '≤' | '≥'), l, r) = e {
+                let f = Expr::Bin('-', l.clone(), r.clone());
+                if *o == '≡' {
+                    zeros.push(f.clone());
+                }
+                leaves.push(f);
+            }
+            None
+        });
+        let value = |f: &Expr, v: f64| at(f, v).eval(&check::Nobody).number();
+        // Has everything a value here for sure, and one that plain numbers can hold?
+        let seen = |leaves: &[Expr], v: f64| leaves.iter().all(|f| {
+            use crate::function::with_doubt;
+            let (y, doubt) = with_doubt(|| crate::function::Fun::new(f, &check::Nobody).on(crate::limits::Point::at(v), 0));
+            y.is_some_and(|y| y.1 && y.0.mag() < 1e300) && !doubt || y.is_none() && !doubt && value(f, v).is_none()
+        });
+        let n = 700;
+        let place = |i: usize| from + (to - from) * (i as f64 + 0.37) / n as f64;
+        for i in 0..n {
+            let v = place(i);
+            if let (Some(a), Some(b)) = (plainly(&at(e, v), v.abs() < 1.5), said(v))
+                && a != b
+                // Plain numbers can become too large, and 1/(1/0) is no 0. So this one is asked, too.
+                && seen(&leaves, v)
+            {
+                return Some(format!("{b} at {v}"));
+            }
+            for f in &zeros {
+                let (mut a, mut b) = (v, place(i + 1));
+                let (Some(p), Some(q)) = (value(f, a), value(f, b)) else { continue };
+                if p * q >= 0.0 {
+                    continue;
+                }
+                for _ in 0..60 {
+                    let m = 0.5 * (a + b);
+                    match value(f, m) {
+                        Some(w) if w * p > 0.0 => a = m,
+                        Some(_) => b = m,
+                        None => break,
+                    }
+                }
+                // A zero and not a jump
+                let near = |v| value(f, v).is_some_and(|w| w.abs() < 1e-8 * (1.0 + p.abs().min(q.abs())));
+                // x/x · x has no value at 0.
+                let there = (a * 720.0).round() / 720.0;
+                let empty = |v: f64| crate::function::with_doubt(|| crate::function::Fun::new(f, &check::Nobody).on(crate::limits::Point::at(v), 0)) == (None, false);
+                let hole = (there - a).abs() < 1e-7 && empty(there) || empty(a);
+                if !hole && near(a) && near(b) && plainly(&at(e, a), true) != Some(false) && said(a) == Some(false) {
+                    return Some(format!("{a} is missing"));
+                }
+            }
+        }
+        None
     }
 
     /// Equations with letters: where the conditions hold, no solution may be missing.

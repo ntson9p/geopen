@@ -81,9 +81,13 @@ def same(v):
 def within(v): return v if less(abs(v), arb(1), True) else NAN
 def positive(v, f, eq=False):
     return f(v) if less(arb(0), v, eq) else NAN
+def logarithm(*a):
+    """log(x), or log(b, x) to the base b"""
+    b, v = a if len(a) == 2 else (arb(10), *a)
+    return positive(v, lambda v: positive(b, arb.log) ** -1 * v.log())
 ENV = dict(arb=arb, times=times, inverse=inverse, over=over, same=same, within=within, NAN=NAN, less=less, power=power, root=root, sign=sign,
     sin=arb.sin, cos=arb.cos, tan=tangent, exp=arb.exp, sinh=arb.sinh, cosh=arb.cosh, tanh=arb.tanh, atan=arb.atan, abs=abs,
-    ln=lambda v: positive(v, arb.log), log=lambda v: positive(v, lambda v: v.log() / arb(10).log()), sqrt=lambda v: positive(v, arb.sqrt, True),
+    ln=lambda v: positive(v, arb.log), log=logarithm, sqrt=lambda v: positive(v, arb.sqrt, True),
     asin=lambda v: v.asin() if less(abs(v), arb(1), True) else NAN, acos=lambda v: v.acos() if less(abs(v), arb(1), True) else NAN,
     floor=lambda v: whole(v, False), ceil=lambda v: whole(v, True), cbrt=lambda v: root(v, 3),
     round=lambda v: sign(v) * whole(abs(v) + arb(0.5), False),

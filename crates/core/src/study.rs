@@ -201,7 +201,8 @@ fn hunt(t: &Tape, d: usize, r: Option<(f64, f64)>) -> Result<Spots, &'static str
     };
     let s = spots(t, d, a, b);
     if s.flat {
-        return Err("flat");
+        // Proven, or only as far as the numbers of the machine can tell?
+        return Err(if s.all { "flat" } else { "flat?" });
     }
     if s.list.len() > crate::geo::MAX_SLOTS || s.crowd && s.list.is_empty() { Err("many") } else { Ok(s) }
 }

@@ -107,7 +107,7 @@ export class GeoPen extends Base {
   #size?: ResizeObserver;
   #scroll?: IntersectionObserver;
   #darkQuery?: MediaQueryList;
-  #rows = new Map<number, { el: HTMLElement; key: string; val?: HTMLElement; input?: HTMLInputElement; play?: HTMLElement }>();
+  #rows = new Map<number, { el: HTMLElement; key: string; val?: HTMLElement; exact?: HTMLElement; now?: string; asked?: string; input?: HTMLInputElement; play?: HTMLElement }>();
   #chosen: Record<string, string> = {};
   #playing = new Map<number, { dir: number; last: number }>();
   #styleOpen = false;
@@ -122,6 +122,7 @@ export class GeoPen extends Base {
   #press = 0;
   #toast?: ReturnType<typeof setTimeout>;
   #valueTimer = 0;
+  #exactTimer?: ReturnType<typeof setTimeout>;
   #turning = 0;
   #stepping = false;
   #stepTimer = 0;
@@ -493,6 +494,12 @@ export class GeoPen extends Base {
     if (v && this.#objects.find((o) => o.id === id)?.kind === "boolean") return !!v[0];
     return v && (v.length === 1 ? v[0] : [...v]);
   }
+  /** The exact value of a number or a point as text, `√2` for 1.41, or undefined if there is no short formula for it
+   *  or the decimal number is exact already. */
+  exact(name: string): string | undefined {
+    const id = this.#fig.find(name);
+    return id === undefined ? undefined : this.#guard(() => this.#fig.exact(id));
+  }
   /** Moves a free point or changes a free number. */
   set(name: string, value: number | boolean | readonly number[]): boolean {
     const id = this.#fig.find(name);
@@ -676,7 +683,9 @@ export class GeoPen extends Base {
     let d = s.slice(i + 1);
     // The kernel names kinds of objects in English.
     if (["type", "arguments", "condition"].includes(key)) d = d.replace(/\b[a-z]+\b/g, (k) => (this.#t("k." + k) === "k." + k ? k : this.#t("k." + k).toLowerCase()));
-    return new GeoPenError(key, d, this.#t("e." + key, { d, e: d.replace(/\)$/, ", -5, 5)") }));
+    // The unknown of an equation is most likely the last letter.
+    const w = d.match(/(?<![\p{L}\d])\p{L}(?![\p{L}(])/gu)?.at(-1) ?? "x";
+    return new GeoPenError(key, d, this.#t("e." + key, { d, e: d.replace(/\)$/, ", -5, 5)"), w: d.replace(/\)$/, `, ${w})`), i: d.replace(/\)$/, ", 0, 1)") }));
   }
 
   // ------------------------------------------------------------------ drawing
@@ -1453,7 +1462,7 @@ export class GeoPen extends Base {
       let r = this.#rows.get(o.id);
       if (r && (r.key !== key || this.#late) && r.el.querySelector(".edit")) {
         this.#late = true; // not while somebody types in it
-        r.el.querySelector(".eye")!.setAttribute("aria-pressed", String(o.visible));
+        r.el.querySelector(".eye")?.setAttribute("aria-pressed", String(o.visible));
       } else if (!r || r.key !== key) {
         const el = this.#row(o);
         if (r) r.el.replaceWith(el.el);
@@ -1469,14 +1478,23 @@ export class GeoPen extends Base {
     if (!this.#alive) return;
     const v = JSON.parse(this.#fig.values()) as string[];
     this.#unmet = new Set(this.#fig.unmet());
+    let search = false;
     this.#objects.forEach((o, i) => {
       o.value = v[i] ?? o.value;
       const r = this.#rows.get(o.id);
       if (!r) return;
-      const text = o.value === "≈ ?" ? `? (${this.#t("unsure")})` : o.value;
+      const text = o.value === "≈ ?" ? `? (${this.#t("unsure")})` : o.kind === "formula" ? this.#words(o.value) : o.value;
       if (r.val && r.val.textContent !== text) (r.val.textContent = text), (r.val.title = /^≈ [^?]/.test(text) ? this.#t("about") : "");
       r.el.classList.toggle("undef", text.startsWith("?"));
       r.el.classList.toggle("off", !o.visible || this.#unmet.has(o.id));
+      if (r.exact) {
+        // The exact value goes when the number changes, however little that is.
+        r.now = this.#fig.exactKey(o.id);
+        if (r.now !== r.asked) {
+          r.exact.textContent = "";
+          search = true;
+        }
+      }
       if (o.num !== undefined) {
         o.num = this.#fig.numbers(o.id)?.[0] ?? o.num;
         if (r.input) slide(r.input, o);
@@ -1486,15 +1504,47 @@ export class GeoPen extends Base {
         if (r.input) r.input.checked = o.on;
       }
     });
+    if (search) this.#later(150);
     this.#showSliders();
     this.#showTable();
   }
-  #row(o: ObjectInfo): { el: HTMLElement; val: HTMLElement; input?: HTMLInputElement; play?: HTMLElement } {
+  #later(ms: number): void {
+    clearTimeout(this.#exactTimer);
+    this.#exactTimer = setTimeout(() => this.#showExact(), ms);
+  }
+  /** Looks for exact values when nothing moves, some at a time. */
+  #showExact(): void {
+    if (!this.#alive || !this.isConnected) return;
+    const end = performance.now() + 10;
+    for (const o of this.#objects) {
+      const r = this.#rows.get(o.id);
+      if (!r?.exact || r.now === r.asked) continue;
+      if (performance.now() > end) return this.#later(0);
+      r.asked = r.now;
+      let text: string | undefined;
+      let done = false;
+      this.#guard(() => ((text = this.#fig.exact(o.id)), (done = true)));
+      if (!done) return;
+      if (text && !o.value.includes(" ≈ ")) r.exact.textContent = o.kind === "function" ? ` = ${text}` : `${text} ≈ `;
+    }
+  }
+  /** A solution such as x = 1 ∨ x = 2 in words */
+  #words(s: string): string {
+    // Several numbers that belong together, like x = 1 ∧ y = 2, get brackets if there are more of them.
+    const [, all, rest] = /^([^,;{]*)(.*)$/su.exec(s)!;
+    const parts = all!.split(" ∨ ");
+    if (parts.length > 1 && all!.includes(" ∧ ")) s = parts.map((p) => (p.includes(" ∧ ") ? `(${p})` : p)).join(" ∨ ") + rest!;
+    for (const [sign, key] of [[" ∨ ", "or"], [" ∧ ", "and"], ["∅", "nothing"], ["ℝ", "everything"]] as const) s = s.replaceAll(sign, sign[0] === " " ? ` ${this.#t(key)} ` : this.#t(key));
+    return s;
+  }
+  #row(o: ObjectInfo): { el: HTMLElement; val: HTMLElement; exact?: HTMLElement; input?: HTMLInputElement; play?: HTMLElement } {
     const val = h("span", { class: "val" }, o.value);
+    const derived = o.kind === "function" && !!o.formula?.includes("′");
+    const exact = !o.free && (o.kind === "number" || o.kind === "point") || derived ? h("span", { class: "exact" }) : undefined;
     const plain = o.plain || (o.free && o.kind !== "text");
     const title = h("b", {}, ...rich(o.name));
     const txt = h("div", { class: "txt", tabindex: "0", role: "button" },
-      h("span", { class: "sr" }, this.#t("k." + o.kind) + " "), title, o.var ? `(${o.var}) = ` : " = ", ...(plain ? [val] : [...rich(o.formula ?? o.def), h("br"), val]));
+      h("span", { class: "sr" }, this.#t("k." + o.kind) + " "), title, o.var ? `(${o.var}) = ` : " = ", ...(plain ? [] : [...rich(o.formula ?? o.def), h("br")]), ...(exact && !derived ? [exact, val] : exact ? [val, exact] : [val]));
     txt.addEventListener("click", (e) => {
       const keep = e.ctrlKey || e.metaKey || e.shiftKey ? this.#state!.selected.filter((i) => i !== o.id) : [];
       this.#act(() => this.#fig.select(new Uint32Array([...keep, o.id])));
@@ -1507,7 +1557,8 @@ export class GeoPen extends Base {
         else this.#act(() => this.#fig.select(new Uint32Array([o.id])));
       }
     });
-    const eye = h("button", { type: "button", class: "eye", disabled: this.readOnly, "aria-pressed": String(o.visible), "aria-label": `${this.#t("showObject")} ${o.name}`, "--c": o.color, title: o.when && `${this.#t("when")} ${o.when}`,
+    // There is nothing to be seen of a formula in the drawing.
+    const eye = o.kind === "formula" ? h("span") : h("button", { type: "button", class: "eye", disabled: this.readOnly, "aria-pressed": String(o.visible), "aria-label": `${this.#t("showObject")} ${o.name}`, "--c": o.color, title: o.when && `${this.#t("when")} ${o.when}`,
       click: () => this.#act(() => this.#fig.style(new Uint32Array([o.id]), `{"visible":${!this.#nameOf(o.id)?.visible}}`, true)) }, h("i"));
     const more = h("button", { type: "button", class: "b", style: "width:34px;height:34px", "aria-label": `${this.#t("menu")} ${o.name}`, click: (e: Event) => this.#objectMenu(o.id, e.currentTarget as Element) }, icon("more"));
     const el = h("div", { class: "row", role: "listitem", contextmenu: (e: MouseEvent) => {
@@ -1519,7 +1570,7 @@ export class GeoPen extends Base {
       el.append(h("div", { class: "slide" }, box));
       return { el, val, input: box.querySelector("input")! };
     }
-    if (!o.free || !o.range) return { el, val };
+    if (!o.free || !o.range) return { el, val, exact };
     const input = this.#range(o);
     const play = h("button", { type: "button", class: "b", click: () => this.#play(o.id, play) });
     this.#showPlay(play, this.#playing.has(o.id));
@@ -1648,17 +1699,18 @@ export class GeoPen extends Base {
       { label: h("b", {}, `${t("k." + o.kind)} `, ...rich(o.name)) },
       ...(o.graph ? [{ label: t("table").split("|")[0] + "…", run: () => this.#openTable(ids.filter((i) => this.#nameOf(i)?.graph)) }] : []),
       ...(this.readOnly ? [] : [
-        ...(isInput(o) || o.kind === "text" ? [] : [{ label: t("showLabel"), on: lab, run: style({ label: lab ? "none" : "name" }) }]),
-        { label: t("showObject"), on: o.visible, run: style({ visible: !o.visible }) },
+        ...(o.kind === "function" || o.kind === "formula" ? [{ label: t("algebra") + "…", run: () => this.#algebraMenu(o, at) }] : []),
+        ...(isInput(o) || o.kind === "text" || o.kind === "formula" ? [] : [{ label: t("showLabel"), on: lab, run: style({ label: lab ? "none" : "name" }) }]),
+        ...(o.kind === "formula" ? [] : [{ label: t("showObject"), on: o.visible, run: style({ visible: !o.visible }) }]),
         ...((o.movable || o.fixed) && !isInput(o) ? [{ label: t("fixed"), on: o.fixed, run: style({ fixed: !o.fixed }) }] : []),
         ...(canTrace(o) ? [{ label: t("trace"), on: o.trace, run: style({ trace: !o.trace }) }] : []),
         null,
         { label: t("rename") + "…", run: () => this.#form(t("rename"), [{ key: "v", value: o.name }], ({ v }) => this.#try(() => this.#fig.rename(id, v!))) },
         { label: t("redefine") + "…", run: () => this.#form(t("redefine"), [{ key: "v", value: o.def }], ({ v }) => this.#try(() => this.#fig.redefine(id, point(v!)))) },
-        { label: t("properties"), run: () => {
+        ...(o.kind === "formula" ? [] : [{ label: t("properties"), run: () => {
           this.#styleOpen = true;
           this.#showCard();
-        } },
+        } }]),
         ...(o.kind === "point" && !o.free && o.defined ? [{ label: t("detach"), run: () => this.#tell(() => this.#fig.detach(id)) }] : []),
         ...(this.#active && this.#fig.facing(id) ? [{ label: t("faceIt"), run: () => void this.face(o.name, true) }] : []),
         ...(ids.length > 1 && ids.length < 5 ? [{ label: t("compare"), run: () => {
@@ -1670,6 +1722,17 @@ export class GeoPen extends Base {
         { label: t("duplicate"), run: () => this.#paste(this.#fig.copy(new Uint32Array(ids))) },
         { label: t("delete2"), run: () => this.#act(() => this.#fig.delete(new Uint32Array(ids))) },
       ]),
+    ]);
+  }
+
+  /** Commands for a function or a formula with letters */
+  #algebraMenu(o: ObjectInfo, at: Element | { x: number; y: number }): void {
+    const to = (key: string, cmd: string) => ({ label: this.#t(key), run: () => this.#tell(() => this.#fig.command(cmd)) });
+    const all = [to("a.expand", `Expand(${o.name})`), to("a.factor", `Factor(${o.name})`), to("a.simplify", `Simplify(${o.name})`)];
+    const f = `${o.name}(${o.var})`;
+    this.#menu(at, [
+      { label: h("b", {}, `${this.#t("algebra")} `, ...rich(o.name)) }, ...all,
+      ...(o.kind === "function" ? [null, to("a.derivative", `Derivative(${o.name})`), to("a.integral", `Integral(${o.name})`), null, { ...to("a.zero", `Solve(${f} = 0)`), label: h("span", {}, ...rich(`${f} = 0`)) }] : []),
     ]);
   }
 

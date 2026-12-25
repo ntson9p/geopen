@@ -1825,6 +1825,13 @@ impl Engine {
 
     fn value_text(&self, n: &Node, v: &Value) -> String {
         let s = show::value(v, self.set.digits as usize);
+        // Somebody wants to see √8 in its shortest form, not as 2.83.
+        if n.op.is_algebra()
+            && matches!(v, Value::Num(_))
+            && let Some(t) = self.doc.exact_text(n.id)
+        {
+            return format!("{t} ≈ {s}");
+        }
         if self.doc.in_doubt(n.id) && !matches!(v, Value::Text { .. }) { format!("≈ {s}") } else { s }
     }
 
@@ -1871,6 +1878,14 @@ impl Engine {
         }
         s.push(']');
         s
+    }
+    /// The exact value of an object, if there is a short formula for it: √2 for 1.41. This can take a while.
+    pub fn exact(&self, id: Id) -> Option<String> {
+        self.doc.exact_text(id)
+    }
+    /// This text is another one if the exact value can have changed.
+    pub fn exact_key(&self, id: Id) -> String {
+        self.doc.exact_key(id)
     }
     /// Objects that their condition hides at the moment.
     pub fn unmet(&self) -> Vec<Id> {
@@ -1985,6 +2000,11 @@ fn paint(d: &mut Doc, ids: &[Id]) {
         let used: Vec<u32> = d.iter().filter(|(n, _)| n.kind == Kind::Function && n.id != id).map(|(n, _)| n.style.color).collect();
         if let Some(&c) = GRAPHS.iter().min_by_key(|&c| used.iter().filter(|u| *u == c).count()) {
             d.set_style(id, |s| s.color = c);
+        }
+        // Another way to write f has the same graph, which would lie over the one of f.
+        let f = |e: &Expr| matches!(e, Expr::Ref(_)) || matches!(e, Expr::Call(_, 0, a) if **a == Expr::Var(0));
+        if d.get(id).is_some_and(|n| matches!(&n.args[..], [Expr::Cmd(Op::Simplify | Op::Expand | Op::Factor, _, v)] if v.first().is_some_and(f))) {
+            d.set_style(id, |s| s.visible = false);
         }
     }
 }
