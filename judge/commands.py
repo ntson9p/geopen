@@ -207,7 +207,7 @@ class Judge:
             open_end |= y[0] is None or y[-1] is None
             # Single missing points do not count.
             if any(p is None and q is None for p, q in zip(y, y[5:])): ctx.prec = PREC; return self.fail(src, "gap", v[0]) if not doubt else None
-            ok = [(float(side * w), i) for i, w in enumerate(y) if w not in (None, UNKNOWN) and w.rad() < 1e-15]
+            ok = [(float(side * w), i) for i, w in enumerate(y) if w not in (None, UNKNOWN) and w.rad() < 1e-15 * (1 + abs(w))]
             if not ok: ctx.prec = PREC; self.notes.append("open"); return
             best, i = max(ok)
             u, w = x[max(i - 5, 0)], x[min(i + 5, len(x) - 1)]
@@ -226,7 +226,10 @@ class Judge:
         # Samples miss a little of a wild curve, but never find too much.
         # Even less of one that goes to its limit as slowly as atan(ln(x)) at 0.
         rough = (1e-1 if open_end else 1e-2) if doubt or side * (arb(v[0]) - t) > 0 else 1e-8
-        if not close(arb(v[0]), t, rough, rough): self.fail(src, v[0], t)
+        if close(arb(v[0]), t, rough, rough): return
+        # sign(sin(x^2))^2 is 0 at the root of pi, and no sample is that number.
+        if "sign" in self.c["f"] and side * (arb(v[0]) - t) > 0: self.notes.append("open"); return
+        self.fail(src, v[0], t)
 
     def grid(self):
         xs = [Q(s * i, 37) + Q(1, 1009) for i in range(1, 400) for s in (-1, 1)] + [s * Q(10) ** k * m for k in range(-6, 7) for m in (Q(13, 10), Q(27, 10), Q(61, 10)) for s in (-1, 1)]

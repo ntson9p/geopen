@@ -55,6 +55,8 @@ def judge(c):
             for x, sure in spots:
                 if not sure: notes.append("unsure"); continue
                 near = min((abs(x - y) for y, _ in spots if y != x), default=1)
+                # Places are known to about 1e-10. Of several that are closer together none can be told from the others: cos(ln(x))
+                if near < 1e-10: notes.append("close together"); continue
                 e = arb(max(min(1e-9 * (1e-3 * (b - a) + abs(x)), 1e-3 * near, 1e-3 * abs(x) or 1), 1e-15 * abs(x)))
                 X = arb(str(x)) if len(repr(x)) < 16 else arb(x)
                 l, r = t.sign(X - e, d), t.sign(X + e, d)
@@ -77,7 +79,9 @@ def judge(c):
                 if not near or not any(v == 0 for v in near) and (not far or min(abs(float(v)) for v in near) > .5 * max(abs(float(v)) for v in far)): bad.append(("wrong", NAME[d], x, near and float(near[0]), far and float(far[0])))
             if flat:
                 low = lambda x: (y := t.raw(x)) is not None and abs(y) < 1e-12
-                if not any(low(arb(x)) and low(arb(x) + 1e-9) and low(arb(x) - 1e-9) for x in xs): bad.append(("wrong", "flat"))
+                # A short piece can lie between the places looked at so far.
+                fine = (a + (b - a) * (i + .5) / 40000 for i in range(40000))
+                if not any(low(arb(x)) and low(arb(x) + 1e-9) and low(arb(x) - 1e-9) for l in (xs, fine) for x in l): bad.append(("wrong", "flat"))
                 continue
             if not all_: notes.append("incomplete"); continue
             s = [t.sign(arb(x), d) for x in xs]
@@ -125,8 +129,12 @@ def judge(c):
                     if y is not None and None not in beside and max(abs(v) for v in beside) < 1e-3 and abs(float(y)) < 1e-30 and not missing(l) and not any(abs(float(l) - x) <= 1e-7 * (1e-3 * (b - a) + abs(x)) for x in known): bad.append(("lost", "touching zero", float(l)))
         ctx.prec = 128
         v, n = c["integral"], 4000
-        y = [t.raw(a + arb(b - a) * (2 * i + 1) / (2 * n)) for i in range(n)]
+        x = [a + arb(b - a) * (2 * i + 1) / (2 * n) for i in range(n)]
+        y = [t.raw(p) for p in x]
+        # round(|x| + x) for x < 0: Arb cannot tell on which side of 0 a ball around it lies.
+        unknown = any(q is None and t.f(p) is UNKNOWN for p, q in zip(x, y))
         if v is None: notes.append("no integral" + (" ?" if None not in y and abs(sum(map(float, y)) / n - sum(map(float, y[1::3])) / len(y[1::3])) < 1e-3 * sum(abs(float(p)) for p in y) / n else ""))
+        elif unknown: notes.append("open")
         elif None in y and sum(p is None for p in y) > 1: bad.append(("wrong", "integral over a gap", v))
         else:
             y = [0.0 if p is None else float(p) for p in y]
