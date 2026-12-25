@@ -161,12 +161,19 @@ class Judge:
             return None if not abs(d[2] - d[3]) < arb(2) ** -150 * size ** 2 else UNKNOWN
         # As steep as a root at its end
         if size > 1e35 * (1 + abs(y)): return None
-        if k == 1: return (d[2] + d[3]) / 2
+        def grows(v):
+            """|x|^(1/3) and |x|^(5/3) are the same on both sides, too: the closer, the steeper."""
+            if abs(v) < 1e9: return False
+            m = 2 ** 20
+            p, q = self.f(plus(x, N(m * H))), self.f(plus(x, N(-m * H)))
+            if any(w in (None, UNKNOWN) for w in (p, q)): return False
+            return abs(v) > 3 * abs((p - q) / (2 * m * h) if k == 1 else (p - 2 * y + q) / (m * h) ** 2)
+        if k == 1: return None if grows((d[2] + d[3]) / 2) else (d[2] + d[3]) / 2
         e = [(d[i + 1] - d[i]) / h for i in range(0, 5)]
         if any(v.rad() > 1e-20 for v in e): return UNKNOWN
         size = 1 + max((abs(v) for v in e), key=float)
         if size > 1e29 * (1 + abs(y)) or abs(e[0] - e[4]) > 1e-9 * size: return None
-        return e[2]
+        return None if grows(e[2]) else e[2]
 
     def value(self, src, r, t):
         """A number that is shown against the true one"""

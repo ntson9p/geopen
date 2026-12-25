@@ -158,7 +158,8 @@ and says so. At most 64 results are made; if there are more, a smaller range is 
 **What is certain.** Graphs, zeros, extrema and integrals are calculated with limits that contain the true value for sure. So a
 result without a mark is proven in all digits that are shown, and no other one was overlooked. What could not be proven is marked: values with `≈`,
 `≈ ?` if not even that much is known, and a pale column in the graph where its shape is not known, for example in
-`sin(1/x)` right beside 0. An open circle is a point that is missing, a filled one belongs to the graph.
+`sin(1/x)` right beside 0. A `?` alone means that there surely is no value, like that of `LowerSum(1/x, 0, 2, 4)` or of `f'(0)` for
+`f(x) = sqrt(x)`. An open circle is a point that is missing, a filled one belongs to the graph.
 
 A graph ends where the formula has no value: `sqrt(x)` for x < 0, `1/x` at 0, `x^2/x` at 0 as well. A power with a variable
 in the exponent needs a positive base, or the base 0 and a positive exponent. So does one with a fraction in it, such as
