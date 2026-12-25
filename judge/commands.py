@@ -242,6 +242,11 @@ class Judge:
             if k == 0 and y is not None and y is not UNKNOWN and y == 0: continue
             if k > 0 and y is not None and y is not UNKNOWN and not close(arb(v[1]), y, 1e-8, 1e-8): self.fail(src, "beside the graph", v[0], v[1], y); continue
             s = [self.level(x + i * e, k) for i in (-1, 1)]
+            # Close to 0, x^16 is too small for its slope to be seen.
+            wide = Q(near) / 1000 if near else e
+            while s == [0, 0] and e < wide:
+                e *= 100
+                s = [self.level(x + i * e, k) for i in (-1, 1)]
             if any(w is None or w is UNKNOWN for w in s):
                 # At the end of the domain
                 small = [self.f(x + i * e / 1000) for i in (-1, 1)]

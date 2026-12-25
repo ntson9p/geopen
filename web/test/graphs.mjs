@@ -18,7 +18,7 @@ const row = (t, i) => t.g((g, i) => {
 const kinds = (t) => t.g((g) => g.objects.map((o) => o.kind + " " + o.def));
 const cells = (t) => t.g((g) => [...g.shadowRoot.querySelectorAll(".sheet tr")].map((r) => [...r.children].map((c) => c.textContent).join(" ")));
 /** Colour that most of the points along a graph have */
-const drawn = (t, f) => t.g((g, f) => {
+const drawn = async (t, f) => (await t.settle(), t.g((g, f) => {
   const c = g.shadowRoot.querySelector("canvas");
   const s = JSON.parse(g.save()).view2;
   const k = c.width / c.clientWidth;
@@ -33,7 +33,7 @@ const drawn = (t, f) => t.g((g, f) => {
     if (Math.max(r, gr, b) - Math.min(r, gr, b) > 60) hits++;
   }
   return all > 5 && hits / all > 0.9;
-}, f);
+}, f));
 
 test("a function from its form, with sliders", async (t) => {
   await pick(t, "Function");
@@ -131,7 +131,7 @@ test("table of values", async (t) => {
   eq((await cells(t))[2], "0.79 12.73 0.89 0.62");
   await step.fill("0");
   await step.press("Enter");
-  ok((await t.el(".sheet .err").innerText()).includes("cannot be read"), "a step of 0");
+  ok((await t.el(".sheet .err").innerText()).includes("greater than 0"), "a step of 0");
   await step.fill("0,001");
   await step.press("Enter");
   ok((await t.el(".sheet .err").innerText()).includes("too long"), "too long");
@@ -218,6 +218,32 @@ test("graphs in every export, and for visitors", async (t) => {
   await t.settle();
   eq((await cells(t))[6], "0 3");
 });
+
+test("equations y = … are functions, and nothing is made twice", async (t) => {
+  await t.run("y = x^2\ny = 2x + 1");
+  eq(await t.g((g) => [g.value("c", 3), g.value("f", 3), g.objects.map((o) => o.graph)]), [9, 7, [true, true]]);
+  await pick(t, "Derivative");
+  await t.click(1.5, 2.25);
+  eq((await kinds(t))[2], "function c'(x)");
+  await t.click(1.5, 2.25);
+  eq((await kinds(t)).length, 3);
+  ok((await t.el(".toast").innerText()).includes("exists already"), "told");
+  // Lines of a drawing are not in the table by themselves.
+  await pick(t, "Table of values");
+  eq((await cells(t))[0], "x g(x)");
+  await t.p.keyboard.press("Escape");
+  await t.el(".row .more, .row [aria-label='Menu c']").first().click();
+  await t.el(".menu .item", { hasText: "Table of values" }).click();
+  eq((await cells(t)).slice(0, 2), ["x c(x)", "−5 25"]);
+});
+
+test("a sign < that HTML reads as an element", async (t) => {
+  eq(await kinds(t), ["function 2 * x"]);
+  ok((await t.el(".fail").innerText()).includes("write &lt;"), "told");
+}, { errors: true, html: `<!doctype html><script type="module" src="geopen.js"></script><geo-pen lang="en" style="height:500px">
+g(x) = 2x
+f(x) = x^2, 0<x<2
+</geo-pen>` });
 
 test("typing functions in the content of the element", async (t) => {
   eq(await kinds(t), ["function 1 / x", "function If(x > 0, x^2)", "number 1", "function k * f(x)"]);

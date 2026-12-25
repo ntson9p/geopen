@@ -102,7 +102,8 @@ export class GeoPen extends Base {
   #active: 0 | 1 = 0;
   #views: ViewBox[] = [];
   #frame = 0;
-  #seen = true;
+  /** Close to the window? Until the browser has said so, nothing is drawn. */
+  #seen = false;
   #size?: ResizeObserver;
   #scroll?: IntersectionObserver;
   #darkQuery?: MediaQueryList;
@@ -1000,6 +1001,9 @@ export class GeoPen extends Base {
     }
     this.#ui.root.append(el);
     const from = at instanceof Element ? at : null;
+    const keys = !!from?.matches(":focus-visible");
+    // Safari does not focus a button that is clicked, and Tab has to start there.
+    if (from instanceof HTMLElement && this.shadowRoot!.activeElement !== from) from.focus({ preventScroll: true });
     this.#pop = { el, from, leave };
     from?.setAttribute("aria-expanded", "true");
     from?.addEventListener("focusout", leave as EventListener);
@@ -1017,7 +1021,7 @@ export class GeoPen extends Base {
     }
     el.style.left = Math.max(8, Math.min(x, W - w)) + "px";
     el.style.top = Math.max(8, Math.min(y, H - el.offsetHeight)) + "px";
-    if (from ? from.matches(":focus-visible") : false) el.querySelector<HTMLElement>("button")?.focus();
+    if (keys) el.querySelector<HTMLElement>("button")?.focus();
   }
   #close(): boolean {
     const p = this.#pop;
