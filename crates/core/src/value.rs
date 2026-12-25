@@ -1,5 +1,8 @@
 //! The values objects can take. 2D objects are 3D objects that lie in the plane `z = 0`.
 
+use std::sync::Arc;
+
+use crate::function::Fun;
 use crate::math::*;
 
 /// A line, ray or segment through `p` and `p + d`. The parameter `t` counts in units of `d`.
@@ -410,11 +413,21 @@ pub enum Value {
     Angle(Angle),
     /// Sampled curves: loci and cross-sections. `closed` ones are filled.
     Curve { runs: Vec<Vec<V3>>, closed: bool },
+    /// The graph of a function in the plane z = 0
+    Function(Arc<Fun>),
 }
 
 impl Value {
     pub fn num(v: f64) -> Value {
         Value::Num(Num { v, unit: Unit::None, at: None })
+    }
+    /// Of a number or an angle
+    pub fn number(&self) -> Option<f64> {
+        match self {
+            Value::Num(n) => Some(n.v),
+            Value::Angle(a) => Some(a.v),
+            _ => None,
+        }
     }
     pub fn is_defined(&self) -> bool {
         *self != Value::Undef
@@ -426,7 +439,7 @@ impl Value {
                 && c.arc.is_none_or(|(s, w)| s.is_finite() && w.is_finite())
         };
         match self {
-            Value::Undef | Value::Bool(_) => true,
+            Value::Undef | Value::Bool(_) | Value::Function(_) => true,
             Value::Num(n) => n.v.is_finite() && n.at.is_none_or(V3::is_finite),
             Value::Text { at, .. } => at.is_finite(),
             Value::Point(p) => p.is_finite(),

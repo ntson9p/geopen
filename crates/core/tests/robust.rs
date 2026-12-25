@@ -262,9 +262,12 @@ fn equations_a_pupil_types() {
     assert!(matches!(f.value("l"), Value::Line(_)) && matches!(f.value("g"), Value::Plane(_)));
     // Two lines, a single point and nothing at all are not curves.
     let mut f = Fig::new("");
-    for eq in ["x^2 - y^2 = 0", "(x-0.1)*(y-0.3) = 0", "x^2 + y^2 = 0", "x^2 + y^2 = -1", "x^2 = 4", "x^3 = y", "(x-1000)^2 + (y-0.7)^2 = 0", "x = x", "x - x = 1"] {
+    for eq in ["x^2 - y^2 = 0", "(x-0.1)*(y-0.3) = 0", "x^2 + y^2 = 0", "x^2 + y^2 = -1", "x^2 = 4", "x^3 = y^2", "(x-1000)^2 + (y-0.7)^2 = 0", "x = x", "x - x = 1"] {
         assert!(f.0.command(eq).is_err(), "{eq}: {:?}", f.0.values());
     }
+    // But this is the graph of a function.
+    let v = f.0.command("x^3 = y").unwrap()[0];
+    assert!(matches!(f.0.doc.value(v), Value::Function(_)));
 }
 
 #[test]

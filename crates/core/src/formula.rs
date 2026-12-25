@@ -64,7 +64,9 @@ pub enum Op {
 impl Op {
     /// A number that was typed: 0.1 means a tenth.
     pub fn num(v: f64) -> Op {
-        Op::Con(I::decimal(v), Q::decimal(v))
+        // More than 15 digits are not typed but calculated.
+        let q = Q::decimal(v);
+        Op::Con(if q == Q::exact(v) { I::at(v) } else { I::decimal(v) }, q)
     }
     /// A number that was calculated or measured
     pub fn at(v: f64) -> Op {
@@ -264,13 +266,14 @@ impl Jet {
             if w.width() > 0.0 && I::at(s).powi(n) == v { I::at(s) } else { w }
         };
         let roots = |x: I| I::new(r(x.lo).lo, r(x.hi).hi);
-        if self.is_none() || n.is_multiple_of(2) && x.hi < 0.0 {
+        let even = n.is_multiple_of(2);
+        if self.is_none() || even && x.hi < 0.0 {
             return self.none();
         }
-        if x.lo < 0.0 && x.hi <= 0.0 {
+        if !even && x.lo < 0.0 && x.hi <= 0.0 {
             return self.neg().root(n).neg();
         }
-        if n.is_multiple_of(2) || x.lo >= 0.0 {
+        if even || x.lo >= 0.0 {
             let e = ONE.div(I::at(f64::from(n)));
             return self.real(e).first(roots(x.and(I::new(0.0, f64::INFINITY))));
         }
@@ -726,6 +729,44 @@ impl Tape {
             st.push(v);
         }
         (st.pop().unwrap_or(Q::NONE), torn)
+    }
+
+    /// Can a condition change its answer at `p`? Then an end of the graph there was asked for.
+    pub fn ends_at(&self, p: I) -> bool {
+        // Where the formula of each value on the stack starts
+        let (mut st, mut tr): (Vec<usize>, Vec<usize>) = (vec![], vec![]);
+        for (i, op) in self.ops.iter().enumerate() {
+            match op {
+                Op::X | Op::Con(..) => st.push(i),
+                Op::Less | Op::LessEq | Op::Equal => {
+                    let (Some(_), Some(s)) = (st.pop(), st.pop()) else { break };
+                    let d = Tape::new([&self.ops[s..i], &[Op::Sub]].concat()).range(p);
+                    if d.has(0.0) && d.width() < 1e-6 {
+                        return true;
+                    }
+                    tr.push(s);
+                }
+                Op::And | Op::Or => drop(tr.pop()),
+                Op::Not => {}
+                Op::If(k, rest) => {
+                    let k = usize::from(*k);
+                    let (Some(s0), Some(t0)) = (st.len().checked_sub(k + usize::from(*rest)), tr.len().checked_sub(k)) else { break };
+                    st.truncate(s0);
+                    st.push(tr[t0]);
+                    tr.truncate(t0);
+                }
+                Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Power | Op::Min | Op::Max => drop(st.pop()),
+                Op::Call(t, _) => {
+                    let Some(&s) = st.last() else { break };
+                    let u = Tape::new(self.ops[s..i].to_vec()).range(p);
+                    if u.width() < 1e-6 && t.ends_at(u) {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     /// The derivative as a formula. It can have values where the function has none: 1/x for ln x.

@@ -1,0 +1,391 @@
+//! Functions of the figure: an expression with x becomes a [`Tape`] that can be evaluated with
+//! proven bounds.
+
+use std::cell::Cell;
+use std::sync::{Arc, Mutex};
+
+use crate::expr::{Error, Expr, Func, Scope, err};
+use crate::formula::{MAX, Op, Tape};
+use crate::graph::{Frame, Plot, plot};
+use crate::interval::*;
+use crate::limits::{Lim, Place, Point, look};
+use crate::ops;
+use crate::rational::Q;
+use crate::value::Value;
+
+thread_local! {
+    static DOUBT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// A result that is only as good as the numbers of the machine, and not proven, says so here.
+pub fn doubt(sure: bool) {
+    if !sure {
+        DOUBT.set(true);
+    }
+}
+/// Runs a calculation and tells whether its result is in doubt.
+pub fn with_doubt<T>(f: impl FnOnce() -> T) -> (T, bool) {
+    let old = DOUBT.replace(false);
+    let v = f();
+    (v, DOUBT.replace(old))
+}
+
+#[derive(Debug)]
+pub struct Fun {
+    pub tape: Arc<Tape>,
+    /// The formula with the present values of its sliders, for reading
+    pub text: String,
+    /// The last pictures. Dragging something else does not change them.
+    plots: Mutex<Vec<(Frame, Arc<Plot>)>>,
+}
+
+impl PartialEq for Fun {
+    fn eq(&self, o: &Fun) -> bool {
+        self.tape == o.tape && self.text == o.text
+    }
+}
+
+impl Fun {
+    /// The function with this formula. What has no value now, like an object that is not defined
+    /// at the moment, makes the function undefined.
+    pub fn new(e: &Expr, s: &dyn Scope) -> Fun {
+        Fun { tape: Arc::new(compile(e, s)), text: crate::show::formula(e, s), plots: Mutex::new(vec![]) }
+    }
+    /// The value at `x`, or the one of a derivative
+    pub fn at(&self, x: f64, d: u8) -> Option<f64> {
+        let (y, sure) = self.look(x, d)?;
+        doubt(sure);
+        Some(y)
+    }
+    fn look(&self, x: f64, d: u8) -> Option<(f64, bool)> {
+        let k = usize::from(d);
+        if k + 1 > MAX || !x.is_finite() {
+            return None;
+        }
+        let j = self.tape.jet(I::at(x), k + 1);
+        if j.is_none() {
+            return None;
+        }
+        let v = j.der(k);
+        let fine = |v: I| v.is_finite() && v.width() <= 1e-9 * (1.0 + v.mag());
+        if j.def && usize::from(j.smooth) >= k && fine(v) {
+            return Some((v.simplest(), true));
+        }
+        let derived;
+        let t = if d == 0 {
+            &*self.tape
+        } else {
+            derived = self.derivative(d);
+            &derived
+        };
+        let Op::Con(i, q) = Op::num(x) else { return None };
+        match look(t, Place::On(Point { i, q })) {
+            s if s.lim == Lim::Undefined => None,
+            s => match s.lim {
+                Lim::At(v) => Some((v.simplest(), s.sure && fine(v))),
+                // Nobody knows whether it has a value there.
+                _ => {
+                    doubt(false);
+                    None
+                }
+            },
+        }
+    }
+    pub fn derivative(&self, d: u8) -> Tape {
+        if d == 0 { (*self.tape).clone() } else { Tape::new(vec![Op::X, Op::Call(self.tape.clone(), d)]) }
+    }
+    pub fn plot(&self, v: &Frame) -> Arc<Plot> {
+        let Ok(mut list) = self.plots.lock() else { return Arc::new(plot(&self.tape, v)) };
+        if let Some(i) = list.iter().position(|p| p.0 == *v) {
+            return list[i].1.clone();
+        }
+        let p = Arc::new(plot(&self.tape, v));
+        if list.len() > 2 {
+            list.remove(0);
+        }
+        list.push((*v, p.clone()));
+        p
+    }
+}
+
+/// Can this be the formula of a function? Its variable is `Var(0)`.
+pub fn check(e: &Expr, s: &dyn Scope) -> Result<(), Error> {
+    let all = |v: &[Expr]| v.iter().try_for_each(|e| check(e, s));
+    match e {
+        Expr::Var(0) => Ok(()),
+        Expr::Var(i) => err("unknown", ["x", "y", "z"][usize::from(*i).min(2)]),
+        Expr::Deg(a) | Expr::Neg(a) | Expr::Not(a) | Expr::Call(_, _, a) => check(a, s),
+        Expr::Bin(_, a, b) => {
+            check(a, s)?;
+            check(b, s)
+        }
+        Expr::Fn(Func::X | Func::Y | Func::Z, _) | Expr::Tuple(_) if e.has_vars() => err("infunction", e.show(s)),
+        Expr::Fn(_, v) => all(v),
+        Expr::Cmd(ops::Op::If, _, v) => all(v),
+        Expr::Cmd(..) if e.has_vars() => err("infunction", e.show(s)),
+        _ => Ok(()),
+    }
+}
+
+/// Is a formula without letters a line or a parabola after all, like `x(x-2)^2/4 - x^3/4`? A
+/// polynomial of degree n is known from n + 1 values: its third differences must all be 0.
+pub fn quadratic(e: &Expr, s: &dyn Scope) -> bool {
+    let mut ids = vec![];
+    e.deps(&mut ids);
+    let Some(n) = e.degree().filter(|n| ids.is_empty() && *n <= 24) else { return false };
+    let t = compile(e, s);
+    let mut v: Vec<Q> = (0..=i128::from(n.max(3))).map(|x| t.exact(Q::int(x)).0).collect();
+    for _ in 0..3 {
+        v = v.windows(2).map(|w| w[1].sub(w[0])).collect();
+    }
+    v.iter().all(|q| q.known() && q.is_zero())
+}
+
+fn compile(e: &Expr, s: &dyn Scope) -> Tape {
+    let mut c = Code { s, ops: vec![] };
+    c.num(e);
+    Tape::new(c.ops)
+}
+
+struct Code<'a> {
+    s: &'a dyn Scope,
+    ops: Vec<Op>,
+}
+
+impl Code<'_> {
+    fn undef(&mut self) {
+        self.ops.push(Op::Con(NONE, Q::NONE));
+    }
+    /// Adds a step for the values since `from`, and calculates it at once if they do not depend on x.
+    fn step(&mut self, from: usize, op: Op) {
+        self.ops.push(op);
+        let part = &self.ops[from..];
+        if part.contains(&Op::X) || part.len() > 4 {
+            return;
+        }
+        let t = Tape::new(part.to_vec());
+        let (j, q) = (t.jet(ZERO, 1), t.exact(Q::ZERO).0);
+        let v = if j.is_none() {
+            Op::Con(NONE, Q::NONE)
+        } else if q.known() {
+            Op::frac(q)
+        } else if j.def {
+            Op::Con(j.c[0], q)
+        } else {
+            return;
+        };
+        self.ops.truncate(from);
+        self.ops.push(v);
+    }
+    fn two(&mut self, a: &Expr, b: &Expr, op: Op) {
+        let from = self.ops.len();
+        self.num(a);
+        self.num(b);
+        self.step(from, op);
+    }
+    fn one(&mut self, a: &Expr, op: Op) {
+        let from = self.ops.len();
+        self.num(a);
+        self.step(from, op);
+    }
+    /// The number that stands alone since `from`
+    fn con(&self, from: usize) -> Option<(I, Q)> {
+        match self.ops[from..] {
+            [Op::Con(i, q)] => Some((i, q)),
+            _ => None,
+        }
+    }
+    fn number(&mut self, v: Option<f64>) {
+        match v.filter(|v| v.is_finite()) {
+            Some(v) => self.ops.push(Op::num(v)),
+            None => self.undef(),
+        }
+    }
+    fn num(&mut self, e: &Expr) {
+        let from = self.ops.len();
+        match e {
+            Expr::Num(v) => self.number(Some(*v)),
+            Expr::Deg(a) => {
+                self.num(a);
+                self.ops.push(Op::Con(PI_I.div(I::at(180.0)), Q::NONE));
+                self.step(from, Op::Mul);
+            }
+            Expr::Pi => self.ops.push(Op::Con(PI_I, Q::NONE)),
+            Expr::E => self.ops.push(Op::Con(E_I, Q::NONE)),
+            Expr::Var(0) => self.ops.push(Op::X),
+            Expr::Neg(a) => self.one(a, Op::Neg),
+            Expr::Bin('+', a, b) => self.two(a, b, Op::Add),
+            // The same twice gives 0, but only where it has a value.
+            Expr::Bin('-', a, b) if a == b => self.two(a, &Expr::Num(0.0), Op::Mul),
+            Expr::Bin('-', a, b) => self.two(a, b, Op::Sub),
+            Expr::Bin('*', a, b) if a == b => self.one(a, Op::Pow(2)),
+            Expr::Bin('*', a, b) => self.two(a, b, Op::Mul),
+            Expr::Bin('/', a, b) if a == b && a.has_vars() => {
+                self.num(a);
+                self.ops.extend([Op::num(0.0), Op::Equal, Op::Not, Op::num(1.0), Op::If(1, false)]);
+            }
+            Expr::Bin('/', a, b) => self.two(a, b, Op::Div),
+            Expr::Bin('^', a, b) => self.power(a, b),
+            Expr::Fn(f, v) => self.func(*f, v, e),
+            Expr::Call(i, d, a) => {
+                let Value::Function(f) = self.s.value(*i) else { return self.undef() };
+                if **a == Expr::Var(0) && *d == 0 {
+                    return self.ops.extend_from_slice(&f.tape.ops);
+                }
+                let f = Op::Call(f.tape.clone(), *d);
+                self.one(a, f);
+            }
+            Expr::Cmd(ops::Op::If, _, v) if e.has_vars() || v.len() > 3 => {
+                for p in v.chunks(2) {
+                    if let [c, a] = p {
+                        self.test(c);
+                        self.num(a);
+                    } else {
+                        self.num(&p[0]);
+                    }
+                }
+                self.ops.push(Op::If((v.len() / 2).min(255) as u8, v.len() % 2 == 1));
+            }
+            Expr::Ref(i) if let Value::Function(f) = self.s.value(*i) => self.ops.extend_from_slice(&f.tape.ops),
+            _ if e.has_vars() => self.undef(),
+            _ => self.number(e.eval(self.s).number()),
+        }
+    }
+    fn power(&mut self, a: &Expr, b: &Expr) {
+        let from = self.ops.len();
+        if *a == Expr::E {
+            return self.one(b, Op::Exp);
+        }
+        self.num(b);
+        let Some((i, q)) = self.con(from) else {
+            // The base comes first.
+            self.ops.truncate(from);
+            return self.two(a, b, Op::Power);
+        };
+        self.ops.truncate(from);
+        if q.is_whole() && q.n.abs() <= 1000 {
+            let n = q.n.unsigned_abs() as u32;
+            if q.n < 0 {
+                self.ops.push(Op::num(1.0));
+                self.one(a, Op::Pow(n));
+                return self.step(from, Op::Div);
+            }
+            return self.one(a, Op::Pow(n));
+        }
+        if i.is_empty() {
+            return self.undef();
+        }
+        if q == Q::frac(1, 2) {
+            return self.one(a, Op::Root(2));
+        }
+        self.one(a, Op::Real(i, q));
+    }
+    fn func(&mut self, f: Func, v: &[Expr], e: &Expr) {
+        let from = self.ops.len();
+        let (Some(a), b) = (v.first(), v.get(1)) else { return self.undef() };
+        let op = match f {
+            Func::Sqrt => Op::Root(2),
+            Func::Cbrt => Op::Root(3),
+            Func::Sin => Op::Sin,
+            Func::Cos => Op::Cos,
+            Func::Tan => Op::Tan,
+            Func::Asin => Op::Asin,
+            Func::Acos => Op::Acos,
+            Func::Atan => Op::Atan,
+            Func::Sinh => Op::Sinh,
+            Func::Cosh => Op::Cosh,
+            Func::Tanh => Op::Tanh,
+            Func::Abs => Op::Abs,
+            Func::Floor => Op::Floor,
+            Func::Ceil => Op::Ceil,
+            Func::Round => Op::Round,
+            Func::Sign => Op::Sign,
+            Func::Ln => Op::Ln,
+            Func::Log => Op::Log10,
+            Func::Exp => Op::Exp,
+            Func::Min | Func::Max => {
+                let Some(b) = b else { return self.undef() };
+                return self.two(a, b, if f == Func::Min { Op::Min } else { Op::Max });
+            }
+            Func::Root => {
+                self.num(b.unwrap_or(&Expr::Num(2.0)));
+                let n = self.con(from).map(|c| c.1).filter(|q| q.is_whole() && (1..=100).contains(&q.n));
+                self.ops.truncate(from);
+                return match n {
+                    Some(n) if n.n == 1 => self.num(a),
+                    Some(n) => self.one(a, Op::Root(n.n as u32)),
+                    None => self.undef(),
+                };
+            }
+            // log(b, x) = ln x / ln b
+            Func::LogB => {
+                let Some(b) = b else { return self.undef() };
+                self.num(a);
+                let base = self.con(from);
+                self.ops.truncate(from);
+                if base.is_some_and(|b| b.1 == Q::int(10)) {
+                    return self.one(b, Op::Log10);
+                }
+                self.one(b, Op::Ln);
+                self.one(a, Op::Ln);
+                return self.step(from, Op::Div);
+            }
+            Func::Cot => {
+                self.one(a, Op::Cos);
+                self.one(a, Op::Sin);
+                return self.step(from, Op::Div);
+            }
+            Func::Sec | Func::Csc => {
+                self.ops.push(Op::num(1.0));
+                self.one(a, if f == Func::Sec { Op::Cos } else { Op::Sin });
+                return self.step(from, Op::Div);
+            }
+            // Coordinates of a point
+            Func::X | Func::Y | Func::Z => return if e.has_vars() { self.undef() } else { self.number(e.eval(self.s).number()) },
+        };
+        self.one(a, op);
+    }
+    fn test(&mut self, e: &Expr) {
+        // A condition that is always true or always false. Its numbers differ, so it is not mistaken
+        // for one that changes.
+        let fixed = |c: &mut Self, b: bool| c.ops.extend([Op::num(if b { 0.0 } else { 2.0 }), Op::num(1.0), Op::Less]);
+        match e {
+            Expr::Not(a) => {
+                self.test(a);
+                self.ops.push(Op::Not);
+            }
+            Expr::Bin(op @ ('∧' | '∨'), a, b) => {
+                self.test(a);
+                self.test(b);
+                self.ops.push(if *op == '∧' { Op::And } else { Op::Or });
+            }
+            Expr::Bin(op @ ('<' | '>' | '≤' | '≥' | '≡' | '≠'), a, b) if e.has_vars() => {
+                let (a, b) = if matches!(op, '>' | '≥') { (b, a) } else { (a, b) };
+                for e in [a, b] {
+                    let from = self.ops.len();
+                    self.num(e);
+                    // A point at x = 0.1 fulfils x ≤ 0.1, with the 0.1 of the machine.
+                    if let Some((i, q)) = self.con(from).filter(|c| c.1.known()) {
+                        self.ops[from] = Op::Con(I::at(i.simplest()), q);
+                    }
+                }
+                self.ops.push(match op {
+                    '<' | '>' => Op::Less,
+                    '≤' | '≥' => Op::LessEq,
+                    _ => Op::Equal,
+                });
+                if *op == '≠' {
+                    self.ops.push(Op::Not);
+                }
+            }
+            _ => match e.eval(self.s) {
+                Value::Bool(b) => fixed(self, b),
+                // Without a value of the condition there is none at all.
+                _ => {
+                    self.undef();
+                    self.ops.extend([Op::num(0.0), Op::Equal]);
+                }
+            },
+        }
+    }
+}

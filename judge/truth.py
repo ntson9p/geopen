@@ -1,0 +1,100 @@
+"""Formulas in Arb (ball arithmetic, 256 bits), which shares no code with the engine."""
+import ast
+from fractions import Fraction
+from flint import arb, arb_series, ctx
+ctx.prec = 256
+
+NAN = arb("nan")
+UNKNOWN = object()
+class Unsure(Exception): pass
+
+def less(a, b, eq=False):
+    if not (a.is_finite() and b.is_finite()): raise ValueError
+    if a < b: return True
+    if a > b: return False
+    if a.is_exact() and b.is_exact() or a is b: return eq
+    raise Unsure
+def whole(v, up):
+    """The whole number below or above, if it is known"""
+    n = v.floor() if not up else -((-v).floor())
+    if not n.is_exact(): raise Unsure
+    return n
+def sign(v):
+    return arb(1) if less(arb(0), v) else arb(-1) if less(v, arb(0)) else arb(0)
+def root(v, n):
+    if n % 2 and less(v, arb(0)): return -((-v).root(n))
+    return arb(0) if v == 0 else v.root(n) if less(arb(0), v) else NAN
+def rational(node):
+    """The value of an exponent such as -1, 1/3 or 2*3"""
+    if isinstance(node, ast.Constant): return Fraction(str(node.value))
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        v = rational(node.operand); return None if v is None else -v
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
+        a, b = rational(node.left), rational(node.right)
+        if a is None or b is None: return None
+        op = type(node.op)
+        return a + b if op is ast.Add else a - b if op is ast.Sub else a * b if op is ast.Mult else a / b if b else None
+def power(b, e):
+    """With an exponent that is not a whole number, or not a fixed one: only for b > 0, and 0^e = 0 for e > 0"""
+    return (e * b.log()).exp() if less(arb(0), b) else arb(0) if b == 0 and less(arb(0), e) else NAN
+def inverse(v): return NAN if v == 0 else 1 / v
+def same(v): return v / v if v == 0 or not v.is_finite() else arb(1)
+def positive(v, f, eq=False):
+    return f(v) if less(arb(0), v, eq) else NAN
+ENV = dict(arb=arb, inverse=inverse, same=same, NAN=NAN, less=less, power=power, root=root, sign=sign,
+    sin=arb.sin, cos=arb.cos, tan=arb.tan, exp=arb.exp, sinh=arb.sinh, cosh=arb.cosh, tanh=arb.tanh, atan=arb.atan, abs=abs,
+    ln=lambda v: positive(v, arb.log), log=lambda v: positive(v, lambda v: v.log() / arb(10).log()), sqrt=lambda v: positive(v, arb.sqrt, True),
+    asin=lambda v: v.asin() if less(abs(v), arb(1), True) else NAN, acos=lambda v: v.acos() if less(abs(v), arb(1), True) else NAN,
+    floor=lambda v: whole(v, False), ceil=lambda v: whole(v, True), cbrt=lambda v: root(v, 3),
+    round=lambda v: sign(v) * whole(abs(v) + arb(0.5), False),
+    min=lambda a, b: a if less(a, b, True) else b, max=lambda a, b: b if less(a, b, True) else a)
+
+class Rewrite(ast.NodeTransformer):
+    def visit_Constant(self, n): return ast.parse(f"arb('{n.value}')" if isinstance(n.value, float) else f"arb({n.value})", mode="eval").body
+    def visit_BinOp(self, n):
+        # The same twice: a ball minus itself would be a ball around 0.
+        if isinstance(n.op, ast.Sub) and ast.dump(n.left) == ast.dump(n.right): return ast.BinOp(self.visit(n.left), ast.Mult(), ast.parse("arb(0)", mode="eval").body)
+        if isinstance(n.op, ast.Div) and ast.dump(n.left) == ast.dump(n.right) and "'x'" in ast.dump(n.left): return ast.Call(ast.Name("same", ast.Load()), [self.visit(n.left)], [])
+        if isinstance(n.op, ast.Pow):
+            q, a = rational(n.right), self.visit(n.left)
+            if q is not None and q.denominator == 1:
+                p = ast.BinOp(a, ast.Pow(), ast.Constant(abs(int(q))))
+                return p if q >= 0 else ast.Call(ast.Name("inverse", ast.Load()), [p], [])
+            if q == Fraction(1, 2): return ast.Call(ast.Name("sqrt", ast.Load()), [a], [])
+            return ast.Call(ast.Name("power", ast.Load()), [a, self.visit(n.right)], [])
+        return self.generic_visit(n)
+    def visit_Compare(self, n):
+        out = []
+        v = [self.visit(e) for e in [n.left] + n.comparators]
+        for a, op, b in zip(v, n.ops, v[1:]):
+            if isinstance(op, (ast.Gt, ast.GtE)): a, b = b, a
+            out.append(ast.Call(ast.Name("less", ast.Load()), [a, b, ast.Constant(isinstance(op, (ast.LtE, ast.GtE)))], []))
+        return ast.BoolOp(ast.And(), out) if len(out) > 1 else out[0]
+    def visit_Call(self, n):
+        a = [self.visit(e) for e in n.args]
+        if n.func.id != "If": return ast.Call(n.func, a, [])
+        out = a.pop() if len(a) % 2 else ast.Name("NAN", ast.Load())
+        while a:
+            v, c = a.pop(), a.pop()
+            out = ast.IfExp(c, v, out)
+        return out
+
+def ev(src):
+    """A function of an arb that gives an arb, None where there is no value, or UNKNOWN"""
+    tree = ast.fix_missing_locations(Rewrite().visit(ast.parse(src.replace("^", "**"), mode="eval")))
+    code = compile(tree, src, "eval")
+    def f(x):
+        try: y = eval(code, ENV, {"x": x})
+        except (ZeroDivisionError, ValueError, OverflowError): return None
+        except Unsure: return UNKNOWN
+        if not y.is_finite(): return None
+        return y if y.rad() < 1e-9 * (1 + abs(float(y))) else UNKNOWN
+    return f
+
+def ex(src):
+    """The same with numbers of the machine"""
+    f = ev(src)
+    def g(x):
+        y = f(arb(x))
+        return None if y is None or y is UNKNOWN else float(y)
+    return g

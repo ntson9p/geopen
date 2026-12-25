@@ -59,9 +59,12 @@ pub struct Side {
     /// Constant beside the point
     pub flat: bool,
     /// Sign of the function right beside the point, and up to which distance (beyond which |x|,
-    /// far out) that is proven. 0 if unknown
+    /// far out) that, or that it is undefined, is proven. 0 if unknown
     pub sign: i32,
     pub reach: f64,
+    /// Surely defined and continuous up to that distance, and all values there
+    pub whole: bool,
+    pub all: I,
     /// `y = m x + b` far out: slope and height of the asymptote
     pub slant: Option<(I, I)>,
 }
@@ -348,6 +351,8 @@ struct Walk {
     /// What stands for x in the function that is just being called
     inner: Option<Vec<Op>>,
     sure: bool,
+    /// Could there be steps between the point and the bound?
+    rough: bool,
     last: bool,
 }
 
@@ -782,10 +787,13 @@ impl Walk {
         }
         let f = |x: I| unary(op, &Jet::x(x, 1)).c[0];
         if v.far() {
+            self.rough = true;
             return self.add(v, &Near::any(0, I::new(-1.0, 1.0)));
         }
         if !v.is_zero() && v.lo == 0 && !v.fixed() {
-            return Ok(Near::any(0, f(v.values(self.eps))));
+            let r = f(v.values(self.eps));
+            self.rough |= r.lo < r.hi;
+            return Ok(Near::any(0, r));
         }
         let w = self.lead(v.rest(self.eps))?;
         let mut v0 = v.at(0);
@@ -1050,13 +1058,17 @@ fn power(eps: f64, k: i32) -> I {
 
 /// Looks at a formula from a place.
 pub fn look(t: &Tape, at: Place) -> Side {
-    let nothing = Side { lim: Lim::Unknown, sure: false, rise: 0, flat: false, sign: 0, reach: 0.0, slant: None };
+    let size = if let Place::On(p) | Place::Beside(p, _) = at { 0.125 * (1.0 + p.i.mag()) } else { 0.5 };
+    look_in(t, at, size, f64::INFINITY)
+}
+
+/// The same, but not further away than `size` (or, far out, not closer than 1 / `size`). If there
+/// is a limit, all values up to the distance `reach` differ by `tol` at most, if that is possible.
+pub fn look_in(t: &Tape, at: Place, size: f64, tol: f64) -> Side {
+    let nothing = Side { lim: Lim::Unknown, sure: false, rise: 0, flat: false, sign: 0, reach: 0.0, whole: false, all: ALL, slant: None };
     let guess = || guess(t, at).unwrap_or(nothing);
     let mut m = 1;
-    let (size, far) = match at {
-        Place::On(p) | Place::Beside(p, _) => (0.125 * (1.0 + p.i.mag()), false),
-        Place::Far(_) => (0.5, true),
-    };
+    let far = matches!(at, Place::Far(_));
     let mut k = 0;
     while k <= LAST && m <= 12 {
         // Distance, or 1/x far out
@@ -1075,9 +1087,11 @@ pub fn look(t: &Tape, at: Place) -> Side {
                 (Near { q: Some(q), ..Near::series(-m, vec![I::at(f64::from(dir))], i32::MAX) }, None)
             }
         };
-        let mut w = Walk { eps, m, p, pin: None, inner: None, sure: true, last: k == LAST };
+        let mut w = Walk { eps, m, p, pin: None, inner: None, sure: true, rough: false, last: k == LAST };
         let r = w.run(t, &x).and_then(|r| if r.lo < 0 && r.fixed() { w.lead(r) } else { Ok(r) });
         let sure = w.sure;
+        // The bound that was used, rounded to the safe side
+        let reach = if far { eps.powi(-m) * (1.0 + 1e-12) } else { eps.powi(m) * (1.0 - 1e-12) };
         let r = match r {
             Err(Fail::Closer) => {
                 k += 1;
@@ -1087,14 +1101,13 @@ pub fn look(t: &Tape, at: Place) -> Side {
                 m *= q.max(2);
                 continue;
             }
-            Err(Fail::Undefined) => return Side { lim: Lim::Undefined, sure, ..nothing },
+            Err(Fail::Undefined) => return Side { lim: Lim::Undefined, sure, reach: if sure && !w.rough { reach } else { 0.0 }, ..nothing },
             Err(Fail::Unknown) => return guess(),
             Ok(r) => r,
         };
-        // The bound that was used, rounded to the safe side
-        let reach = if far { eps.powi(-m) * (1.0 + 1e-12) } else { eps.powi(m) * (1.0 - 1e-12) };
         let sign = if r.least > 0.0 && let Lim::Pole(s) = r.lim { s } else { r.range(eps).sign() };
-        let side = Side { sure, sign, reach, ..nothing };
+        let all = if r.u.is_none() && !w.rough { r.values(eps) } else { ALL };
+        let side = Side { sure, sign, reach, whole: !w.rough, all, ..nothing };
         if r.u.is_some() {
             let lim = w.limit(&r);
             if lim == Lim::Unknown || r.c.first().is_some_and(|c| c.has(0.0)) {
@@ -1126,6 +1139,10 @@ pub fn look(t: &Tape, at: Place) -> Side {
                 l => Side { lim: l, ..side },
             };
         }
+        if all.width() > tol && k < LAST && !matches!(at, Place::On(_)) {
+            k += 1;
+            continue;
+        }
         let v = r.at(0);
         if !fine(v) {
             return guess();
@@ -1142,10 +1159,10 @@ pub fn look(t: &Tape, at: Place) -> Side {
 fn guess(t: &Tape, at: Place) -> Option<Side> {
     let x: Vec<f64> = match at {
         Place::On(_) => return None,
-        Place::Beside(p, dir) => (8..26).map(|k| (if dir > 0 { p.i.hi } else { p.i.lo }) + f64::from(dir) * 0.5f64.powi(k) * (1.0 + p.i.mag())).collect(),
+        Place::Beside(p, dir) => (8..34).map(|k| (if dir > 0 { p.i.hi } else { p.i.lo }) + f64::from(dir) * 0.5f64.powi(k) * (1.0 + p.i.mag())).collect(),
         Place::Far(dir) => (8..68).map(|k| f64::from(dir) * 2f64.powf(0.5 * f64::from(k))).collect(),
     };
-    let side = |lim| Side { lim, sure: false, rise: 0, flat: false, sign: 0, reach: 0.0, slant: None };
+    let side = |lim| Side { lim, sure: false, rise: 0, flat: false, sign: 0, reach: 0.0, whole: false, all: ALL, slant: None };
     let y: Vec<f64> = x.iter().map(|&x| t.val(x)).collect();
     if y.iter().all(|y| y.is_nan()) {
         return Some(side(Lim::Undefined));

@@ -1,0 +1,801 @@
+//! Graphs of functions that are proven, not guessed: a piece is only drawn as a line when the
+//! second derivative shows that the line is nowhere further than a quarter of a pixel from the graph.
+//!
+//! Places where a graph can be torn (poles, jumps, missing points, ends of the domain) are looked
+//! for first. What the graph does beside them comes from [`crate::limits`].
+
+use crate::formula::{Jet, Tape};
+use crate::interval::*;
+use crate::limits::*;
+use crate::rational::Q;
+
+/// How far a line may be from the graph, in pixels
+pub const TOL: f64 = 0.25;
+/// Beyond this many steps of the formula the rest is drawn from samples, and marked as unsure.
+const ENOUGH: usize = 160_000;
+
+/// Places within this part of a pixel are drawn as one.
+const NARROW: f64 = 0.01;
+
+/// The part of the plane that is drawn
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    pub x0: f64,
+    pub x1: f64,
+    pub y0: f64,
+    pub y1: f64,
+    /// Pixels per unit
+    pub sx: f64,
+    pub sy: f64,
+}
+
+/// A column that the graph fills
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Band {
+    pub x0: f64,
+    pub x1: f64,
+    pub y0: f64,
+    pub y1: f64,
+    /// Proven, or drawn from samples?
+    pub sure: bool,
+}
+
+/// An end of the graph, or a missing point
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mark {
+    pub x: f64,
+    pub y: f64,
+    /// The point does not belong to the graph.
+    pub open: bool,
+    pub sure: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Plot {
+    /// Lines in units of the figure
+    pub runs: Vec<Vec<(f64, f64)>>,
+    pub bands: Vec<Band>,
+    pub marks: Vec<Mark>,
+    /// Columns where the numbers of the machine are too coarse for the zoom
+    pub coarse: usize,
+    pub evals: usize,
+}
+
+/// A place where the graph is or could be torn
+#[derive(Clone, Copy, Debug)]
+pub struct Special {
+    pub p: Point,
+    /// The value at the place itself
+    pub here: Side,
+    /// Left and right of it
+    pub sides: [Side; 2],
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Tears {
+    /// From left to right
+    pub list: Vec<Special>,
+    /// Parts of the axis with more places than could be looked at
+    pub crowds: Vec<I>,
+    pub evals: usize,
+}
+
+impl Special {
+    fn new(t: &Tape, p: Point, size: f64) -> Special {
+        let side = |dir| look_in(t, Place::Beside(p, dir), size, f64::INFINITY);
+        Special { p, here: look(t, Place::On(p)), sides: [side(-1), side(1)] }
+    }
+    /// Is the graph continuous there, as far as known?
+    pub fn joined(&self) -> bool {
+        let Lim::At(v) = self.here.lim else { return false };
+        self.sides.iter().all(|s| matches!(s.lim, Lim::At(l) if !l.and(v).is_empty()))
+    }
+    pub fn x(&self) -> f64 {
+        let i = self.p.i;
+        if self.p.q.known() || i.width() > 1e-13 * i.mag() { i.mid() } else { i.simplest() }
+    }
+    /// A place that is too narrow for the numbers of the machine, like the top of a wave in
+    /// `floor(sin(x))`: what is there is not known, only what they suggest.
+    fn guess(t: &Tape, i: I) -> Special {
+        let side = |x: f64, y: f64| {
+            let lim = if y.is_finite() { Lim::At(I::at(y)) } else { Lim::Undefined };
+            let on = i.has(x);
+            Side { lim, sure: false, rise: 0, flat: false, sign: 0, reach: if on { 0.0 } else { f64::MIN_POSITIVE }, whole: !on, all: I::at(y), slant: None }
+        };
+        let at = |x: f64| side(x, t.val(x));
+        let sides = [at(i.lo.next_down()), at(i.hi.next_up())];
+        // The place itself is where the values are different from those around it.
+        let x: Vec<f64> = (0..=256).map(|k| i.lo + i.width() * f64::from(k) / 256.0).collect();
+        let other: Vec<f64> = x.into_iter().filter(|&x| sides.iter().all(|s| s.lim != at(x).lim)).collect();
+        let mid = match other[..] {
+            [] => i.mid(),
+            [a, ..] => a + (other[other.len() - 1] - a) * 0.5,
+        };
+        let here = other.iter().copied().min_by(|a, b| (a - mid).abs().total_cmp(&(b - mid).abs())).unwrap_or(mid);
+        // Around it, so that its middle is the place
+        let w = (here - i.lo).max(i.hi - here);
+        let p = if other.is_empty() { i } else { I::new(here - w, here + w) };
+        Special { p: Point { i: p, q: Q::NONE }, here: at(here), sides }
+    }
+}
+
+/// Finds all places between `a` and `b` where the function has gaps, jumps, or an end. Places
+/// closer together than `px` can end up in `crowds`.
+pub fn tears(t: &Tape, a: f64, b: f64, px: f64) -> Tears {
+    let mut r = Tears::default();
+    if !t.torn || a >= b {
+        return r;
+    }
+    let torn = |l: f64, r: f64| {
+        let j = t.jet(I::new(l, r), 1);
+        !j.is_none() && !(j.def && j.cont)
+    };
+    // Groups of neighbouring cells, one pixel wide each, that could be torn
+    let mut groups: Vec<I> = vec![];
+    let join = |list: &mut Vec<I>, l: f64, r: f64| match list.last_mut() {
+        Some(g) if g.hi >= l => g.hi = r,
+        _ => list.push(I::new(l, r)),
+    };
+    let mut todo = vec![(a, b)];
+    while let Some((l, r0)) = todo.pop() {
+        r.evals += 1;
+        if !torn(l, r0) {
+            continue;
+        }
+        let m = l + (r0 - l) * 0.5;
+        if r0 - l <= px || m <= l || m >= r0 {
+            join(&mut groups, l, r0);
+        } else {
+            todo.push((m, r0));
+            todo.push((l, m));
+        }
+    }
+    let mut left = 6000usize;
+    // Those that stand alone first: they matter most if there are too many.
+    let gap = |i: usize| {
+        let next = |k: Option<usize>| k.and_then(|k| groups.get(k)).map_or(f64::INFINITY, |g| (g.lo - groups[i].hi).abs().min((groups[i].lo - g.hi).abs()));
+        next(i.checked_sub(1)).min(next(Some(i + 1)))
+    };
+    let mut order: Vec<usize> = (0..groups.len()).collect();
+    order.sort_by(|&i, &k| gap(k).total_cmp(&gap(i)));
+    for (i, g) in order.iter().map(|&k| groups[k]).enumerate() {
+        if i >= 200 || left == 0 {
+            r.crowds.push(g);
+            continue;
+        }
+        let mut budget = left.min(if groups.len() > 20 { 300 } else { 1500 });
+        let (old, before) = (r.list.len(), budget);
+        let mut crowds = vec![];
+        refine(t, g, px.max(g.width()) * 2.0, &mut budget, &mut r.list, &mut crowds);
+        left -= before - budget;
+        r.evals += before - budget;
+        if crowds.is_empty() {
+            continue;
+        }
+        let found = &mut r.list[old..];
+        let hull = found.iter().map(|s| s.p.i).chain(crowds.iter().copied()).fold(NONE, I::or);
+        if hull.width() <= NARROW * px {
+            // One place, as far as the numbers of the machine can tell
+            if let [one] = found
+                && one.p.q.known()
+            {
+                one.here.sure = false;
+            } else {
+                r.list.truncate(old);
+                r.list.push(Special::guess(t, hull));
+            }
+        } else if found.len() > 8 {
+            // What was found in a crowd helps nobody.
+            r.list.truncate(old);
+            r.crowds.push(g);
+        } else {
+            r.crowds.append(&mut crowds);
+        }
+    }
+    r.crowds.sort_by(|p, q| p.lo.total_cmp(&q.lo));
+    let crowds = std::mem::take(&mut r.crowds);
+    crowds.iter().for_each(|c| join(&mut r.crowds, c.lo, c.hi));
+    r.list.sort_by(|p, q| p.p.i.lo.total_cmp(&q.p.i.lo));
+    // The same place from two neighbouring cells, or found twice because of rounding
+    let mut list: Vec<Special> = vec![];
+    for s in std::mem::take(&mut r.list) {
+        match list.last_mut() {
+            Some(p) if s.p.i.lo <= p.p.i.hi.next_up() && (p.p.q.known() || s.p.q.known()) => {
+                if s.p.q.known() {
+                    *p = s;
+                }
+            }
+            Some(p) if s.p.i.hi - p.p.i.lo <= 64.0 * f64::EPSILON * s.p.i.mag() && !(p.p.q.known() && s.p.q.known()) => {
+                let q = if p.p.q.known() { p.p.q } else { s.p.q };
+                let i = p.p.i.or(s.p.i);
+                *p = Special::new(t, if q.known() { Point::frac(q) } else { Point { i, q } }, px);
+                p.p.i = i;
+            }
+            _ => list.push(s),
+        }
+    }
+    r.list = list;
+    r
+}
+
+fn refine(t: &Tape, g: I, size: f64, budget: &mut usize, list: &mut Vec<Special>, crowds: &mut Vec<I>) {
+    let mut todo = vec![g];
+    let (old, px) = (list.len(), size / 2.0);
+    let mut seen: Option<Special> = None;
+    while let Some(g) = todo.pop() {
+        if list.len() - old > 4 && list[list.len() - 1].p.i.hi - list[old].p.i.lo < NARROW * px {
+            // Dust: this would go on for every number of the machine.
+            crowds.push(g);
+            crowds.append(&mut todo);
+            return;
+        }
+        // Is it a simple fraction, and is that the only place around?
+        let q = Q::within(g);
+        if q.known() && t.exact(q).1 {
+            let mut s = match seen {
+                Some(s) if s.p.q == q => s,
+                _ => {
+                    *budget = budget.saturating_sub(40);
+                    Special::new(t, Point::frac(q), size)
+                }
+            };
+            seen = Some(s);
+            let p = s.p.i;
+            let covers = |s: &Side, d: f64| d <= 0.0 || (s.whole || s.lim == Lim::Undefined && s.sure) && s.reach >= d;
+            // An undefined side can also be proven piece by piece.
+            let far = |s: &Side, l: f64, r: f64| s.lim == Lim::Undefined && s.sure && (l >= r || t.jet(I::new(l, r), 1).is_none());
+            let [l, r] = &s.sides;
+            let fine = (covers(l, p.hi - g.lo) || far(l, g.lo, (p.lo - l.reach).next_up().min(p.lo.next_down())))
+                && (covers(r, g.hi - p.lo) || far(r, (p.hi + r.reach).next_down().max(p.hi.next_up()), g.hi));
+            let tiny = g.width() <= 1e-6 * px;
+            if fine || tiny || g.width() <= 16.0 * f64::EPSILON * g.mag() {
+                s.here.sure &= fine || !tiny;
+                list.push(s);
+                continue;
+            }
+        }
+        if g.width() <= 8.0 * f64::EPSILON * g.mag() || g.width() < 1e-300 {
+            // As narrow as numbers get. Perhaps one of them is the place itself.
+            let mut v = g.lo;
+            let mut p = Point { i: g, q: Q::NONE };
+            while v <= g.hi {
+                if let Some(q) = [Q::decimal(v), Q::exact(v)].into_iter().find(|q| q.known() && t.exact(*q).1) {
+                    p = Point::frac(q);
+                    break;
+                }
+                v = v.next_up();
+            }
+            *budget = budget.saturating_sub(40);
+            list.push(Special::new(t, p, size));
+            continue;
+        }
+        if *budget < 4 {
+            *budget = 0;
+            crowds.push(g);
+            continue;
+        }
+        *budget -= 4;
+        let at = |i: usize| if i == 4 { g.hi } else { g.lo + g.width() * i as f64 / 4.0 };
+        let mut parts: Vec<I> = vec![];
+        for i in 0..4 {
+            let (l, r) = (at(i), at(i + 1));
+            let j = t.jet(I::new(l, r), 1);
+            if j.is_none() || j.def && j.cont {
+                continue;
+            }
+            match parts.last_mut() {
+                Some(p) if p.hi >= l && i != 2 => p.hi = r,
+                // Two halves instead of the whole again
+                Some(p) if p.hi >= l && p.lo > g.lo => p.hi = r,
+                _ => parts.push(I::new(l, r)),
+            }
+        }
+        todo.extend(parts.into_iter().rev());
+    }
+}
+
+struct Job<'a> {
+    t: &'a Tape,
+    v: Frame,
+    out: Plot,
+    run: Vec<(f64, f64)>,
+    last: Option<(f64, f64)>,
+    budget: usize,
+    doubts: f64,
+    cell: bool,
+    /// Places around the part that is being drawn where a quotient can be 0/0
+    holes: Vec<I>,
+}
+
+pub fn plot(t: &Tape, v: &Frame) -> Plot {
+    let mut j = Job { t, v: *v, out: Plot::default(), run: vec![], last: None, budget: 0, doubts: 0.0, cell: false, holes: vec![] };
+    if !(v.x1 > v.x0 && v.y1 > v.y0 && v.sx > 0.0 && v.sy > 0.0) || ![v.x0, v.x1, v.y0, v.y1, v.sx, v.sy].iter().all(|v| v.is_finite()) {
+        return j.out;
+    }
+    let px = 1.0 / v.sx;
+    let tears = tears(t, v.x0, v.x1, px);
+    j.out.evals += tears.evals;
+    // Everything that interrupts the axis, from left to right
+    enum Stop<'a> {
+        At(&'a Special),
+        Crowd(I),
+    }
+    let mut stops: Vec<(I, Stop)> = tears.list.iter().map(|s| (s.p.i, Stop::At(s))).chain(tears.crowds.iter().map(|c| (*c, Stop::Crowd(*c)))).collect();
+    stops.sort_by(|p, q| p.0.lo.total_cmp(&q.0.lo));
+    j.holes = tears.list.iter().map(|s| s.p.i).collect();
+    let mut a = v.x0;
+    for (i, stop) in &stops {
+        let before = i.lo.next_down();
+        match stop {
+            Stop::Crowd(c) => {
+                j.part(a, c.lo.max(a));
+                if c.width() * v.sx > 0.01 {
+                    j.cells(c.lo.max(a), c.hi);
+                }
+                a = c.hi;
+            }
+            Stop::At(s) => {
+                let mut end = before;
+                let near = j.beside(s, 0, a);
+                if let Some((d, _)) = near {
+                    end = (i.lo - d).min(before).max(a);
+                }
+                if end >= a {
+                    j.part(a, end);
+                }
+                if let Some((_, y)) = near {
+                    j.to(end.max(v.x0), (s.x(), y));
+                } else if let Some(y) = j.pole(s, 0, before) {
+                    j.to(before.max(v.x0), (s.x(), y));
+                }
+                a = i.hi.next_up();
+                if let Some((d, y)) = j.beside(s, 1, v.x1) {
+                    let b = (i.hi + d).max(i.hi.next_up()).min(v.x1);
+                    j.from((s.x(), y), b);
+                    a = b;
+                } else {
+                    j.cut();
+                    if let Some(y) = j.pole(s, 1, a) {
+                        j.run = vec![(s.x(), y), (a, t.val(a))];
+                    }
+                }
+            }
+        }
+    }
+    j.part(a, v.x1);
+    j.cut();
+    j.out.marks = marks(t, v, &tears);
+    let (h, runs) = (v.y1 - v.y0, std::mem::take(&mut j.out.runs));
+    j.out.runs = runs.iter().flat_map(|r| clip(r, v.y0 - h, v.y1 + h)).collect();
+    j.out
+}
+
+/// The parts of a line between two heights. What is far outside would only be large numbers.
+fn clip(r: &[(f64, f64)], lo: f64, hi: f64) -> Vec<Vec<(f64, f64)>> {
+    let mut out: Vec<Vec<(f64, f64)>> = vec![];
+    let mut open = false;
+    for w in r.windows(2) {
+        let (p, q) = (w[0], w[1]);
+        if p.1.min(q.1) > hi || p.1.max(q.1) < lo {
+            open = false;
+            continue;
+        }
+        let at = |y: f64| (p.0 + (q.0 - p.0) * ((y - p.1) / (q.1 - p.1)), y);
+        let cut = |s: (f64, f64)| if s.1 > hi { at(hi) } else if s.1 < lo { at(lo) } else { s };
+        let (a, b) = (cut(p), cut(q));
+        if !open {
+            out.push(vec![a]);
+        }
+        if let Some(r) = out.last_mut() {
+            r.push(b);
+        }
+        open = b == q;
+    }
+    out
+}
+
+/// Circles where the graph ends without the point itself, dots where the point belongs to it
+fn marks(t: &Tape, v: &Frame, tears: &Tears) -> Vec<Mark> {
+    let mut out = vec![];
+    // Where nothing happens, nothing is marked.
+    let list: Vec<&Special> = tears.list.iter().filter(|s| !s.joined()).collect();
+    let x: Vec<f64> = list.iter().map(|s| s.x()).collect();
+    let near = |a: I, b: I| !a.and(b).is_empty() || (a.mid() - b.mid()).abs() * v.sy < 0.5;
+    for (i, s) in list.into_iter().enumerate() {
+        // Where they are too dense, marks would only hide the graph.
+        let close = |j: usize| x.get(j).is_some_and(|q| (q - x[i]).abs() * v.sx < 12.0);
+        if close(i + 1) && (i > 0 && close(i - 1) || close(i + 2)) || i > 1 && close(i - 1) && close(i - 2) {
+            continue;
+        }
+        if tears.crowds.iter().any(|c| c.width() * v.sx > 0.01 && (c.mid() - x[i]).abs() < c.width() * 0.5 + 12.0 / v.sx) {
+            continue;
+        }
+        let here = if let Lim::At(y) = s.here.lim { Some(y) } else { None };
+        let sure = s.here.sure && s.sides.iter().all(|s| s.sure);
+        let mut mark = |y: I, open: bool| {
+            let y = y.mid();
+            if out.iter().all(|m: &Mark| m.x != x[i] || m.open != open || (m.y - y).abs() * v.sy >= 0.5) {
+                out.push(Mark { x: x[i], y, open, sure });
+            }
+        };
+        let limits = s.sides.map(|s| if let Lim::At(y) = s.lim { Some(y) } else { None });
+        if s.here.lim == Lim::Unknown {
+            // Whether the point belongs to the graph is not known.
+            continue;
+        }
+        let open = limits.map(|l| l.filter(|l| here.is_none_or(|h| !near(*l, h))));
+        open.iter().flatten().for_each(|l| mark(*l, true));
+        if let Some(y) = here {
+            let joined = limits.map(|l| l.is_some_and(|l| near(l, y)));
+            let alone = s.sides.iter().all(|s| s.lim == Lim::Undefined);
+            let end = s.sides.iter().any(|s| s.lim == Lim::Undefined) && t.ends_at(s.p.i);
+            let torn = s.sides.iter().zip(joined).any(|(s, j)| !j && matches!(s.lim, Lim::At(_) | Lim::Pole(_)));
+            if alone || end || torn {
+                mark(y, false);
+            }
+        }
+    }
+    out.retain(|m| m.y >= v.y0 - 8.0 / v.sy && m.y <= v.y1 + 8.0 / v.sy);
+    out
+}
+
+impl Job<'_> {
+    fn cut(&mut self) {
+        if self.run.len() > 1 {
+            let r = std::mem::take(&mut self.run);
+            self.out.runs.push(r);
+        } else {
+            self.run.clear();
+        }
+        self.last = None;
+    }
+    /// How far from a special place all values are the limit, as far as anybody can see
+    fn beside(&self, s: &Special, k: usize, bound: f64) -> Option<(f64, f64)> {
+        let tol = TOL / self.v.sy;
+        let side = &s.sides[k];
+        let Lim::At(y) = side.lim else { return None };
+        if y.lo > self.v.y1 + 2.0 * tol || y.hi < self.v.y0 - 2.0 * tol {
+            return None;
+        }
+        let space = if k == 0 { s.p.i.lo - bound } else { bound - s.p.i.hi };
+        let mut near = *side;
+        if !(near.whole && near.all.width() <= tol && near.reach >= 0.0) {
+            near = look_in(self.t, Place::Beside(s.p, 2 * k as i32 - 1), 1.0 / self.v.sx, tol);
+        }
+        if near.whole && near.all.width() <= tol && near.reach > 0.0 {
+            Some((near.reach.min(space.max(0.0)), y.mid()))
+        } else {
+            // It has a limit, but how fast it gets there is not known.
+            Some((0.0, y.mid()))
+        }
+    }
+    /// Beside a pole the graph passes all heights, also those between the last number of the machine
+    /// and the pole. The height that it leaves the picture at, if it is still inside there
+    fn pole(&self, s: &Special, k: usize, x: f64) -> Option<f64> {
+        let Lim::Pole(dir) = s.sides[k].lim else { return None };
+        let y = self.t.val(x);
+        let end = if dir > 0 { self.v.y1 + 1.0 / self.v.sy } else { self.v.y0 - 1.0 / self.v.sy };
+        (s.sides[k].whole && y.is_finite() && (end - y) * f64::from(dir) > 0.0).then_some(end)
+    }
+    /// The line to a limit at the end of a part
+    fn to(&mut self, a: f64, p: (f64, f64)) {
+        if self.run.is_empty() {
+            let y = self.t.val(a);
+            if y.is_finite() && a < p.0 && (y - p.1).abs() * self.v.sy < 1.0 {
+                self.run.push((a, y));
+            }
+        }
+        self.run.push(p);
+        self.last = None;
+    }
+    /// The line from a limit at the start of a part
+    fn from(&mut self, p: (f64, f64), b: f64) {
+        if self.run.last().is_none_or(|q| q.0 != p.0 || (q.1 - p.1).abs() * self.v.sy > 0.5) {
+            self.cut();
+            self.run.push(p);
+        }
+        let y = self.t.val(b);
+        if b > p.0 && y.is_finite() && (y - p.1).abs() * self.v.sy < 1.0 {
+            self.run.push((b, y));
+            self.last = Some((b, y));
+        } else {
+            self.last = Some((b, p.1));
+        }
+    }
+    /// Draws between two special places.
+    fn part(&mut self, a: f64, b: f64) {
+        if a < b {
+            self.cells(a, b);
+        }
+    }
+    fn cells(&mut self, a: f64, b: f64) {
+        let n = (32.0 * (b - a) / (self.v.x1 - self.v.x0)).ceil().clamp(1.0, 32.0) as usize;
+        let at = |i: usize| if i == n { b } else { a + (b - a) * i as f64 / n as f64 };
+        (0..n).for_each(|i| self.go(at(i), at(i + 1)));
+    }
+    /// The point of the graph at `x`
+    fn point(&mut self, x: f64) -> (f64, f64) {
+        if let Some(p) = self.last
+            && p.0 == x
+        {
+            return p;
+        }
+        self.out.evals += 1;
+        let p = (x, self.t.jet(I::at(x), 1).c[0].mid());
+        self.last = Some(p);
+        p
+    }
+    fn line(&mut self, a: f64, b: f64) {
+        let (p, q) = (self.point(a), self.point(b));
+        // Points right beside a limit are joined with it.
+        if self.run.last().is_none_or(|r| (p.0 - r.0).abs() * self.v.sx > 1e-3 || (p.1 - r.1).abs() * self.v.sy > 0.5) {
+            self.cut();
+            self.run.push(p);
+        }
+        self.last = Some(q);
+        self.run.push(q);
+    }
+    /// Is the piece settled?
+    fn try_piece(&mut self, a: f64, b: f64) -> bool {
+        let x = I::new(a, b);
+        self.out.evals += 1;
+        let j = self.t.jet(x, 3);
+        if self.settle(a, b, &j) {
+            return true;
+        }
+        let k = self.holes.partition_point(|p| p.hi < a);
+        let near = [k.checked_sub(1), Some(k)].into_iter().flatten().filter_map(|k| self.holes.get(k)).copied();
+        let near = near.min_by(|p, q| (p.mid() - x.mid()).abs().total_cmp(&(q.mid() - x.mid()).abs()));
+        if let Some(p) = near
+            && (p.mid() - x.mid()).abs() < 64.0 * (b - a)
+        {
+            self.out.evals += 3;
+            let j = self.t.near(x, p, 6);
+            return self.settle(a, b, &j);
+        }
+        false
+    }
+    fn settle(&mut self, a: f64, b: f64, j: &Jet) -> bool {
+        let y = j.c[0];
+        let (sx, sy) = (self.v.sx, self.v.sy);
+        let m = TOL / sy;
+        if y.is_empty() || y.lo > self.v.y1 + m || y.hi < self.v.y0 - m {
+            self.cut();
+            return true;
+        }
+        let h = b - a;
+        let px = h * sx;
+        if j.def && j.cont && y.is_finite() {
+            let s = j.c[1].mig() * sy / sx;
+            let e = j.c[2].mag() * h * h * 0.25 * sy / (1.0 + s * s).sqrt();
+            // In half a pixel, a rising or falling graph cannot be anywhere else either.
+            if e <= TOL || px <= 0.5 && s > 0.0 {
+                self.line(a, b);
+                return true;
+            }
+            if px <= 0.5 && y.width() * sy > 2.0 && self.dense(a, b, y) {
+                return true;
+            }
+        }
+        if px <= TOL && y.width() * sy <= TOL {
+            // All of it fits in a quarter of a pixel. Is there anything?
+            self.out.evals += 3;
+            let there = |x: f64| !self.t.range(I::at(x)).is_empty();
+            if !(j.def || there(a) || there(b) || there(a + h * 0.5)) {
+                self.cut();
+                return true;
+            }
+            if self.run.last().is_some_and(|q| (q.0 - a).abs() * sx > 0.01 || (q.1 - y.mid()).abs() * sy > 1.0) {
+                self.cut();
+            }
+            self.run.push((a, y.mid()));
+            self.run.push((b, y.mid()));
+            self.last = Some((b, y.mid()));
+            return true;
+        }
+        false
+    }
+    /// A column that the graph crosses many times: it fills everything from the lowest to the
+    /// highest value, because it has no gaps there.
+    fn dense(&mut self, a: f64, b: f64, y: I) -> bool {
+        let c = |v: f64| v.clamp(self.v.y0, self.v.y1);
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for i in 0..96 {
+            let v = self.t.val(sample(a, b, i));
+            (lo, hi) = (lo.min(v), hi.max(v));
+            if (c(y.lo) - c(lo)).abs() * self.v.sy < 0.5 && (c(y.hi) - c(hi)).abs() * self.v.sy < 0.5 {
+                self.out.evals += i / 4;
+                let m = a + (b - a) * 0.5;
+                if self.run.last().is_some_and(|q| (q.0 - a).abs() * self.v.sx > 0.5) {
+                    self.cut();
+                }
+                self.run.push((m, lo));
+                self.run.push((m, hi));
+                self.last = None;
+                return true;
+            }
+        }
+        self.out.evals += 24;
+        false
+    }
+    fn go(&mut self, a: f64, b: f64) {
+        if self.cell {
+            if self.budget == 0 || self.doubts > 0.01 {
+                self.doubts = 99.0;
+                return;
+            }
+            self.budget -= 1;
+        }
+        if self.try_piece(a, b) {
+            return;
+        }
+        let px = (b - a) * self.v.sx;
+        let m = a + (b - a) * 0.5;
+        if self.cell && px <= 1e-4 || m <= a || m >= b {
+            self.doubts += px;
+            self.cut();
+            return;
+        }
+        if !self.cell && px <= 0.5 {
+            // Enough is enough: what is left is drawn from samples and marked as unsure.
+            if self.out.evals * self.t.cost > ENOUGH {
+                self.cut();
+                return self.band(a, b);
+            }
+            // Are the numbers of the machine fine enough for this zoom?
+            let y = self.t.range(I::at(m));
+            if y.is_finite() && y.width() * self.v.sy > TOL && y.lo < self.v.y1 && y.hi > self.v.y0 {
+                self.out.coarse += 1;
+                self.cut();
+                self.out.bands.push(Band { x0: a, x1: b, y0: y.lo.max(self.v.y0), y1: y.hi.min(self.v.y1), sure: false });
+                return;
+            }
+        }
+        if !self.cell && px <= 1.0 / 16.0 {
+            let (runs, run) = (self.out.runs.len(), self.run.clone());
+            (self.cell, self.budget, self.doubts) = (true, 600, 0.0);
+            self.go(a, m);
+            self.go(m, b);
+            self.cell = false;
+            if self.doubts > 0.01 {
+                self.out.runs.truncate(runs);
+                self.run = run;
+                self.cut();
+                self.band(a, b);
+            }
+            return;
+        }
+        self.go(a, m);
+        self.go(m, b);
+    }
+    /// A column that could not be settled. Only a function without gaps surely takes all values
+    /// between two others; with gaps, just the neighbourhood of its samples is drawn.
+    fn band(&mut self, a: f64, b: f64) {
+        let j = self.t.jet(I::new(a, b), 1);
+        let y = j.c[0];
+        let whole = j.def && j.cont;
+        let n = if whole { 64 } else { 256 };
+        let mut v: Vec<f64> = (0..n).map(|i| self.t.val(sample(a, b, i))).filter(|v| v.is_finite()).collect();
+        self.out.evals += 1 + n / 4;
+        v.sort_by(f64::total_cmp);
+        let (y0, y1) = (self.v.y0, self.v.y1);
+        let c = |v: f64| v.clamp(y0, y1);
+        if let (true, Some(&lo), Some(&hi)) = (whole, v.first(), v.last()) {
+            let sure = (c(y.lo) - c(lo)).abs() * self.v.sy < 1.0 && (c(y.hi) - c(hi)).abs() * self.v.sy < 1.0;
+            if lo <= y1 && hi >= y0 {
+                self.out.bands.push(Band { x0: a, x1: b, y0: c(if sure { y.lo } else { lo }), y1: c(if sure { y.hi } else { hi }), sure });
+            }
+            return;
+        }
+        v.retain(|v| (y0..=y1).contains(v));
+        for g in v.chunk_by(|p, q| (q - p) * self.v.sy < 0.1 * (y1 - y0) * self.v.sy) {
+            self.out.bands.push(Band { x0: a, x1: b, y0: g[0], y1: g[g.len() - 1], sure: false });
+        }
+    }
+}
+
+/// Places in a column. Regular steps could always hit the same phase of a wave.
+fn sample(a: f64, b: f64, i: usize) -> f64 {
+    a + (b - a) * ((i as f64 + 0.5) * 0.618_033_988_749_895).fract()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::doc::Doc;
+    use crate::value::Value;
+
+    fn draw(f: &str, x0: f64, x1: f64, y0: f64, y1: f64) -> Plot {
+        let mut d = Doc::new();
+        let id = d.define(&format!("f(x) = {f}")).unwrap_or_else(|e| panic!("{f}: {e:?}"))[0];
+        let Value::Function(g) = d.value(id).clone() else { panic!("{f}") };
+        let v = Frame { x0, x1, y0, y1, sx: 1000.0 / (x1 - x0), sy: 800.0 / (y1 - y0) };
+        let p = plot(&g.tape, &v);
+        // Lines go from left to right, without anything that is not a number.
+        for r in &p.runs {
+            assert!(r.len() > 1 && r.iter().all(|p| p.0.is_finite() && p.1.is_finite()), "{f}");
+            assert!(r.windows(2).all(|w| w[0].0 <= w[1].0 + 1e-9 * (x1 - x0)), "{f}");
+        }
+        p
+    }
+    /// The marks as text: `(` for a missing point, `[` for one that belongs to the graph
+    fn marked(f: &str) -> String {
+        let p = draw(f, -4.5, 4.5, -5.0, 5.0);
+        assert!(p.bands.is_empty() && p.marks.iter().all(|m| m.sure), "{f}: {:?} {:?}", p.bands, p.marks);
+        let r = |v: f64| format!("{}", (v * 1000.0).round() / 1000.0 + 0.0);
+        p.marks.iter().map(|m| format!("{}{},{}", if m.open { "(" } else { "[" }, r(m.x), r(m.y))).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn ends_and_missing_points() {
+        for (f, marks) in [
+            ("x^2", ""),
+            ("(x^2-4)/(x-2)", "(2,4"),
+            ("sin(x)/x", "(0,1"),
+            ("abs(x)/x", "(0,-1 (0,1"),
+            ("sign(x)", "(0,-1 (0,1 [0,0"),
+            ("1/x", ""),
+            ("1/x^2", ""),
+            ("tan(x)", ""),
+            // An end that nobody asked for does not need a dot.
+            ("sqrt(x)", ""),
+            ("ln(x)", ""),
+            ("x ln(x)", "(0,0"),
+            ("asin(x)", ""),
+            ("If(0 <= x < 3, x)", "[0,0 (3,3"),
+            ("If(x < 1, x, x > 1, 4 - x, 0)", "(1,1 (1,3 [1,0"),
+            ("If(x < 1, x, 2 - x)", ""),
+            ("abs(x)", ""),
+            ("cbrt(x)", ""),
+            ("x^(1/3)", ""),
+            ("sqrt(x^2)", ""),
+            ("e^(-1/x^2)", "(0,0"),
+            ("e^(1/x)", "(0,0"),
+            ("sqrt(cos(x) - 1)", "[0,0"),
+            ("sqrt(-x^2)", "[0,0"),
+            ("sqrt(x) + sqrt(-x)", "[0,0"),
+            ("(x-x)/(x-x)", ""),
+            ("sqrt(x - 0.1)", ""),
+            ("If(x >= 0.1, sqrt(x - 0.1))", "[0.1,0"),
+            ("(x^2 - 0.01)/(x - 0.1)", "(0.1,0.2"),
+            ("1/(1 + 1/x)", "(0,0"),
+            ("x^0", ""),
+            ("floor(x/3)", "(-3,-2 [-3,-1 (0,-1 [0,0 (3,0 [3,1"),
+        ] {
+            assert_eq!(marked(f), marks, "{f}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_joined_over_a_gap() {
+        // A line across a pole, a jump, or an empty part would be a false graph.
+        for (f, at) in [("1/x", 0.0), ("tan(x)", std::f64::consts::FRAC_PI_2), ("floor(x)", 1.0), ("abs(x)/x", 0.0), ("1/(x - 0.1)", 0.1), ("If(x < 1, x, x + 0.5)", 1.0)] {
+            let p = draw(f, -4.5, 4.5, -5.0, 5.0);
+            assert!(p.runs.iter().all(|r| r[0].0 >= at - 1e-9 || r[r.len() - 1].0 <= at + 1e-9), "{f}");
+        }
+        let p = draw("sqrt(x^2 - 1)", -4.5, 4.5, -5.0, 5.0);
+        assert_eq!(p.runs.iter().map(|r| (r[0].0, r[r.len() - 1].0)).collect::<Vec<_>>(), [(-4.5, -1.0), (1.0, 4.5)]);
+        // But a line without a gap is one piece.
+        for f in ["x^2/5", "abs(x) - 1", "sin(x)", "cbrt(x)", "If(x < 1, x, 2 - x)", "(x^2-4)/(x-2)/2"] {
+            assert_eq!(draw(f, -4.5, 4.5, -50.0, 50.0).runs.len(), 1, "{f}");
+        }
+    }
+
+    #[test]
+    fn hard_ones_are_marked_or_finished_soon() {
+        // Peaks of `floor(sin x)` are single points of height 1.
+        let p = draw("floor(sin(x))", -4.5, 4.5, -5.0, 5.0);
+        assert!(p.marks.iter().any(|m| (m.x - std::f64::consts::FRAC_PI_2).abs() < 1e-6 && m.y == 1.0 && !m.open), "{:?}", p.marks);
+        // The numbers of the machine cannot tell what this looks like that close.
+        let p = draw("x^7-7*x^6+21*x^5-35*x^4+35*x^3-21*x^2+7*x-1", 0.99, 1.01, -1e-14, 1e-14);
+        assert!(!p.bands.is_empty() && p.bands.iter().all(|b| !b.sure) && p.coarse > 0);
+        for f in ["sin(1/x)", "x*sin(1/x)", "sin(1000x)", "floor(1000x)", "1/sin(1/x)", "x/(x-x)", "tan(1/x)", "floor(1/x)", "sin(e^x^2)", "sqrt(sin(100x))"] {
+            let p = draw(f, -4.5, 4.5, -5.0, 5.0);
+            assert!(p.evals < 400_000, "{f}: {}", p.evals);
+        }
+        // No picture, no work
+        let d = Frame { x0: 1.0, x1: 1.0, y0: 0.0, y1: 1.0, sx: 1.0, sy: 1.0 };
+        let t = Tape::new(vec![crate::formula::Op::X]);
+        assert!(plot(&t, &d).runs.is_empty() && plot(&t, &Frame { x1: f64::INFINITY, ..d }).runs.is_empty());
+    }
+}

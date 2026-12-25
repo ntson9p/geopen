@@ -24,6 +24,7 @@ pub enum Kind {
     Solid,
     Angle,
     Curve,
+    Function,
 }
 
 impl Kind {
@@ -46,6 +47,7 @@ impl Kind {
             Kind::Solid => "solid",
             Kind::Angle => "angle",
             Kind::Curve => "curve",
+            Kind::Function => "function",
         }
     }
 }
@@ -98,9 +100,9 @@ impl Ty {
             Ty::N => matches!(k, K::Num | K::Angle),
             Ty::B => k == K::Bool,
             Ty::Path => {
-                Ty::L.accepts(k) || Ty::F.accepts(k) || matches!(k, K::Sphere | K::Solid)
+                Ty::L.accepts(k) || Ty::F.accepts(k) || matches!(k, K::Sphere | K::Solid | K::Function)
             }
-            Ty::X => !matches!(k, K::Num | K::Angle | K::Bool),
+            Ty::X => !matches!(k, K::Num | K::Angle | K::Bool | K::Function),
         }
     }
 }
@@ -341,8 +343,33 @@ pub fn find_cmd(name: &str, kinds: &[Kind]) -> Option<(Op, Out, bool)> {
     if name.eq_ignore_ascii_case("polygon") && kinds.len() >= 3 && kinds.iter().all(|&k| k == Kind::Point) {
         return Some((Op::Polygon, Out::K(Kind::Polygon), false));
     }
+    if name.eq_ignore_ascii_case("if") && kinds.len() != 3
+        && let Some(k) = pieces(kinds)
+    {
+        return Some((Op::If, Out::K(k), false));
+    }
     let c = CMDS.iter().find(fits)?;
     Some((c.op, c.out, c.multi && c.args.len() > kinds.len()))
+}
+
+/// `If(condition, value, condition, value, …, value otherwise)`
+fn pieces(kinds: &[Kind]) -> Option<Kind> {
+    let n = kinds.len();
+    let mut out = None;
+    for (i, &k) in kinds.iter().enumerate() {
+        if i % 2 == 0 && i + 1 < n {
+            if k != Kind::Bool {
+                return None;
+            }
+            continue;
+        }
+        let k = if k == Kind::Angle { Kind::Num } else { k };
+        if !matches!(k, Kind::Num | Kind::Point) || out.is_some_and(|o| o != k) {
+            return None;
+        }
+        out = Some(k);
+    }
+    out
 }
 
 /// Would this command have several results because the number of the result is missing?
@@ -603,11 +630,7 @@ fn point(v: &Value) -> Option<V3> {
     if let Value::Point(p) = v { Some(*p) } else { None }
 }
 fn number(v: &Value) -> Option<f64> {
-    match v {
-        Value::Num(n) => Some(n.v),
-        Value::Angle(a) => Some(a.v),
-        _ => None,
-    }
+    v.number()
 }
 fn line(v: &Value) -> Option<&Line> {
     if let Value::Line(l) = v { Some(l) } else { None }
@@ -993,14 +1016,24 @@ fn compute(op: Op, a: &[Value], st: [f64; 3]) -> Option<Value> {
             if op == Op::Dot { Some(Value::num(a.dot(*b))) } else { Some(Value::Vector { at: *at, v: a.cross(*b) }) }
         }
         // Only the chosen side has to exist.
-        Op::If => match v(0)? {
-            Value::Bool(b) => v(if *b { 1 } else { 2 }).map(|x| match x {
+        Op::If => {
+            let mut i = 0;
+            while i + 1 < a.len() {
+                match v(i)? {
+                    Value::Bool(true) => {
+                        i += 1;
+                        break;
+                    }
+                    Value::Bool(false) => i += 2,
+                    _ => return None,
+                }
+            }
+            v(i).map(|x| match x {
                 // The number of a measured angle, not its arc
                 Value::Angle(a) => Value::Num(Num { v: a.v, unit: Unit::Angle, at: None }),
                 x => x.clone(),
-            }),
-            _ => None,
-        },
+            })
+        }
         Op::AxisX => full(ORIGIN, X),
         Op::AxisY => full(ORIGIN, Y),
         Op::AxisZ => full(ORIGIN, Z),

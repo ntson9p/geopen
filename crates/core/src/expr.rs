@@ -1,5 +1,8 @@
 //! Expressions and the command language: `Circle(A, 2r + 1)`, `(1, 2)`, `x^2 + y^2 = 4`.
 
+use std::sync::Arc;
+
+use crate::function::{Fun, check};
 use crate::math::*;
 use crate::ops::{Kind, Op, Out, cmd_name, eval, find_cmd, out_kind, wants_index};
 use crate::value::*;
@@ -9,6 +12,7 @@ pub type Id = u32;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Func {
     Sqrt, Sin, Cos, Tan, Asin, Acos, Atan, Abs, Floor, Ceil, Round, Ln, Log, Exp, Min, Max, X, Y, Z,
+    Cbrt, Root, LogB, Cot, Sec, Csc, Sinh, Cosh, Tanh, Sign,
 }
 
 const FUNCS: &[(&str, Func, usize)] = &[
@@ -17,11 +21,39 @@ const FUNCS: &[(&str, Func, usize)] = &[
     ("floor", Func::Floor, 1), ("ceil", Func::Ceil, 1), ("round", Func::Round, 1), ("ln", Func::Ln, 1),
     ("log", Func::Log, 1), ("exp", Func::Exp, 1), ("min", Func::Min, 2), ("max", Func::Max, 2),
     ("x", Func::X, 1), ("y", Func::Y, 1), ("z", Func::Z, 1),
+    ("cbrt", Func::Cbrt, 1), ("root", Func::Root, 2), ("log", Func::LogB, 2), ("cot", Func::Cot, 1), ("sec", Func::Sec, 1), ("csc", Func::Csc, 1),
+    ("sinh", Func::Sinh, 1), ("cosh", Func::Cosh, 1), ("tanh", Func::Tanh, 1), ("sign", Func::Sign, 1),
 ];
 
-/// Names that objects cannot have.
+impl Func {
+    pub fn name(self) -> &'static str {
+        FUNCS.iter().find(|x| x.1 == self).map_or("", |x| x.0)
+    }
+}
+
+/// Other names that are understood
+const SAME: &[(&str, &str)] = &[
+    ("arcsin", "asin"), ("arccos", "acos"), ("arctan", "atan"), ("lg", "log"), ("tg", "tan"), ("cotg", "cot"), ("cosec", "csc"), ("sgn", "sign"), ("sh", "sinh"),
+    ("ch", "cosh"), ("th", "tanh"),
+];
+
+fn func_name(n: &str) -> Option<&'static str> {
+    let n = SAME.iter().find(|a| a.0 == n).map_or(n, |a| a.1);
+    FUNCS.iter().find(|f| f.0 == n).map(|f| f.0)
+}
+
+/// Names that objects cannot have. The functions after `z` came later: files may use their names.
 pub fn reserved(name: &str) -> bool {
-    matches!(name, "true" | "false" | "pi" | "π" | "e" | "x" | "y" | "z" | "xy" | "yz" | "xz") || FUNCS.iter().any(|f| f.0 == name)
+    matches!(name, "true" | "false" | "pi" | "π" | "e" | "x" | "y" | "z" | "xy" | "yz" | "xz") || FUNCS[..19].iter().any(|f| f.0 == name)
+}
+
+/// The highest derivative that can be written
+const PRIMES: usize = 9;
+
+/// `f''` is `f` and 2.
+pub fn without_primes(name: &str) -> (&str, usize) {
+    let base = name.trim_end_matches('\'');
+    (base, name.len() - base.len())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -31,7 +63,7 @@ pub enum Expr {
     Pi,
     E,
     Ref(Id),
-    /// Coordinates `x`, `y`, `z` in an equation
+    /// Coordinates `x`, `y`, `z` in an equation. The first one is also the variable of a function.
     Var(u8),
     Neg(Box<Expr>),
     Bool(bool),
@@ -41,6 +73,10 @@ pub enum Expr {
     Fn(Func, Vec<Expr>),
     Tuple(Vec<Expr>),
     Cmd(Op, Kind, Vec<Expr>),
+    /// The value of a function or of its nth derivative
+    Call(Id, u8, Box<Expr>),
+    /// An expression in x that stands for a function, as in `Root(x^2 - 2)`
+    Lambda(Box<Expr>),
 }
 
 /// A message for the user: a key for translation and a detail.
@@ -60,6 +96,38 @@ pub trait Scope {
     fn kind(&self, id: Id) -> Kind;
     fn value(&self, id: Id) -> &Value;
     fn name(&self, id: Id) -> &str;
+    /// The letter of the variable
+    fn var(&self) -> &str {
+        "x"
+    }
+    /// Decimals of values
+    fn digits(&self) -> usize {
+        2
+    }
+}
+
+/// The same objects, seen from a function with another variable
+pub struct Within<'a>(pub &'a dyn Scope, pub &'a str);
+
+impl Scope for Within<'_> {
+    fn lookup(&self, name: &str) -> Option<Id> {
+        self.0.lookup(name)
+    }
+    fn kind(&self, id: Id) -> Kind {
+        self.0.kind(id)
+    }
+    fn value(&self, id: Id) -> &Value {
+        self.0.value(id)
+    }
+    fn name(&self, id: Id) -> &str {
+        self.0.name(id)
+    }
+    fn var(&self) -> &str {
+        self.1
+    }
+    fn digits(&self) -> usize {
+        self.0.digits()
+    }
 }
 
 impl Expr {
@@ -70,7 +138,11 @@ impl Expr {
                     out.push(*i);
                 }
             }
-            Expr::Deg(a) | Expr::Neg(a) | Expr::Not(a) => a.deps(out),
+            Expr::Call(i, _, a) => {
+                Expr::Ref(*i).deps(out);
+                a.deps(out);
+            }
+            Expr::Deg(a) | Expr::Neg(a) | Expr::Not(a) | Expr::Lambda(a) => a.deps(out),
             Expr::Bin(_, a, b) => {
                 a.deps(out);
                 b.deps(out);
@@ -84,7 +156,11 @@ impl Expr {
     pub fn rename(&mut self, f: &impl Fn(Id) -> Id) {
         match self {
             Expr::Ref(i) => *i = f(*i),
-            Expr::Deg(a) | Expr::Neg(a) | Expr::Not(a) => a.rename(f),
+            Expr::Call(i, _, a) => {
+                *i = f(*i);
+                a.rename(f);
+            }
+            Expr::Deg(a) | Expr::Neg(a) | Expr::Not(a) | Expr::Lambda(a) => a.rename(f),
             Expr::Bin(_, a, b) => {
                 a.rename(f);
                 b.rename(f);
@@ -97,17 +173,46 @@ impl Expr {
     pub fn has_vars(&self) -> bool {
         match self {
             Expr::Var(_) => true,
-            Expr::Deg(a) | Expr::Neg(a) | Expr::Not(a) => a.has_vars(),
+            Expr::Deg(a) | Expr::Neg(a) | Expr::Not(a) | Expr::Call(_, _, a) => a.has_vars(),
             Expr::Bin(_, a, b) => a.has_vars() || b.has_vars(),
             Expr::Fn(_, v) | Expr::Tuple(v) | Expr::Cmd(_, _, v) => v.iter().any(Expr::has_vars),
             _ => false,
+        }
+    }
+    /// Does it use x and neither y nor z?
+    pub fn only_x(&self) -> bool {
+        self.has_vars() && !self.has_other_vars()
+    }
+    fn has_other_vars(&self) -> bool {
+        match self {
+            Expr::Var(i) => *i > 0,
+            Expr::Deg(a) | Expr::Neg(a) | Expr::Not(a) | Expr::Call(_, _, a) => a.has_other_vars(),
+            Expr::Bin(_, a, b) => a.has_other_vars() || b.has_other_vars(),
+            Expr::Fn(_, v) | Expr::Tuple(v) | Expr::Cmd(_, _, v) => v.iter().any(Expr::has_other_vars),
+            _ => false,
+        }
+    }
+    /// The degree if it is written as a polynomial, whatever the sliders are now
+    pub fn degree(&self) -> Option<u32> {
+        match self {
+            e if !e.has_vars() => Some(0),
+            Expr::Var(_) => Some(1),
+            Expr::Neg(a) => a.degree(),
+            Expr::Bin('+' | '-', a, b) => Some(a.degree()?.max(b.degree()?)),
+            Expr::Bin('*', a, b) => Some(a.degree()? + b.degree()?),
+            Expr::Bin('/', a, b) if !b.has_vars() => a.degree(),
+            Expr::Bin('^', a, b) => match **b {
+                Expr::Num(n) if n.fract() == 0.0 && (0.0..=1000.0).contains(&n) => Some(a.degree()?.saturating_mul(n as u32)),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
     /// Picks solution 1 for commands that were written without a solution index.
     pub fn first_solution(&mut self, s: &dyn Scope) {
         match self {
-            Expr::Deg(a) | Expr::Neg(a) | Expr::Not(a) => a.first_solution(s),
+            Expr::Deg(a) | Expr::Neg(a) | Expr::Not(a) | Expr::Call(_, _, a) | Expr::Lambda(a) => a.first_solution(s),
             Expr::Bin(_, a, b) => {
                 a.first_solution(s);
                 b.first_solution(s);
@@ -138,6 +243,11 @@ impl Expr {
                 k => return err("type", format!("! {}", k.name())),
             },
             Expr::Ref(i) => s.kind(*i),
+            Expr::Lambda(_) => K::Function,
+            Expr::Call(_, _, a) => match a.kind(s)? {
+                k if nums(k) => K::Num,
+                k => return err("type", k.name()),
+            },
             Expr::Neg(a) => match a.kind(s)? {
                 k if vecs(k) || nums(k) => k,
                 k => return err("type", k.name()),
@@ -226,6 +336,11 @@ impl Expr {
                 _ => None,
             },
             Expr::Ref(i) => Some(s.value(*i).clone()).filter(Value::is_defined),
+            Expr::Lambda(a) => Some(Value::Function(Arc::new(Fun::new(a, s)))),
+            Expr::Call(i, d, a) => match s.value(*i) {
+                Value::Function(f) => n(f.at(num(a)?, *d)?),
+                _ => None,
+            },
             Expr::Neg(a) => match a.calc(s, at)? {
                 Value::Num(k) => Some(Value::Num(Num { v: -k.v, at: None, ..k })),
                 Value::Angle(k) => ang(-k.v),
@@ -355,6 +470,33 @@ impl Expr {
                     Func::Exp => n(x.exp()),
                     Func::Min => n(x.min(num(v.get(1)?)?)),
                     Func::Max => n(x.max(num(v.get(1)?)?)),
+                    Func::Cbrt => n(x.cbrt()),
+                    Func::Root => {
+                        let k = num(v.get(1)?)?;
+                        let odd = k.fract() == 0.0 && k % 2.0 != 0.0;
+                        if k < 1.0 || k.fract() != 0.0 {
+                            return None;
+                        }
+                        let r = if x < 0.0 && odd { -(-x).powf(1.0 / k) } else { x.powf(1.0 / k) };
+                        // 8^(1/3) is 2.
+                        n(if r.round().powi(k as i32) == x { r.round() } else { r })
+                    }
+                    // log(base, x)
+                    Func::LogB => {
+                        let y = num(v.get(1)?)?;
+                        let r = y.ln() / x.ln();
+                        n(if r.abs() < 1000.0 && x.powi(r.round() as i32) == y { r.round() } else { r })
+                    }
+                    Func::Cot => {
+                        let (s, c) = sin_cos(x);
+                        n(c / s)
+                    }
+                    Func::Sec => n(1.0 / sin_cos(x).1),
+                    Func::Csc => n(1.0 / sin_cos(x).0),
+                    Func::Sinh => n(x.sinh()),
+                    Func::Cosh => n(x.cosh()),
+                    Func::Tanh => n(x.tanh()),
+                    Func::Sign => n(if x == 0.0 { 0.0 } else { x.signum() }),
                     Func::X | Func::Y | Func::Z => None,
                 }
             }
@@ -457,13 +599,23 @@ impl Expr {
             Expr::Deg(e) => (format!("{}°", wrap(e, 9)), 8),
             Expr::Pi => ("pi".into(), 9),
             Expr::E => ("e".into(), 9),
+            Expr::Var(0) => (s.var().into(), 9),
             Expr::Var(i) => (["x", "y", "z"][*i as usize].into(), 9),
             Expr::Ref(i) => (s.name(*i).into(), 9),
+            Expr::Lambda(e) => (e.show(s), 0),
+            Expr::Call(i, d, e) => (format!("{}{}({})", s.name(*i), "'".repeat(*d as usize), e.show(s)), 9),
             Expr::Neg(e) => (format!("-{}", wrap(e, 6)), 4),
             Expr::Bool(b) => (b.to_string(), 9),
             Expr::Not(e) => (format!("!{}", wrap(e, 9)), 9),
             Expr::Bin(op, a, b) => match op {
                 '∨' => (format!("{} || {}", wrap(a, 1), wrap(b, 2)), 1),
+                // `0 < x && x < 2` is easier to read as `0 < x < 2`.
+                '∧' if let (Expr::Bin(o, x, m), Expr::Bin(p, n, y)) = (&**a, &**b)
+                    && m == n
+                    && [['<', '≤'], ['>', '≥']].iter().any(|k| k.contains(o) && k.contains(p)) =>
+                {
+                    (format!("{} {} {} {} {}", wrap(x, 4), shown_op(*o), wrap(m, 4), shown_op(*p), wrap(y, 4)), 3)
+                }
                 '∧' => (format!("{} && {}", wrap(a, 2), wrap(b, 3)), 2),
                 '<' | '>' | '≤' | '≥' | '≡' | '≠' => (format!("{} {} {}", wrap(a, 4), shown_op(*op), wrap(b, 4)), 3),
                 '+' => (format!("{} + {}", wrap(a, 4), wrap(b, 5)), 4),
@@ -473,8 +625,7 @@ impl Expr {
                 _ => (format!("{}^{}", wrap(a, 8), wrap(b, 7)), 7),
             },
             Expr::Fn(f, v) => {
-                let n = FUNCS.iter().find(|x| x.1 == *f).map_or("", |x| x.0);
-                (format!("{n}({})", list(v)), 9)
+                (format!("{}({})", f.name(), list(v)), 9)
             }
             Expr::Tuple(v) => (format!("({})", list(v)), 9),
             Expr::Cmd(op, _, v) => (show_cmd(*op, v, s), 9),
@@ -636,12 +787,22 @@ fn lex(src: &str) -> Result<Vec<Tok>, Error> {
                 '−' | '–' => '-',
                 '×' | '·' | '⋅' => '*',
                 '÷' => '/',
-                '²' => {
-                    out.push(Tok::Sym('^'));
-                    out.push(Tok::Num(2.0));
-                    i += 1;
+                _ if raised(ch).is_some() || ch == '⁻' => {
+                    let minus = ch == '⁻';
+                    i += usize::from(minus);
+                    let mut n = 0.0;
+                    let from = i;
+                    while let Some(d) = c.get(i).copied().and_then(raised) {
+                        n = n * 10.0 + f64::from(d);
+                        i += 1;
+                    }
+                    if i == from || n > 1e6 {
+                        return err("syntax", ch);
+                    }
+                    out.extend([Tok::Sym('^'), Tok::Num(if minus { -n } else { n })]);
                     continue;
                 }
+                '|' | '√' | '∛' => ch,
                 '+' | '-' | '*' | '/' | '^' | '(' | ')' | ',' | ';' | '=' | ':' | '°' => ch,
                 '<' | '>' | '≤' | '≥' | '≠' | '∧' | '∨' | '!' => ch,
                 '¬' => '!',
@@ -654,6 +815,11 @@ fn lex(src: &str) -> Result<Vec<Tok>, Error> {
     Ok(out)
 }
 
+/// Digits such as in `x³`
+fn raised(c: char) -> Option<u32> {
+    "⁰¹²³⁴⁵⁶⁷⁸⁹".chars().position(|d| d == c).map(|i| i as u32)
+}
+
 /// Length of the object name at the start: a letter, then letters, digits, primes and
 /// one subscript such as `_12` or `_{12}`.
 fn name_len(c: &[char]) -> Option<usize> {
@@ -661,7 +827,7 @@ fn name_len(c: &[char]) -> Option<usize> {
         return None;
     }
     let mut i = 1;
-    while i < c.len() && (c[i].is_alphanumeric() && !matches!(c[i], '²' | '³')) {
+    while i < c.len() && (c[i].is_alphanumeric() && raised(c[i]).is_none()) {
         i += 1;
     }
     if c.get(i) == Some(&'_') {
@@ -672,7 +838,7 @@ fn name_len(c: &[char]) -> Option<usize> {
             }
         } else if c.get(i + 1).is_some_and(|x| x.is_alphanumeric()) {
             i += 2;
-            while i < c.len() && c[i].is_alphanumeric() && !matches!(c[i], '²' | '³') {
+            while i < c.len() && c[i].is_alphanumeric() && raised(c[i]).is_none() {
                 i += 1;
             }
         }
@@ -699,6 +865,8 @@ pub enum Stmt {
     /// `left = right` or a single expression, moved to one side when it is an equation
     Expr(Expr),
     Equation(Expr, Expr),
+    /// The letter of the variable and the formula
+    Function(String, Expr),
     Text(String),
 }
 
@@ -711,52 +879,49 @@ struct Parser<'a> {
     /// Height of the expression that was read last. Expressions are walked recursively, so
     /// a long chain such as `1 + 1 + …` must have an end as well.
     high: usize,
+    /// The variable of the function that is read. Without one, x, y and z are coordinates.
+    var: Option<String>,
+    /// Open `|`
+    bars: usize,
+    /// A letter without a meaning that could become a slider
+    missing: Option<String>,
 }
 
 const HIGHEST: usize = 400;
 
-/// Parses `[name =|:] definition`.
+/// Parses `[name =|:] definition` or `name(x) = formula`.
 pub fn parse(src: &str, s: &dyn Scope) -> Result<(Option<String>, Stmt), Error> {
+    parse_as(src, s, None)
+}
+
+/// The same. With a variable it is the formula of a function, even if it is only a number.
+pub fn parse_as(src: &str, s: &dyn Scope, var: Option<&str>) -> Result<(Option<String>, Stmt), Error> {
+    parser(src, s, var)?.stmt(src)
+}
+
+fn parser<'a>(src: &str, s: &'a dyn Scope, var: Option<&str>) -> Result<Parser<'a>, Error> {
     if src.len() > 100_000 {
         return err("syntax", "too long");
     }
-    let mut p = Parser { t: lex(src)?, i: 0, s, depth: 0, high: 0 };
-    let mut name = None;
-    if let (Tok::Name(n), Tok::Sym(c @ ('=' | ':'))) = (&p.t[0], p.t.get(1).unwrap_or(&Tok::End)) {
-        // `y = 2x` is an equation, `r = 3` a definition.
-        if *c == ':' || !matches!(n.as_str(), "x" | "y" | "z" | "xy" | "yz" | "xz") {
-            name = Some(n.clone());
-            p.i = 2;
-            // `c: r = 3` is not useful, but `c := …` is common.
-            if *c == ':' && p.peek() == &Tok::Sym('=') {
-                p.i = 3;
-            }
-        }
+    Ok(Parser { t: lex(src)?, i: 0, s, depth: 0, high: 0, var: var.map(String::from), bars: 0, missing: None })
+}
+
+/// The letter in a function or an equation that has no meaning yet: `a` in `f(x) = a x^2`.
+/// A slider can give it one.
+pub fn missing(src: &str, s: &dyn Scope, var: Option<&str>) -> Option<String> {
+    let mut p = parser(src, s, var).ok()?;
+    let x = |t: &Tok| if let Tok::Name(n) = t { n == "x" || n.ends_with('x') && n.chars().count() == 2 || func_name(n).is_some() } else { false };
+    if var.is_none() && p.head().is_none() && !p.t.iter().any(x) {
+        return None;
     }
-    if let Tok::Str(t) = p.peek().clone() {
-        p.i += 1;
-        return if p.peek() == &Tok::End { Ok((name, Stmt::Text(t))) } else { err("syntax", t) };
-    }
-    let e = p.logic()?;
-    if p.eat('=') {
-        let r = p.expr()?;
-        p.end()?;
-        return if e.has_vars() || r.has_vars() { Ok((name, Stmt::Equation(e, r))) } else { err("equation", src) };
-    }
-    p.end()?;
-    if e.has_vars() {
-        return err("equation", src);
-    }
-    Ok((name, Stmt::Expr(e)))
+    p.stmt(src).err()?;
+    p.missing
 }
 
 /// Reads a condition such as `a > 2 && b`. A single `=` compares here as well.
 pub fn parse_condition(src: &str, s: &dyn Scope) -> Result<Expr, Error> {
-    if src.len() > 100_000 {
-        return err("syntax", "too long");
-    }
-    let t = lex(src)?.into_iter().map(|t| if t == Tok::Sym('=') { Tok::Sym('≡') } else { t }).collect();
-    let mut p = Parser { t, i: 0, s, depth: 0, high: 0 };
+    let mut p = parser(src, s, None)?;
+    p.t.iter_mut().filter(|t| **t == Tok::Sym('=')).for_each(|t| *t = Tok::Sym('≡'));
     let mut e = p.logic()?;
     p.end()?;
     match e.kind(s)? {
@@ -769,6 +934,76 @@ pub fn parse_condition(src: &str, s: &dyn Scope) -> Result<Expr, Error> {
 }
 
 impl Parser<'_> {
+    /// `f(x) =` at the start
+    fn head(&self) -> Option<(String, String)> {
+        let [Tok::Name(f), Tok::Sym('('), Tok::Name(x), Tok::Sym(')'), Tok::Sym('=' | ':'), ..] = &self.t[..] else { return None };
+        let fine = !reserved(f) && !matches!(x.as_str(), "e" | "pi" | "π" | "true" | "false");
+        fine.then(|| (f.clone(), x.clone()))
+    }
+
+    fn stmt(&mut self, src: &str) -> Result<(Option<String>, Stmt), Error> {
+        let mut name = None;
+        if let Some((f, x)) = self.head() {
+            if func_name(&f).is_some() || crate::ops::is_cmd(&f) || self.s.lookup(without_primes(&f).0).is_some_and(|i| self.s.kind(i) == Kind::Function && f.ends_with('\'')) {
+                return err("name", f);
+            }
+            (name, self.var) = (Some(f), Some(x));
+            self.i = 5;
+            if self.t[4] == Tok::Sym(':') {
+                self.eat('=');
+            }
+        } else if let (Tok::Name(n), Tok::Sym(c @ ('=' | ':'))) = (&self.t[0], self.t.get(1).unwrap_or(&Tok::End)) {
+            // `y = 2x` is an equation, `r = 3` a definition.
+            if *c == ':' || !matches!(n.as_str(), "x" | "y" | "z" | "xy" | "yz" | "xz") {
+                name = Some(n.clone());
+                self.i = 2;
+                // `c: r = 3` is not useful, but `c := …` is common.
+                if *c == ':' && self.peek() == &Tok::Sym('=') {
+                    self.i = 3;
+                }
+            }
+        }
+        if let Tok::Str(t) = self.peek().clone() {
+            self.i += 1;
+            return if self.peek() == &Tok::End { Ok((name, Stmt::Text(t))) } else { err("syntax", t) };
+        }
+        let from = self.i;
+        let mut e = self.logic()?;
+        if self.peek() == &Tok::Sym('=') && self.var.is_some() && self.i > from {
+            // An equation in the place of a function
+            self.var = None;
+            self.i = from;
+            e = self.logic()?;
+        }
+        if self.eat('=') {
+            let r = self.expr()?;
+            self.end()?;
+            return if e.has_vars() || r.has_vars() { Ok((name, Stmt::Equation(e, r))) } else { err("equation", src) };
+        }
+        let number = |e: &Expr| matches!(e.kind(self.s), Ok(Kind::Num | Kind::Angle));
+        if e.only_x() || self.var.is_some() && number(&e) {
+            // `f(x) = x^2, 0 <= x < 3`
+            if self.eat(',') {
+                let c = self.logic()?;
+                match c.kind(self.s)? {
+                    Kind::Bool => e = Expr::Cmd(Op::If, Kind::Num, vec![c, e]),
+                    k => return err("condition", k.name()),
+                }
+            }
+            self.end()?;
+            match e.kind(self.s)? {
+                Kind::Num | Kind::Angle => check(&e, self.s)?,
+                k => return err("type", k.name()),
+            }
+            return Ok((name, Stmt::Function(self.var.clone().unwrap_or("x".into()), e)));
+        }
+        self.end()?;
+        if e.has_vars() {
+            return err("equation", src);
+        }
+        Ok((name, Stmt::Expr(e)))
+    }
+
     fn peek(&self) -> &Tok {
         self.t.get(self.i).unwrap_or(&Tok::End)
     }
@@ -854,7 +1089,7 @@ impl Parser<'_> {
                 '*'
             } else if self.eat('/') {
                 '/'
-            } else if matches!(self.peek(), Tok::Name(_) | Tok::Sym('(')) {
+            } else if matches!(self.peek(), Tok::Name(_) | Tok::Sym('(' | '√' | '∛')) || self.peek() == &Tok::Sym('|') && self.bars == 0 {
                 a = Expr::Bin('*', Box::new(a), Box::new(self.power()?));
                 self.grow(high)?;
                 continue;
@@ -921,12 +1156,14 @@ impl Parser<'_> {
         if self.eat(')') {
             return Ok(v);
         }
+        let bars = std::mem::take(&mut self.bars);
         loop {
             v.push(self.logic()?);
             self.grow(high)?;
             high = self.high - 1;
             if !(self.eat(',') || self.eat(';')) {
                 self.need(')')?;
+                self.bars = bars;
                 return Ok(v);
             }
         }
@@ -947,6 +1184,33 @@ impl Parser<'_> {
                 }
             }
             Tok::Name(n) => self.named(n),
+            // `||x| - 1|`: two of them
+            Tok::Sym('∨') => {
+                self.i -= 1;
+                self.t.splice(self.i..=self.i, [Tok::Sym('|'), Tok::Sym('|')]);
+                self.atom()
+            }
+            Tok::Sym('|') => {
+                self.bars += 1;
+                let e = self.expr()?;
+                if self.peek() == &Tok::Sym('∨') {
+                    self.t.splice(self.i..=self.i, [Tok::Sym('|'), Tok::Sym('|')]);
+                }
+                self.need('|')?;
+                self.bars -= 1;
+                self.grow(0)?;
+                Ok(Expr::Fn(Func::Abs, vec![e]))
+            }
+            Tok::Sym(c @ ('√' | '∛')) => {
+                self.depth += 1;
+                if self.depth > 60 {
+                    return err("syntax", "too deep");
+                }
+                let e = self.atom()?;
+                self.depth -= 1;
+                self.grow(0)?;
+                Ok(Expr::Fn(if c == '√' { Func::Sqrt } else { Func::Cbrt }, vec![e]))
+            }
             Tok::Sym('!') => {
                 self.depth += 1;
                 if self.depth > 60 {
@@ -963,60 +1227,205 @@ impl Parser<'_> {
         }
     }
 
-    fn named(&mut self, n: String) -> Result<Expr, Error> {
-        let call = self.peek() == &Tok::Sym('(');
-        if call {
-            if let Some(f) = FUNCS.iter().find(|f| f.0 == n) {
-                let open = self.i;
-                self.i += 1;
-                let v = self.args()?;
-                if v.len() != f.2 {
-                    return err("arguments", n);
-                }
-                // `x(A)` is the coordinate of a point, `x(x - 2)` a product.
-                let var = ["x", "y", "z"].iter().position(|v| *v == n);
-                if let Some(i) = var.filter(|_| matches!(v[0].kind(self.s), Ok(Kind::Num | Kind::Angle))) {
-                    self.i = open;
-                    self.high = 0;
-                    return Ok(Expr::Var(i as u8));
-                }
-                return Ok(Expr::Fn(f.1, v));
+    fn is_num(&self, e: &Expr) -> bool {
+        matches!(e.kind(self.s), Ok(Kind::Num | Kind::Angle))
+    }
+
+    /// Reads what follows the name of a built-in function: `(x)`, `^2(x)` or `2x`.
+    fn applied(&mut self, n: &'static str) -> Result<Expr, Error> {
+        // `sin²(x)` is the square of `sin(x)`, and `sin⁻¹` the inverse function.
+        let mut power = None;
+        if self.eat('^') {
+            let minus = self.eat('-');
+            let Tok::Num(k) = *self.peek() else { return err("syntax", format!("{n}^ ?")) };
+            self.i += 1;
+            power = Some(if minus { -k } else { k });
+        }
+        let mut n = n;
+        if power == Some(-1.0) {
+            let Some(inverse) = [("sin", "asin"), ("cos", "acos"), ("tan", "atan")].iter().find(|p| p.0 == n) else { return err("syntax", format!("{n}^-1")) };
+            (n, power) = (inverse.1, None);
+        }
+        let v = if self.eat('(') {
+            self.args()?
+        } else {
+            // `sin 2x` ends before a sign and before the next function.
+            let mut a = self.power()?;
+            let letter = |t: &Tok| {
+                let Tok::Name(n) = t else { return t == &Tok::Sym('√') };
+                reserved_letter(n) || func_name(n).is_none() && self.s.lookup(without_primes(n).0).is_none_or(|i| self.s.kind(i) != Kind::Function)
+            };
+            while letter(self.t.get(self.i).unwrap_or(&Tok::End)) {
+                let high = self.high;
+                a = Expr::Bin('*', Box::new(a), Box::new(self.power()?));
+                self.grow(high)?;
             }
-            // Also when an object has the same name
-            if crate::ops::is_cmd(&n) {
-                self.i += 1;
-                let v = self.args()?;
-                let kinds = v.iter().map(|e| e.kind(self.s)).collect::<Result<Vec<_>, _>>()?;
-                return match find_cmd(&n, &kinds) {
-                    Some((op, out, _)) => Ok(Expr::Cmd(op, resolve_kind(op, out, &kinds), v)),
-                    None => {
-                        let k: Vec<_> = kinds.iter().map(|k| k.name()).collect();
-                        err("arguments", format!("{n}({})", k.join(", ")))
-                    }
-                };
+            vec![a]
+        };
+        let Some(f) = FUNCS.iter().find(|f| f.0 == n && f.2 == v.len()) else { return err("arguments", n) };
+        self.grow(0)?;
+        let e = Expr::Fn(f.1, v);
+        let Some(k) = power else { return Ok(e) };
+        self.grow(0)?;
+        Ok(Expr::Bin('^', Box::new(e), Box::new(Expr::Num(k))))
+    }
+
+    /// Letters written without a sign between them: `ax` is a·x and `xsin(x)` is x·sin(x).
+    /// Only together with the variable, so that a wrong name stays an error.
+    fn letters(&self, n: &str, call: bool) -> Option<Vec<String>> {
+        let c: Vec<char> = n.chars().collect();
+        if !(2..=10).contains(&c.len()) || !c.iter().all(|c| c.is_alphabetic()) {
+            return None;
+        }
+        let var = |c: char| self.var.as_ref().map_or(('x'..='z').contains(&c), |v| v.chars().eq([c]));
+        let known = |c: char| var(c) || matches!(c, 'e' | 'π') || self.s.lookup(&c.to_string()).is_some_and(|i| matches!(self.s.kind(i), Kind::Num | Kind::Angle));
+        let one = |c: &[char]| c.iter().map(char::to_string).collect::<Vec<_>>();
+        for k in 1..c.len() {
+            let end: String = c[k..].iter().collect();
+            let f = func_name(&end).is_some() && !reserved_letter(&end) || call && self.s.lookup(&end).is_some_and(|i| self.s.kind(i) == Kind::Function);
+            if f && c[..k].iter().all(|&c| known(c)) {
+                let mut v = one(&c[..k]);
+                v.push(end);
+                return Some(v);
             }
         }
-        if let Some(i) = self.s.lookup(&n) {
+        let fits = c.iter().any(|&c| var(c)) && (c.iter().all(|&c| known(c)) || c.len() == 2 && var(c[1]));
+        fits.then(|| one(&c))
+    }
+
+    fn named(&mut self, n: String) -> Result<Expr, Error> {
+        let call = self.peek() == &Tok::Sym('(');
+        if self.var.as_deref() == Some(&n) && !(call && reserved_letter(&n)) {
+            return Ok(Expr::Var(0));
+        }
+        let object = self.s.lookup(&n);
+        if let Some(f) = func_name(&n).filter(|_| call || object.is_none())
+            && !(reserved_letter(&n) && !call)
+        {
+            let open = self.i;
+            let e = self.applied(f)?;
+            // `x(A)` is the coordinate of a point, `x(x - 2)` a product.
+            if let Expr::Fn(g @ (Func::X | Func::Y | Func::Z), v) = &e
+                && self.is_num(&v[0])
+            {
+                let i = match self.var.as_deref() {
+                    Some(v) if v == n => 0,
+                    Some(_) => return err("unknown", n),
+                    None => [Func::X, Func::Y, Func::Z].iter().position(|f| f == g).unwrap_or(0),
+                };
+                self.i = open;
+                self.high = 0;
+                return Ok(Expr::Var(i as u8));
+            }
+            return Ok(e);
+        }
+        // Also when an object has the same name
+        if call && crate::ops::is_cmd(&n) {
+            self.i += 1;
+            let mut v = self.args()?;
+            let kinds = |v: &[Expr]| v.iter().map(|e| e.kind(self.s)).collect::<Result<Vec<_>, _>>();
+            let mut k = kinds(&v)?;
+            let mut cmd = find_cmd(&n, &k);
+            if cmd.is_none() {
+                // A formula with x stands for a function.
+                for e in v.iter_mut().filter(|e| e.only_x() && self.is_num(e)) {
+                    *e = match std::mem::replace(e, Expr::E) {
+                        Expr::Call(i, 0, a) if *a == Expr::Var(0) => Expr::Ref(i),
+                        e => {
+                            check(&e, self.s)?;
+                            Expr::Lambda(Box::new(e))
+                        }
+                    };
+                }
+                k = kinds(&v)?;
+                cmd = find_cmd(&n, &k);
+                self.grow(0)?;
+            }
+            return match cmd {
+                Some((op, out, _)) => Ok(Expr::Cmd(op, resolve_kind(op, out, &k), v)),
+                None => {
+                    let k: Vec<_> = k.iter().map(|k| k.name()).collect();
+                    err("arguments", format!("{n}({})", k.join(", ")))
+                }
+            };
+        }
+        // `f(2)`, `f'(x)`, and `f` alone for `f(x)`
+        let (base, primes) = without_primes(&n);
+        if let Some(i) = self.s.lookup(base).filter(|&i| self.s.kind(i) == Kind::Function) {
+            if primes > PRIMES {
+                return err("syntax", n);
+            }
+            if let [Tok::Sym('^'), Tok::Num(k), Tok::Sym('('), ..] = &self.t[self.i.min(self.t.len())..] {
+                // It could mean f(f(x)) as well.
+                return err("syntax", format!("{n}(…)^{k} ?"));
+            }
+            let mut v = if self.eat('(') { self.args()? } else { vec![Expr::Var(0)] };
+            if v.len() != 1 {
+                return err("arguments", n);
+            }
+            let a = v.remove(0);
+            if !self.is_num(&a) {
+                return err("type", format!("{n}({})", a.kind(self.s)?.name()));
+            }
+            self.grow(0)?;
+            return Ok(Expr::Call(i, primes as u8, Box::new(a)));
+        }
+        if let Some(i) = object {
             return Ok(Expr::Ref(i));
         }
         match n.as_str() {
-            "true" => Ok(Expr::Bool(true)),
-            "false" => Ok(Expr::Bool(false)),
-            "pi" | "π" => Ok(Expr::Pi),
-            "e" => Ok(Expr::E),
-            "x" => Ok(Expr::Var(0)),
-            "y" => Ok(Expr::Var(1)),
-            "z" => Ok(Expr::Var(2)),
-            // "xy" means x·y in an equation
-            "xy" | "yz" | "xz" => {
-                let v = |c: char| Box::new(Expr::Var(c as u8 - b'x'));
-                let mut c = n.chars();
-                Ok(Expr::Bin('*', v(c.next().unwrap_or('x')), v(c.next().unwrap_or('y'))))
-            }
-            _ if call && n.len() > 1 => err("command", n),
-            _ => err("unknown", n),
+            "true" => return Ok(Expr::Bool(true)),
+            "false" => return Ok(Expr::Bool(false)),
+            "pi" | "π" => return Ok(Expr::Pi),
+            "e" => return Ok(Expr::E),
+            _ => {}
         }
+        if self.var.is_none() {
+            match n.as_str() {
+                "x" => return Ok(Expr::Var(0)),
+                "y" => return Ok(Expr::Var(1)),
+                "z" => return Ok(Expr::Var(2)),
+                _ => {}
+            }
+        }
+        // `log_2(x)`
+        if let Some(b) = n.strip_prefix("log_").filter(|_| call) {
+            let base = match b.parse::<u32>() {
+                Ok(b) => Expr::Num(f64::from(b)),
+                _ => match self.s.lookup(b).filter(|&i| matches!(self.s.kind(i), Kind::Num | Kind::Angle)) {
+                    Some(i) => Expr::Ref(i),
+                    None if b == "e" => Expr::E,
+                    None => return err("unknown", b),
+                },
+            };
+            self.i += 1;
+            let mut v = self.args()?;
+            if v.len() != 1 {
+                return err("arguments", n);
+            }
+            self.grow(0)?;
+            return Ok(Expr::Fn(Func::LogB, vec![base, v.remove(0)]));
+        }
+        if let Some(v) = self.letters(&n, call) {
+            self.i -= 1;
+            self.t.splice(self.i..=self.i, v.into_iter().map(Tok::Name));
+            return self.atom();
+        }
+        if call && n.chars().count() > 1 {
+            return err("command", n);
+        }
+        // `a(x - 1)` is a product, but `g(x)` rather a function that does not exist.
+        let letter = n.split_once('_').map_or(&n[..], |(l, _)| l);
+        if letter.chars().count() == 1 && !reserved(&n) && !(call && "fghpquvFGHPQ".contains(letter)) {
+            self.missing.get_or_insert(n.clone());
+        }
+        err("unknown", n)
     }
+}
+
+/// `x`, `y` and `z` are functions only in front of a bracket.
+fn reserved_letter(n: &str) -> bool {
+    matches!(n, "x" | "y" | "z")
 }
 
 pub fn resolve_kind(op: Op, out: Out, kinds: &[Kind]) -> Kind {
@@ -1048,6 +1457,15 @@ pub fn parse_text(src: &str, s: &dyn Scope) -> (Vec<String>, Vec<Expr>) {
             Some((None, Stmt::Expr(e))) => {
                 lits[last].push_str(&rest[..i]);
                 exprs.push(e);
+                lits.push(String::new());
+            }
+            // The formula of a function
+            Some((None, Stmt::Function(_, e @ Expr::Call(..)))) => {
+                lits[last].push_str(&rest[..i]);
+                exprs.push(match e {
+                    Expr::Call(i, 0, a) if *a == Expr::Var(0) => Expr::Ref(i),
+                    e => Expr::Lambda(Box::new(e)),
+                });
                 lits.push(String::new());
             }
             _ => lits[last].push_str(&rest[..i + n + 1]),

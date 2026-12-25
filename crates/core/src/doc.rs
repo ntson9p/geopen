@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::expr::*;
+use crate::function::{Fun, with_doubt};
 use crate::json::{Json, ObjW};
 use crate::math::*;
 use crate::ops::*;
@@ -82,6 +83,10 @@ impl Node {
     pub fn is_free(&self) -> bool {
         self.op == Op::Free
     }
+    /// The letter of the variable of a function
+    pub fn var(&self) -> &str {
+        self.lits.first().filter(|_| self.kind == Kind::Function).map_or("x", |v| v)
+    }
     /// Can the pointer move it directly?
     pub fn is_movable(&self) -> bool {
         matches!(self.op, Op::Free | Op::PointOn | Op::PointIn) && !self.style.fixed
@@ -101,6 +106,8 @@ const NONE: u32 = u32::MAX;
 pub struct Doc {
     nodes: Vec<Arc<Node>>,
     vals: Vec<Value>,
+    /// Values that are only as good as the numbers of the machine and not proven
+    doubts: Vec<bool>,
     /// Position of each id in `nodes`
     pos: Vec<u32>,
     /// Decimals of values inside of texts
@@ -128,6 +135,9 @@ impl Scope for Doc {
     }
     fn name(&self, id: Id) -> &str {
         self.get(id).map_or("?", |n| &n.name)
+    }
+    fn digits(&self) -> usize {
+        self.digits
     }
 }
 
@@ -173,6 +183,7 @@ pub fn default_style(op: Op, kind: Kind) -> Style {
         Kind::Point if movable => 0x0288a8,
         Kind::Point => DARK,
         Kind::Angle => GREEN,
+        Kind::Function => BLUE,
         Kind::Curve if op == Op::Polyline => DARK,
         Kind::Polygon | Kind::Curve => ORANGE,
         Kind::Plane => 0x00838f,
@@ -255,9 +266,19 @@ impl Doc {
             self.pos[id] = i as u32;
         }
         self.vals = vec![Value::Undef; self.nodes.len()];
+        self.doubts = vec![false; self.nodes.len()];
         for i in 0..self.nodes.len() {
-            self.vals[i] = self.compute(i);
+            self.set(i);
         }
+    }
+    fn set(&mut self, i: usize) {
+        let (v, doubt) = with_doubt(|| self.compute(i));
+        self.vals[i] = v;
+        self.doubts[i] = doubt || self.nodes[i].deps.iter().any(|&d| self.index(d).is_some_and(|i| self.doubts[i]));
+    }
+    /// Is the value perhaps not exact, because no proof was found?
+    pub fn in_doubt(&self, id: Id) -> bool {
+        self.index(id).is_some_and(|i| self.doubts[i])
     }
 
     fn index(&self, id: Id) -> Option<usize> {
@@ -328,6 +349,7 @@ impl Doc {
                 _ => Value::Point(v3(n.st[0], n.st[1], n.st[2])),
             },
             Op::Expr => match n.args.first() {
+                Some(e) if n.kind == Kind::Function => Value::Function(Arc::new(Fun::new(e, &Within(self, n.var())))),
                 Some(e) if e.has_vars() => match e.solve(self) {
                     // `x + a*z = 1` with a = 0 is still a plane.
                     Value::Line(l) if n.kind == Kind::Plane => l.d.cross(Z).unit().map_or(Value::Undef, |n| Value::Plane(Plane { p: l.p, n: canonical(n) })),
@@ -353,7 +375,9 @@ impl Doc {
         for (i, l) in n.lits.iter().enumerate() {
             s.push_str(l);
             if let Some(e) = n.args.get(i) {
-                s.push_str(&crate::show::value(&e.eval(self), self.digits));
+                let (v, doubt) = with_doubt(|| e.eval(self));
+                s.push_str(if doubt && v.is_defined() { "≈" } else { "" });
+                s.push_str(&crate::show::value(&v, self.digits));
             }
         }
         s
@@ -373,7 +397,7 @@ impl Doc {
             let n = &self.nodes[i];
             if dirty[n.id as usize] || n.deps.iter().any(|&d| dirty[d as usize]) {
                 dirty[n.id as usize] = true;
-                self.vals[i] = self.compute(i);
+                self.set(i);
             }
         }
     }
@@ -403,6 +427,7 @@ impl Doc {
             },
             Value::Polygon(v) => (0.0, v.len() as f64),
             Value::Curve { .. } => (0.0, 1.0),
+            Value::Function(_) => (-0.5, 0.5),
             _ => return None,
         };
         // Unbounded paths are walked through a tangent map that covers the whole line.
@@ -416,6 +441,7 @@ impl Doc {
         };
         let pos = |s: f64| match &path {
             Value::Line(l) if l.ext != Extent::Segment => unbounded(s),
+            Value::Function(_) => 5.0 * unbounded(s),
             Value::Conic(c) if c.kind == ConicKind::Parabola => unbounded(s),
             Value::Conic(c) if c.kind == ConicKind::Hyperbola => {
                 let (k, sign) = if s < 0.5 { (s, 1.0) } else { (s - 1.0, -1.0) };
@@ -451,7 +477,7 @@ impl Doc {
         }
 
         // The same graph with other values.
-        let mut work = Doc { nodes: self.nodes.clone(), vals: self.vals.clone(), pos: self.pos.clone(), digits: self.digits };
+        let mut work = self.clone();
         let mut spot = |part: usize, s: f64| -> Option<V3> {
             work.vals[ip] = match &path {
                 Value::Num(n) => Value::Num(Num { v: s, ..*n }),
@@ -515,17 +541,26 @@ impl Doc {
     pub fn add(&mut self, name: Option<String>, def: Def) -> Id {
         let id = self.next_id();
         let name = name
-            .filter(|n| valid_name(n) && self.lookup(n).is_none())
+            .filter(|n| valid_name(n))
             .map(|n| plain_name(&n))
+            .filter(|n| !self.is_taken(n, def.kind))
             .unwrap_or_else(|| self.auto_name(&def));
         let node = self.node(id, name, def);
         debug_assert!(node.deps.iter().all(|&d| self.index(d).is_some()));
         self.pos.push(self.nodes.len() as u32);
         self.nodes.push(Arc::new(node));
         self.vals.push(Value::Undef);
-        let i = self.nodes.len() - 1;
-        self.vals[i] = self.compute(i);
+        self.doubts.push(false);
+        self.set(self.nodes.len() - 1);
         id
+    }
+
+    /// Would a new object with this name be mixed up with another one? `f'` belongs to `f`.
+    fn is_taken(&self, name: &str, kind: Kind) -> bool {
+        let (base, primes) = without_primes(name);
+        self.lookup(name).is_some()
+            || primes > 0 && self.lookup(base).is_some_and(|i| self.kind(i) == Kind::Function)
+            || kind == Kind::Function && self.nodes.iter().any(|n| without_primes(&n.name).0 == name)
     }
 
     pub fn auto_name(&self, def: &Def) -> String {
@@ -536,7 +571,7 @@ impl Doc {
             let mut n = self.name(*i).to_string();
             for _ in 0..4 {
                 n.push('\'');
-                if self.lookup(&n).is_none() && valid_name(&n) {
+                if !self.is_taken(&n, def.kind) && valid_name(&n) {
                     return n;
                 }
             }
@@ -578,6 +613,7 @@ impl Doc {
                 }
             }
             Kind::Text => &["text"],
+            Kind::Function => &["f", "g", "h", "p", "q", "r", "s"],
             _ => &["f", "g", "h", "i", "j", "l", "m", "n"],
         };
         let long = letters.len() == 1;
@@ -589,7 +625,7 @@ impl Doc {
                     _ if long => format!("{l}{i}"),
                     _ => format!("{l}_{i}"),
                 };
-                if self.lookup(&n).is_none() {
+                if !self.is_taken(&n, def.kind) {
                     return n;
                 }
             }
@@ -599,20 +635,31 @@ impl Doc {
 
     /// Reads a definition such as `Circle(A, 3)`. A missing solution index gives all of them.
     pub fn read(&self, src: &str) -> Result<(Option<String>, Vec<Def>), Error> {
-        self.read_as(src, None)
+        self.read_as(src, None, None)
     }
 
-    /// The same with the known kind of an equation, which may have no solution at the moment.
-    fn read_as(&self, src: &str, known: Option<Kind>) -> Result<(Option<String>, Vec<Def>), Error> {
-        let (name, mut stmt) = parse(src, self)?;
+    /// The same with the known kind of an equation, which may have no solution at the moment, or
+    /// with the variable of a function.
+    fn read_as(&self, src: &str, known: Option<Kind>, var: Option<&str>) -> Result<(Option<String>, Vec<Def>), Error> {
+        let (name, mut stmt) = parse_as(src, self, var)?;
         // Inside of other commands `Intersect(f, c)` means the first solution.
         match &mut stmt {
             Stmt::Expr(Expr::Cmd(_, _, v)) => v.iter_mut().for_each(|e| e.first_solution(self)),
-            Stmt::Expr(e) => e.first_solution(self),
+            Stmt::Expr(e) | Stmt::Function(_, e) => e.first_solution(self),
             Stmt::Equation(l, r) => [l, r].into_iter().for_each(|e| e.first_solution(self)),
             Stmt::Text(_) => {}
         }
+        let function = |var: String, e: Expr| Def { lits: if var == "x" { vec![] } else { vec![var] }, ..Def::new(Op::Expr, Kind::Function, vec![e]) };
         let def = match stmt {
+            Stmt::Function(var, e) => function(var, e),
+            // `y = sin(x)`: not a line or a conic, whatever the values of the sliders are
+            Stmt::Equation(Expr::Var(1), e) | Stmt::Equation(e, Expr::Var(1)) if known.is_none() && e.only_x() && e.degree().is_none_or(|d| d > 2) && !crate::function::quadratic(&e, self) => {
+                match e.kind(self)? {
+                    Kind::Num | Kind::Angle => crate::function::check(&e, self)?,
+                    k => return err("type", k.name()),
+                }
+                function("x".into(), e)
+            }
             Stmt::Text(t) => {
                 let (lits, args) = parse_text(&t, self);
                 Def { op: Op::Free, kind: Kind::Text, args, st: [0.0; 3], lits }
@@ -691,6 +738,9 @@ impl Doc {
                 self.replace(id, defs, src)?;
                 return Ok(vec![id]);
             }
+            if defs.first().is_some_and(|d| self.is_taken(&plain_name(n), d.kind)) {
+                return err("taken", n.clone());
+            }
         }
         let many = defs.len() > 1;
         Ok(defs
@@ -739,8 +789,35 @@ impl Doc {
 
     /// Changes the definition of an object and keeps its name, look and dependents.
     pub fn redefine(&mut self, id: Id, src: &str) -> Result<(), Error> {
-        let (_, defs) = self.read(src)?;
+        let var = self.get(id).filter(|n| n.kind == Kind::Function).map(|n| n.var().to_string());
+        let (_, defs) = self.read_as(src, None, var.as_deref())?;
         self.replace(id, defs, src)
+    }
+
+    /// Runs [`Doc::define`], or [`Doc::redefine`] with an object, and makes sliders for letters
+    /// without a meaning first: `f(x) = a x^2`.
+    pub fn define_with_sliders(&mut self, src: &str, id: Option<Id>) -> Result<(Vec<Id>, Vec<Id>), Error> {
+        let var = id.and_then(|i| self.get(i)).filter(|n| n.kind == Kind::Function).map(|n| n.var().to_string());
+        let mut sliders = vec![];
+        let mut first = None;
+        loop {
+            let done = match id {
+                Some(i) => self.redefine(i, src).map(|()| vec![i]),
+                None => self.define(src),
+            };
+            let e = match done {
+                Ok(v) => return Ok((v, sliders)),
+                Err(e) => e,
+            };
+            match missing(src, self, var.as_deref()).filter(|_| e.key == "unknown" && sliders.len() < 8) {
+                Some(n) => sliders.push(self.add(Some(n), Def::free(Kind::Num, [1.0, 0.0, 0.0]))),
+                None => {
+                    self.delete(&sliders);
+                    return Err(first.unwrap_or(e));
+                }
+            }
+            first.get_or_insert(e);
+        }
     }
 
     fn replace(&mut self, id: Id, mut defs: Vec<Def>, src: &str) -> Result<(), Error> {
@@ -755,6 +832,9 @@ impl Doc {
         let below = self.dependents(id);
         if node.deps.iter().any(|d| *d == id || below.contains(d)) {
             return err("circular", old.name);
+        }
+        if node.kind == Kind::Function && old.kind != Kind::Function && self.is_taken(&format!("{}'", old.name), Kind::Point) {
+            return err("taken", format!("{}'", old.name));
         }
         let asked = || self.nodes.iter().filter_map(|n| n.style.when.as_ref()).any(|e| uses(e, &[id]));
         if node.kind != old.kind && (!below.is_empty() || asked()) {
@@ -849,6 +929,7 @@ impl Doc {
         match self.lookup(name) {
             Some(i) if i == id => return Ok(()),
             Some(_) => return err("taken", name),
+            None if self.is_taken(&plain_name(name), self.kind(id)) => return err("taken", name),
             None => {}
         }
         match self.get_mut(id) {
@@ -916,6 +997,7 @@ impl Doc {
                 let [x, y, z] = n.st.map(show_num);
                 if n.st[2] == 0.0 { format!("({x}, {y})") } else { format!("({x}, {y}, {z})") }
             }
+            (Op::Expr, Kind::Function) => n.args.first().map_or(String::new(), |e| e.show(&Within(self, n.var()))),
             (Op::Expr, _) => match n.args.first() {
                 // Equations were stored as left − right.
                 Some(Expr::Bin('-', l, r)) if n.args[0].has_vars() => format!("{} = {}", l.show(self), r.show(self)),
@@ -962,6 +1044,9 @@ impl Doc {
             if n.op == Op::Expr {
                 // The kind of an equation cannot change while it is loaded.
                 o.str("kind", n.kind.name());
+            }
+            if n.var() != "x" {
+                o.str("var", n.var());
             }
             if let Some(p) = n.owner.filter(|&p| keep(p)).and_then(|p| self.get(p)) {
                 o.str("owner", &p.name);
@@ -1016,8 +1101,9 @@ impl Doc {
             }
             // With the name in front `k = y` stays an equation.
             let known = [Kind::Line, Kind::Plane, Kind::Circle, Kind::Conic, Kind::Sphere].into_iter().find(|k| o.str("kind") == Some(k.name()));
-            let (_, mut defs) = d.read_as(&format!("{name}: {def}"), known)?;
-            if defs.len() != 1 {
+            let var = (o.str("kind") == Some(Kind::Function.name())).then(|| o.str("var").unwrap_or("x"));
+            let (_, mut defs) = d.read_as(&format!("{name}: {def}"), known, var)?;
+            if defs.len() != 1 || var.is_some() && defs[0].kind != Kind::Function || d.is_taken(name, defs[0].kind) {
                 return err("file", name);
             }
             let mut def = defs.remove(0);
@@ -1150,6 +1236,7 @@ fn same_kind(v: Value, k: Kind) -> Value {
         Value::Conic(_) => matches!(k, Kind::Circle | Kind::Arc | Kind::Conic | Kind::Curve),
         Value::Polygon(_) => matches!(k, Kind::Polygon | Kind::Curve),
         Value::Curve { .. } => k == Kind::Curve,
+        Value::Function(_) => k == Kind::Function,
         Value::Sphere { .. } => k == Kind::Sphere,
         Value::Solid(_) => k == Kind::Solid,
         Value::Text { .. } => k == Kind::Text,
@@ -1167,6 +1254,8 @@ fn middle(x: &Value) -> V3 {
         Value::Polygon(p) => p.iter().fold(ORIGIN, |s, &q| s + q) * (1.0 / p.len().max(1) as f64),
         Value::Solid(s) => s.center() + X,
         Value::Plane(p) => p.foot(ORIGIN),
+        // A place where it has a value
+        Value::Function(f) => [1.0, 0.0, -1.0, 2.0, -2.0, 3.0, 5.0, 0.5, -0.5, 10.0].into_iter().find(|&x| with_doubt(|| f.at(x, 0)).0.is_some()).map_or(ORIGIN, |x| v3(x, 0.0, 0.0)),
         _ => ORIGIN,
     }
 }
@@ -1387,6 +1476,107 @@ mod tests {
             assert_eq!(d.define(src).map_err(|e| e.key), Err(key), "{src}");
         }
         assert_eq!(d.len(), 2);
+    }
+
+    #[test]
+    fn functions_are_read() {
+        let mut d = doc(&["a = 2", "b = -3", "A = (1, 5)", "f(x) = x^2 - a", "s(t) = 5t^2 + b t"]);
+        // What is typed, how it is written again, and how it reads with the values of the sliders
+        for (src, def, text) in [
+            ("g(x) = 2x + 1", "2 * x + 1", "2x + 1"),
+            ("g(x) = f(x) + f'(x)", "f(x) + f'(x)", "f(x) + f′(x)"),
+            ("g(x) = f'' - f", "f''(x) - f(x)", "f′′(x) − f(x)"),
+            ("g(t) = s'(2t)", "s'(2 * t)", "s′(2t)"),
+            ("g(x) = a x^2 + b x + 1", "a * x^2 + b * x + 1", "2x² − 3x + 1"),
+            ("g(x) = ax^2+bx+1", "a * x^2 + b * x + 1", "2x² − 3x + 1"),
+            ("g(x) = |x| - |x - 1|", "abs(x) - abs(x - 1)", "|x| − |x − 1|"),
+            ("g(x) = ||x| - 1|", "abs(abs(x) - 1)", "||x| − 1|"),
+            ("g(x) = |1 - |x||", "abs(1 - abs(x))", "|1 − |x||"),
+            ("g(x) = 2|x||x+1|", "2 * abs(x) * abs(x + 1)", "2|x|·|x + 1|"),
+            ("g(x) = |x(1-|x|)|", "abs(x * (1 - abs(x)))", "|x(1 − |x|)|"),
+            ("g(x) = √x + √(x+1) + 2√3", "sqrt(x) + sqrt(x + 1) + 2 * sqrt(3)", "√x + √(x + 1) + 2√3"),
+            ("g(x) = x³ − 3x² + x⁻¹", "x^3 - 3 * x^2 + x^(-1)", "x³ − 3x² + x⁻¹"),
+            ("g(x) = sin x", "sin(x)", "sin(x)"),
+            ("g(x) = sin 2x cos x + 1", "sin(2 * x) * cos(x) + 1", "sin(2x)·cos(x) + 1"),
+            ("g(x) = sin^2 x + cos²(x)", "sin(x)^2 + cos(x)^2", "sin²(x) + cos²(x)"),
+            ("g(x) = sin⁻¹(x) + tan^-1(x)", "asin(x) + atan(x)", "arcsin(x) + arctan(x)"),
+            ("g(x) = xsin(x) + xe^x", "x * sin(x) + x * e^x", "x·sin(x) + x·e^x"),
+            ("g(x) = xf(x)", "x * f(x)", "x·f(x)"),
+            ("g(x) = log_2(x) + log(3, x) + lg x + ln x", "log(2, x) + log(3, x) + log(x) + ln(x)", "log(2, x) + log(3, x) + log(x) + ln(x)"),
+            ("g(x) = x^2, 0 <= x < 3", "If(0 <= x < 3, x^2)", "x², 0 ≤ x < 3"),
+            ("g(x) = If(x < 0, -x, x)", "If(x < 0, -x, x)", "{−x, x < 0; x}"),
+            ("g(x) = If(x < 0, 1, x > 2, x)", "If(x < 0, 1, x > 2, x)", "{1, x < 0; x, x > 2}"),
+            ("g(x) = 3", "3", "3"),
+            ("g(x) = a", "a", "2"),
+            ("g = x^2", "x^2", "x²"),
+            ("y = x^3 - x", "x^3 - x", "x³ − x"),
+            ("y = 1/x", "1 / x", "1/x"),
+            ("sin(x)/x", "sin(x) / x", "sin(x)/x"),
+            ("f'(x)", "f'(x)", "f′(x)"),
+            ("f'", "f'(x)", "f′(x)"),
+            ("g(x) = x(x - 2)", "x * (x - 2)", "x(x − 2)"),
+            ("g(x) = (x+1)/(x-1)", "(x + 1) / (x - 1)", "(x + 1)/(x − 1)"),
+            ("g(x) = x(A) x", "x(A) * x", "x"),
+            ("g(x) = 2^x + x^(1/3)", "2^x + x^(1 / 3)", "2^x + x^(1/3)"),
+            ("g(x) = -x^2 - (-3)", "-x^2 - (-3)", "−x² + 3"),
+            ("g(x) = 1/2 x + 0.125x^2", "1 / 2 * x + 0.125 * x^2", "1/2·x + 0.125x²"),
+        ] {
+            let id = d.define(src).unwrap_or_else(|e| panic!("{src}: {e:?}"))[0];
+            let n = d.get(id).unwrap();
+            assert_eq!((n.kind, &*d.show_def(n)), (Kind::Function, def), "{src}");
+            assert_eq!(crate::show::value(d.value(id), 2), text, "{src}");
+            // The file says the same.
+            let e = load(&save(&d));
+            assert_eq!(save(&e), save(&d), "{src}");
+            assert_eq!(e.value(e.find(d.name(id)).unwrap()), d.value(id), "{src}");
+            d.delete(&[id]);
+        }
+        assert_eq!(d.get(d.find("s").unwrap()).unwrap().var(), "t");
+        for (src, key) in [
+            ("g(x) = x + y", "unknown"), ("g(t) = x", "unknown"), ("f(x) = f(x) + 1", "circular"), ("f'(x) = x", "name"), ("sin(x) = x", "equation"),
+            ("g(x) = x + A", "type"), ("g(x) = (x, 1)", "type"), ("x + y", "equation"), ("g(x) = h(x)", "unknown"), ("f(A)", "type"), ("f^2(x)", "syntax"),
+            ("g(x) = x, 3", "condition"), ("area(x) = x", "name"), ("f' = 3", "taken"), ("f(1, 2)", "arguments"), ("g(x) = x + foo", "unknown"), ("g(x) = |x", "syntax"),
+            ("g(x) = Distance(A, (x, 1))", "infunction"),
+        ] {
+            assert_eq!(d.define(src).map_err(|e| e.key), Err(key), "{src}");
+        }
+        assert_eq!(d.rename(d.find("a").unwrap(), "f'").unwrap_err().key, "taken");
+    }
+
+    #[test]
+    fn functions_have_values() {
+        let mut d = doc(&["a = 2", "f(x) = x^2 - a", "b = f(3)", "c = f'(3) + f''(0)", "g(x) = If(x < 1, 2x, x <= 3, x^2)", "u = g(1)", "v = g(5)", "h(x) = sin(x)/x", "w = h(0)", "P = (a, f(a))"]);
+        let v = |d: &Doc, n: &str| d.value(d.find(n).unwrap()).number();
+        assert_eq!((v(&d, "b"), v(&d, "c"), v(&d, "u"), v(&d, "v"), v(&d, "w")), (Some(7.0), Some(8.0), Some(1.0), None, None));
+        let a = d.find("a").unwrap();
+        d.set_state(a, [0.1, 0.0, 0.0]);
+        d.update(&[a]);
+        assert_eq!(v(&d, "b"), Some(8.9));
+        assert!(!d.in_doubt(d.find("b").unwrap()));
+        d.define("t = \"f(x) = {f}, f(1) = {f(1)}\"").unwrap();
+        assert!(matches!(d.value(d.find("t").unwrap()), Value::Text { s, .. } if s == "f(x) = x² − 0.1, f(1) = 0.9"), "{:?}", d.value(d.find("t").unwrap()));
+        // The letter of the variable stays when only the formula is changed.
+        d.define("s(t) = t^2").unwrap();
+        let s = d.find("s").unwrap();
+        d.redefine(s, "5").unwrap();
+        d.redefine(s, "3t + 1").unwrap();
+        assert_eq!((d.get(s).unwrap().var(), v(&d, "s")), ("t", None));
+        d.redefine(s, "s(u) = u^3").unwrap();
+        assert_eq!(d.get(s).unwrap().var(), "u");
+    }
+
+    #[test]
+    fn letters_become_sliders() {
+        let mut d = Doc::new();
+        let (new, sliders) = d.define_with_sliders("f(x) = a x^2 + b x + c", None).unwrap();
+        assert_eq!((new.len(), sliders.len()), (1, 3));
+        assert_eq!(d.define_with_sliders("g(x) = kx + m(x - 1)", None).unwrap().1.len(), 2);
+        assert_eq!(d.define_with_sliders("y = n x + 1", None).unwrap().1.len(), 1);
+        let n = d.len();
+        for (src, key) in [("p(x) = q x + r x + foo", "unknown"), ("u(x) = F(x)", "unknown"), ("Circle(Q, 2)", "unknown"), ("r + 1", "unknown")] {
+            assert_eq!(d.define_with_sliders(src, None).map_err(|e| e.key), Err(key), "{src}");
+        }
+        assert_eq!(d.len(), n);
     }
 
     #[test]

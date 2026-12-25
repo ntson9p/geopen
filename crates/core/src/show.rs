@@ -1,6 +1,8 @@
 //! Human-readable values.
 
+use crate::expr::{Expr, Func, Scope, show_num};
 use crate::math::*;
+use crate::ops::Op;
 use crate::value::*;
 
 /// Rounds to `d` decimals without trailing zeros and without "-0".
@@ -112,11 +114,139 @@ pub fn value(v: &Value, d: usize) -> String {
         Value::Polygon(p) => number(polygon_area(p), d),
         Value::Curve { runs, closed: true } => number(runs.iter().map(|r| polygon_area(r)).sum(), d),
         Value::Curve { .. } => String::new(),
+        Value::Function(f) => f.text.clone(),
         Value::Sphere { c, r } => format!(
             "{} + {} + {} = {}",
             square("x", c.x, d), square("y", c.y, d), square("z", c.z, d), number(r * r, d)
         ),
         Value::Solid(s) => number(s.volume(), d),
+    }
+}
+
+/// A formula as it is written by hand, with the present values of its sliders: `2x² − 1`
+pub fn formula(e: &Expr, s: &dyn Scope) -> String {
+    write(e, s).0
+}
+
+/// Slider values are rounded, unless they are short.
+fn short(v: f64, d: usize) -> String {
+    let n = (d..=6).find(|&n| number(v, n).replace('−', "-").parse() == Ok(v)).unwrap_or(d);
+    number(v, n)
+}
+
+/// The text and how strongly it holds together: 1 comparison, 2 sum, 3 product, 4 number in front of a letter, 5 power, 6 letter
+fn write(e: &Expr, s: &dyn Scope) -> (String, u8) {
+    let at = |e: &Expr, min: u8| {
+        let (t, k) = write(e, s);
+        if k < min { format!("({t})") } else { t }
+    };
+    let num = |v: f64, t: String| (t, if v < 0.0 { 2 } else { 6 });
+    match e {
+        Expr::Num(v) => num(*v, show_num(*v).replace('-', "−")),
+        Expr::Pi => ("π".into(), 6),
+        Expr::E => ("e".into(), 6),
+        Expr::Var(_) => (s.var().into(), 6),
+        Expr::Deg(a) => (format!("{}°", at(a, 6)), 5),
+        Expr::Ref(i) => match s.value(*i).number() {
+            Some(v) => num(v, short(v, s.digits())),
+            None => (s.name(*i).into(), 6),
+        },
+        Expr::Neg(a) => (format!("−{}", at(a, 3)), 2),
+        Expr::Bin(op @ ('+' | '-'), a, b) => {
+            let (l, (r, k)) = (write(a, s), write(b, s));
+            // `x² + −3x` is x² − 3x.
+            let (minus, r) = match r.strip_prefix('−').filter(|r| k == 2 && !r.contains([' '])) {
+                Some(r) => (*op == '+', r.to_string()),
+                None => (*op == '-', if k < 2 || k == 2 && *op == '-' { format!("({r})") } else { r }),
+            };
+            if l.0 == "0" {
+                return if minus { (format!("−{r}"), 2) } else { (r, 2) };
+            }
+            if r == "0" {
+                return l;
+            }
+            (format!("{} {} {r}", if l.1 < 2 { format!("({})", l.0) } else { l.0 }, if minus { '−' } else { '+' }), 2)
+        }
+        Expr::Bin('*', a, b) => {
+            let ((l, i), (r, j)) = (write(a, s), write(b, s));
+            // 0 · x is 0, but 0 · ln(x) has no value for x < 0.
+            if (l == "0" || r == "0") && e.degree().is_some() {
+                return ("0".into(), 6);
+            }
+            if l == "1" {
+                return (r, j);
+            }
+            if l == "−1" {
+                return (format!("−{}", if j < 3 { format!("({r})") } else { r }), 2);
+            }
+            let digit = |t: &str| t.starts_with(|c: char| c.is_ascii_digit() || c == '.');
+            let minus = i == 2 && l.starts_with('−') && !l.contains(' ');
+            let l = if i < 3 && !minus { format!("({l})") } else { l };
+            let r = if j < 3 { format!("({r})") } else { r };
+            let joined = l.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | '−')) && !digit(&r) || r.starts_with('(');
+            (format!("{l}{}{r}", if joined { "" } else { "·" }), if minus { 2 } else { 3 })
+        }
+        Expr::Bin('/', a, b) => (format!("{}/{}", at(a, 3), at(b, 5)), 3),
+        Expr::Bin('^', a, b) => {
+            let up = match **b {
+                Expr::Num(n) if n.fract() == 0.0 && n.abs() < 1000.0 => {
+                    let t: String = show_num(n).chars().map(|c| if c == '-' { '⁻' } else { ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'][c.to_digit(10).unwrap_or(0) as usize] }).collect();
+                    t
+                }
+                _ => format!("^{}", at(b, 6)),
+            };
+            let l = match &**a {
+                // sin²(x)
+                Expr::Fn(f, v) if v.len() == 1 && !up.starts_with(['^', '⁻']) && !matches!(f, Func::Sqrt | Func::Cbrt | Func::Abs) => {
+                    let (n, x) = (word(*f), write(&v[0], s).0);
+                    return (format!("{n}{up}({x})"), 5);
+                }
+                a => at(a, 6),
+            };
+            (format!("{l}{up}"), 5)
+        }
+        Expr::Bin('≡', a, b) => (format!("{} = {}", at(a, 2), at(b, 2)), 1),
+        Expr::Bin(op @ ('<' | '>' | '≤' | '≥' | '≠'), a, b) => (format!("{} {op} {}", at(a, 2), at(b, 2)), 1),
+        Expr::Bin('∧', a, b) => match (&**a, &**b) {
+            (Expr::Bin(o @ ('<' | '≤' | '>' | '≥'), x, m), Expr::Bin(p @ ('<' | '≤' | '>' | '≥'), n, y)) if m == n && matches!(o, '<' | '≤') == matches!(p, '<' | '≤') => {
+                (format!("{} {o} {} {p} {}", at(x, 2), at(m, 2), at(y, 2)), 1)
+            }
+            _ => (format!("{} ∧ {}", at(a, 1), at(b, 1)), 1),
+        },
+        Expr::Bin('∨', a, b) => (format!("{} ∨ {}", at(a, 1), at(b, 1)), 0),
+        Expr::Bin(op, a, b) => (format!("{} {op} {}", at(a, 6), at(b, 6)), 0),
+        Expr::Bool(b) => (b.to_string(), 6),
+        Expr::Not(a) => (format!("¬{}", at(a, 6)), 5),
+        Expr::Fn(Func::Abs, v) if v.len() == 1 => (format!("|{}|", write(&v[0], s).0), 6),
+        Expr::Fn(f @ (Func::Sqrt | Func::Cbrt), v) if v.len() == 1 => {
+            let a = &v[0];
+            let (t, k) = write(a, s);
+            (format!("{}{}", if *f == Func::Sqrt { '√' } else { '∛' }, if k < 6 || t.chars().count() > 1 && !matches!(a, Expr::Num(_)) { format!("({t})") } else { t }), 6)
+        }
+        Expr::Call(i, d, a) => (format!("{}{}({})", s.name(*i), "′".repeat(*d as usize), write(a, s).0), 6),
+        Expr::Lambda(a) => write(a, s),
+        Expr::Cmd(Op::If, _, v) if v.len() == 2 => (format!("{}, {}", write(&v[1], s).0, write(&v[0], s).0), 0),
+        Expr::Cmd(Op::If, _, v) => {
+            let part = |p: &[Expr]| match p {
+                [c, a] => format!("{}, {}", write(a, s).0, write(c, s).0),
+                _ => write(&p[0], s).0,
+            };
+            (format!("{{{}}}", v.chunks(2).map(part).collect::<Vec<_>>().join("; ")), 6)
+        }
+        Expr::Cmd(..) | Expr::Tuple(_) | Expr::Fn(Func::X | Func::Y | Func::Z, _) => match e.eval(s).number() {
+            Some(v) => num(v, short(v, s.digits())),
+            None => (e.show(s), 6),
+        },
+        Expr::Fn(f, v) => (format!("{}({})", word(*f), v.iter().map(|e| write(e, s).0).collect::<Vec<_>>().join(", ")), 6),
+    }
+}
+
+fn word(f: Func) -> &'static str {
+    match f {
+        Func::Asin => "arcsin",
+        Func::Acos => "arccos",
+        Func::Atan => "arctan",
+        f => f.name(),
     }
 }
 
