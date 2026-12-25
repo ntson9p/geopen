@@ -889,8 +889,21 @@ impl Engine {
                 let round = (0..12).map(|i| tidy(v3(x, 0.0, 0.0), w.sx * 10f64.powi(i)).x).find(|&q| away(q) <= 1.0);
                 Some([round.unwrap_or(x), 0.0, 0.0])
             }
-            _ if view == 0 => flat.project(path, inside, p),
-            _ => ops::project(path, inside, p),
+            _ => {
+                let on = |p: V3| if view == 0 { flat.project(path, inside, p) } else { ops::project(path, inside, p) };
+                let s = on(p)?;
+                let q = ops::place(path, inside, s)?;
+                // Less than a pixel away: a corner of the grid, or the outermost points of a circle
+                let mut round = vec![if view == 0 { flat.snap(q) } else { v3((q.x / step).round() * step, (q.y / step).round() * step, (q.z / step).round() * step) }];
+                if let Value::Conic(c) = path
+                    && c.is_circle()
+                {
+                    round.extend([v3(c.a, 0.0, 0.0), v3(-c.a, 0.0, 0.0), v3(0.0, c.a, 0.0), v3(0.0, -c.a, 0.0)].map(|d| c.c + d));
+                }
+                let near = |r: V3| if view == 0 { flat.apart(q, r) } else { q.dist(r) * space.scale };
+                let exact = |r: V3| on(r).filter(|&t| ops::place(path, inside, t).is_some_and(|w| w.dist(r) <= 1e-9 * (1.0 + r.len())));
+                round.into_iter().filter(|&r| r != q && near(r) <= 1.0).find_map(exact).or(Some(s))
+            }
         });
         self.doc.update(&[id]);
     }
@@ -1205,6 +1218,18 @@ impl Engine {
         }
         let start = self.doc.snapshot();
         let mut made: Vec<Id> = vec![];
+        if self.tool.id == "derivative"
+            && let Some(id) = self.doc.find(&args[0])
+        {
+            if crate::study::function(self.doc.value(id)).is_none() {
+                return err("graph", args[0].clone());
+            }
+            if self.doc.kind(id) != Kind::Function && self.doc.find(&format!("{}'", args[0])).is_some() {
+                // The image of a line has the name that its derivative needs.
+                made = self.doc.define(&format!("y(x) = {}(x)", args[0]))?;
+                args[0] = self.doc.name(made[0]).into();
+            }
+        }
         if self.tool.id == "attach" {
             // Keeps the point where it is, as far as the path allows.
             let Some(id) = self.doc.find(&args[0]) else { return err("type", args[0].clone()) };
@@ -1261,16 +1286,23 @@ impl Engine {
         Ok(())
     }
 
+    /// Reads a number or a formula for one, also `0,5` with a comma. Gives it as it can be used in commands.
+    fn number(&self, text: &str) -> Result<(String, Expr), Error> {
+        let read = |t: &str| {
+            let Stmt::Expr(e) = parse(t, &self.doc)?.1 else { return err("syntax", t) };
+            match e.kind(&self.doc)? {
+                Kind::Num | Kind::Angle => Ok((t.to_string(), e)),
+                k => err("type", k.name()),
+            }
+        };
+        read(text).or_else(|e| with_points(text).and_then(|t| read(&t).ok()).ok_or(e))
+    }
+
     /// Answers a question for a number or a text.
     pub fn answer(&mut self, text: &str) -> Result<(), Error> {
         match self.ask.clone() {
             Some(Ask::Number(form)) => {
-                let (_, stmt) = parse(text, &self.doc)?;
-                let Stmt::Expr(e) = stmt else { return err("syntax", text) };
-                match e.kind(&self.doc)? {
-                    Kind::Num | Kind::Angle => {}
-                    k => return err("type", k.name()),
-                }
+                let (text, _) = self.number(text)?;
                 self.try_build(form, Some(&format!("({text})")))
             }
             Some(Ask::Text(at)) => {
@@ -1731,8 +1763,7 @@ impl Engine {
     /// name and the values of each function; `null` where it has none. The limits may be terms.
     pub fn table(&self, ids: &[Id], from: &str, to: &str, step: &str) -> Result<String, Error> {
         let num = |s: &str| -> Result<f64, Error> {
-            let (_, Stmt::Expr(e)) = parse(s, &self.doc)? else { return err("syntax", s) };
-            match e.eval(&self.doc).number().filter(|v| v.is_finite()) {
+            match self.number(s)?.1.eval(&self.doc).number().filter(|v| v.is_finite()) {
                 Some(v) => Ok(v),
                 None => err("syntax", s),
             }
@@ -1740,7 +1771,7 @@ impl Engine {
         let (a, b, d) = (num(from)?, num(to)?, num(step)?);
         let (a, b) = (a.min(b), a.max(b));
         if d <= 0.0 {
-            return err("syntax", step);
+            return err("step", step);
         }
         let n = ((b - a) / d * (1.0 + 1e-12)).floor();
         if n >= 1000.0 {
@@ -1769,9 +1800,10 @@ impl Engine {
         let mut o = ObjW::new(&mut s);
         o.raw("x", &list(x.iter().map(|&v| Some(show::short(v, digits))).collect()));
         let mut columns = String::from("[");
-        for (n, v) in self.doc.iter().filter(|(n, _)| ids.contains(&n.id)) {
-            let Value::Function(f) = v else { continue };
-            let at = |&x: &f64| match with_doubt(|| f.at(x, 0)) {
+        // Every one of them gets a column, also a parabola that a slider has made an ellipse.
+        for (n, v) in self.doc.iter().filter(|(n, _)| ids.contains(&n.id) && ops::Ty::Fx.accepts(n.kind)) {
+            let f = crate::study::function(v);
+            let at = |&x: &f64| match with_doubt(|| f.as_ref()?.at(x, 0)) {
                 (Some(y), doubt) => Some(format!("{}{}", if doubt { "≈ " } else { "" }, show::number(y, digits))),
                 (None, doubt) => doubt.then(|| "?".into()),
             };
@@ -1788,7 +1820,7 @@ impl Engine {
     }
     /// Value of a function at `x`
     pub fn at(&self, id: Id, x: f64) -> Option<f64> {
-        if let Value::Function(f) = self.doc.value(id) { f.at(x, 0) } else { None }
+        crate::study::function(self.doc.value(id))?.at(x, 0)
     }
 
     fn value_text(&self, n: &Node, v: &Value) -> String {
@@ -1810,6 +1842,9 @@ impl Engine {
                 // A formula without sliders is shown once only.
                 let plain = n.deps().iter().all(|&d| self.doc.kind(d) == Kind::Function);
                 o.str("var", n.var()).bool("plain", plain).str("formula", &self.doc.formula(n));
+            }
+            if crate::study::function(v).is_some() {
+                o.bool("graph", true);
             }
             if AREAS.contains(&n.op) {
                 o.bool("area", true);

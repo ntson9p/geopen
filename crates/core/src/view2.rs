@@ -161,7 +161,7 @@ impl View2 {
         self.steps().map(|s| s / if nice_lead(s) == 2 { 4.0 } else { 5.0 })
     }
     /// Distance in pixels
-    fn apart(&self, p: V3, q: V3) -> f64 {
+    pub fn apart(&self, p: V3, q: V3) -> f64 {
         if self.ratio == 1.0 { p.dist(q) * self.scale } else { hypot((p.x - q.x) * self.scale, (p.y - q.y) * self.sy()) }
     }
     /// The object as it is on the screen, for finding what is nearest there. Positions on it are the same.
@@ -360,7 +360,7 @@ impl View2 {
                 draw_point(out, sc, n, self.at(*p), 1.0);
             }
         }
-        let strokes = Strokes::new(self, &self.axis_lines(sc.set), shown.iter().copied());
+        let strokes = Strokes::new(self, &self.axis_lines(sc.set), shown.iter().copied()).spread(self, sc.doc, sc.set, &shown);
         for (n, v) in &shown {
             draw_label(out, self, sc, n, v, &strokes);
         }
@@ -580,11 +580,12 @@ impl View2 {
         for i in (a.x / step).ceil() as i64..=(b.x / step).floor() as i64 {
             let v = i as f64 * step;
             let px = self.at(v3(v, 0.0, 0.0))[0];
-            if i != 0 && px < self.w - 16.0 {
+            let t = show::number(v, digits(step));
+            if i != 0 && px < self.w - 16.0 && px > text_width(&t, 11.5) / 2.0 + 1.0 {
                 if (0.0..=self.h).contains(&o[1]) {
                     out.line([px, o[1] - 3.0], [px, o[1] + 3.0], c, 1.0, 1.0, 0);
                 }
-                out.text([px, y + 13.0], 11.5, c, 1.0, Anchor::Middle, true, &show::number(v, digits(step)));
+                out.text([px, y + 13.0], 11.5, c, 1.0, Anchor::Middle, true, &t);
             }
         }
         for i in (a.y / tall).ceil() as i64..=(b.y / tall).floor() as i64 {
@@ -606,14 +607,17 @@ impl View2 {
     pub fn hits(&self, doc: &Doc, set: &Settings, s: P2, tol: f64) -> Vec<Hit> {
         let p = self.world(s);
         let mut out = vec![];
-        for (n, v) in doc.iter().filter(|(n, v)| doc.is_shown(n) && is_flat(v)) {
+        let shown: Vec<_> = doc.iter().filter(|(n, v)| doc.is_shown(n) && is_flat(v)).collect();
+        let areas = shown.iter().any(|(_, v)| matches!(v, Value::Area(_)));
+        let places = if areas { Strokes::default().spread(self, doc, set, &shown) } else { Strokes::default() };
+        for (n, v) in shown {
             let d = |q: V3| self.apart(q, p);
             let hit = |rank: u8, d: f64, at: V3| Hit { id: n.id, rank, d, at, depth: n.id as f64, part: None };
             let reach = tol * 0.65 + n.style.width as f64 / 2.0;
             let curve = |q: V3| (d(q) <= reach).then(|| hit(2, d(q), q));
             let found = match v {
                 Value::Point(q) => (d(*q) <= tol + n.style.size as f64).then(|| hit(0, d(*q), *q)),
-                Value::Text { .. } | Value::Num(_) | Value::Area(_) => label(self, doc, set, n, v, &Strokes::default()).and_then(|Tag { at: q, anchor: a, text: t, .. }| {
+                Value::Text { .. } | Value::Num(_) | Value::Area(_) => label(self, doc, set, n, v, &places).and_then(|Tag { at: q, anchor: a, text: t, .. }| {
                     let b = label_box(q, a, &t, font_of(set, n));
                     let m = tol * 0.3;
                     (s[0] >= b[0] - m && s[0] <= b[2] + m && s[1] >= b[1] - m && s[1] <= b[3] + m).then(|| hit(1, 0.0, p))
@@ -659,7 +663,7 @@ impl View2 {
     /// Point or measurement whose label is under the pointer.
     pub fn label_at(&self, doc: &Doc, set: &Settings, s: P2) -> Option<(u32, [f32; 2])> {
         let mut all: Vec<_> = doc.iter().filter(|(n, v)| doc.is_shown(n) && n.kind != Kind::Text && is_flat(v)).collect();
-        let strokes = Strokes::new(self, &self.axis_lines(set), all.iter().copied());
+        let strokes = Strokes::new(self, &self.axis_lines(set), all.iter().copied()).spread(self, doc, set, &all);
         all.reverse();
         all.iter().find_map(|(n, v)| {
             let tag = label(self, doc, set, n, v, &strokes)?;
@@ -667,6 +671,18 @@ impl View2 {
             (s[0] >= b[0] - 2.0 && s[0] <= b[2] + 2.0 && s[1] >= b[1] && s[1] <= b[3]).then_some((n.id, tag.off))
         })
     }
+}
+
+/// The corners of the part of the drawing plane in space that shows the graphs
+pub fn around_graphs(doc: &Doc) -> Vec<V3> {
+    let graphs: Vec<&Fun> = doc.iter().filter(|(n, _)| doc.is_shown(n)).filter_map(|(_, v)| if let Value::Function(f) = v { Some(&**f) } else { None }).collect();
+    if graphs.is_empty() {
+        return vec![];
+    }
+    let (m, [w, h], _) = room(&graphs, &extent(doc, |_, v| is_flat(v)), false, 1.0);
+    // Half as wide again as what matters would be too much here, and there is one scale only.
+    let (w, h) = (0.7 * w, (0.7 * h).min(1.5 * w));
+    [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(a, b)| m + v3(a * w, b * h, 0.0)).into()
 }
 
 /// What to look at so that graphs show what matters: zeros, extrema, asymptotes, and the

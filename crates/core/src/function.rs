@@ -293,7 +293,7 @@ impl Code<'_> {
             Expr::Bin('^', a, b) => self.power(a, b),
             Expr::Fn(f, v) => self.func(*f, v, e),
             Expr::Call(i, d, a) => {
-                let Value::Function(f) = self.s.value(*i) else { return self.undef() };
+                let Some(f) = crate::study::function(self.s.value(*i)) else { return self.undef() };
                 if **a == Expr::Var(0) && *d == 0 {
                     return self.ops.extend_from_slice(&f.tape.ops);
                 }

@@ -4,7 +4,7 @@ use geopen_core::engine::{Engine, Mods};
 use geopen_core::expr::Scope;
 use geopen_core::math::*;
 use geopen_core::value::Value;
-use geopen_core::view::{Proj, sort_hits};
+use geopen_core::view::{Proj, Strokes, label, label_box, sort_hits};
 
 struct Fig(Engine);
 
@@ -259,6 +259,8 @@ fn fit_shows_what_matters() {
         (&["f(x) = 0.001 x^2 - 0.001"], &[[1.0, 0.0], [-1.0, 0.0], [0.0, -0.001]]),
         (&["f(x) = 1/x + 4", "Integral(f, 1, 3)"], &[[1.0, 5.0], [1.0, 0.0], [3.0, 4.3]]),
         (&["f(x) = 1/sqrt(x)", "Integral(f, 0, 1)"], &[[0.0, 0.0], [1.0, 1.0], [0.1, 3.0]]),
+        (&["f(x) = x^2, 6 <= x <= 8"], &[[6.0, 36.0], [8.0, 64.0]]),
+        (&["f(x) = sqrt(x - 3)"], &[[3.0, 0.0]]),
         (&["f(x) = 4 - x", "UpperSum(f, -4, 3, 7)"], &[[-4.0, 8.0], [3.0, 0.0]]),
     ] {
         let mut f = Fig::new(cmds);
@@ -293,6 +295,13 @@ fn fit_shows_what_matters() {
         let mut f = Fig::new(cmds);
         f.0.fit(0);
         assert_eq!(f.0.v2.ratio == 1.0, same, "{cmds:?} {}", f.0.v2.ratio);
+    }
+    // In space
+    let mut f = Fig::new(&["f(x) = sin(20x), 2 < x < 4"]);
+    f.0.fit(1);
+    for p in [v3(2.0, -1.0, 0.0), v3(2.0, 1.0, 0.0), v3(4.0, -1.0, 0.0), v3(4.0, 1.0, 0.0)] {
+        let [x, y] = f.0.v3.at(p);
+        assert!((0.0..=800.0).contains(&x) && (0.0..=600.0).contains(&y), "{p:?} {x} {y}");
     }
     // Circles stay round.
     let mut f = Fig::new(&["f(x) = 1000x^2", "c = Circle((0,0), 2)"]);
@@ -391,6 +400,83 @@ fn tools_for_functions() {
     assert!(f.0.state().contains("\"notice\":\"undefined|"), "{}", f.0.state());
 }
 
+/// `y = x^2` is a parabola and `y = 2x + 1` a line, but both are functions, too.
+#[test]
+fn lines_and_parabolas_are_functions() {
+    let mut f = Fig::new(&["c: y = x^2", "d: y = 2x + 1", "q: y^2 = x"]);
+    assert_eq!([f.0.at(f.id("c"), 3.0), f.0.at(f.id("d"), 3.0), f.0.at(f.id("q"), 4.0)], [Some(9.0), Some(7.0), None]);
+    f.0.set_tool("derivative");
+    f.click(2.0, 4.0);
+    assert_eq!(f.last(), "c'(x)");
+    assert_eq!(f.0.at(f.0.doc.iter().last().unwrap().0.id, 3.0), Some(6.0));
+    // Nobody can take the name that the derivative is written with.
+    let c = f.id("c");
+    assert_eq!(f.0.command("c' = 3").map_err(|e| e.key), Err("taken"));
+    f.0.command("k' = (1, 1)").unwrap();
+    assert_eq!(f.0.rename(c, "k").map_err(|e| e.key), Err("taken"));
+    f.0.rename(c, "m").unwrap();
+    assert_eq!(f.last(), "(1, 1)");
+    // The image of a line has this name already.
+    f.0.command("d' = Reflect(d, xAxis)").unwrap();
+    f.0.command("v = d'(2)").unwrap();
+    assert_eq!(f.0.numbers(f.id("v")), Some(vec![-5.0]));
+    f.0.set_tool("derivative");
+    let n = f.0.doc.len();
+    f.click(-3.0, -5.0);
+    assert_eq!(f.0.doc.len(), n + 2);
+    assert_eq!(f.0.at(f.0.doc.iter().last().unwrap().0.id, 7.0), Some(2.0));
+    f.0.undo();
+    assert_eq!(f.0.doc.len(), n);
+    // This one is no function.
+    f.click(4.0, 2.0);
+    assert!(f.0.state().contains("\"notice\":\"graph|q\""), "{}", f.0.state());
+    let t = f.0.table(&[f.id("m"), f.id("d"), f.id("q")], "0,5", "1", "0,5").unwrap();
+    assert!(t.contains("[\"0.25\",\"1\"]") && t.contains("[\"2\",\"3\"]") && t.contains("[null,null]"), "{t}");
+    assert_eq!(f.0.table(&[f.id("m")], "0", "1", "0").map_err(|e| e.key), Err("step"));
+    let s = f.0.save();
+    let mut g = Engine::new();
+    g.load(&s).unwrap();
+    assert_eq!((g.save(), g.values()), (s, f.0.values()));
+}
+
+/// A point that is dragged to the top of a circle is there, and the tangent is level.
+#[test]
+fn points_on_paths_get_round_places() {
+    for (path, to, want) in [("Circle((3, 3), 2)", [3.0000003, 5.0000001], [3.0, 5.0]), ("Circle((0.13, 0.27), 2)", [-1.8699, 0.2702], [-1.87, 0.27]), ("y = x/2", [2.003, 0.999], [2.0, 1.0])] {
+        let mut f = Fig::new(&[&format!("c: {path}"), "P = Point(c)", "t = Tangent(P, c)"][..if path.starts_with('y') { 2 } else { 3 }]);
+        let p = f.point("P");
+        f.0.set_tool("move");
+        f.drag(p, to, M);
+        let q = f.point("P");
+        assert!((q[0] - want[0]).hypot(q[1] - want[1]) < 1e-14, "{path} {q:?}");
+    }
+}
+
+#[test]
+fn labels_of_graphs_and_areas_keep_apart() {
+    for lines in [
+        &["f(x) = x^2/4", "Integral(f, 0, 2)", "LowerSum(f, 0, 2, 4)", "UpperSum(f, 0, 2, 4)", "TrapezoidalSum(f, 0, 2, 4)"][..],
+        &["f(x) = sin(x)", "g(x) = sin(x) + 0.1", "h(x) = sin(x) + 0.2", "p(x) = sin(x) - 0.1"],
+        &["f(x) = x^2", "g(x) = 1.01x^2", "h(x) = 1.02x^2"],
+        &["f(x) = x^2", "g(x) = 2 - x^2", "Area(f, g)", "Intersect(f, g)", "A_1 = (0, 1)"],
+    ] {
+        let mut f = Fig::new(lines);
+        let shown: Vec<_> = f.0.doc.iter().map(|(n, _)| n.id).collect();
+        f.0.style(&shown, "{\"label\":\"both\"}", true);
+        let (pr, doc, set) = (&f.0.v2, &f.0.doc, &f.0.set);
+        let shown: Vec<_> = doc.iter().collect();
+        let st = Strokes::new(pr, &[], shown.iter().copied()).spread(pr, doc, set, &shown);
+        let tags = shown.iter().filter(|(_, v)| matches!(v, Value::Function(_) | Value::Area(_))).filter_map(|(n, v)| label(pr, doc, set, n, v, &st));
+        let boxes: Vec<_> = tags.map(|t| label_box(t.at, t.anchor, &t.text, f64::from(set.font))).collect();
+        assert!(boxes.len() >= 3, "{lines:?}");
+        for (i, a) in boxes.iter().enumerate() {
+            for b in &boxes[..i] {
+                assert!(!(a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]), "{lines:?} {a:?} {b:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn sums_ask_for_the_number_of_bars() {
     let mut f = Fig::new(&["f(x) = x^2 / 4"]);
@@ -399,6 +485,9 @@ fn sums_ask_for_the_number_of_bars() {
         f.click(x, y);
     }
     assert!(f.0.state().contains("\"ask\":\"number\",\"default\":\"8\""), "{}", f.0.state());
+    for (n, key) in [("0", "bars"), ("2.5", "bars"), ("0,5", "bars"), ("-4", "bars"), ("100000", "bars"), ("A", "type"), ("4 4 (", "syntax")] {
+        assert_eq!(f.0.answer(n).map_err(|e| e.key), Err(key), "{n}");
+    }
     f.0.answer("4").unwrap();
     assert_eq!(f.last(), "UpperSum(f, x(A), x(B), 4)");
     assert_eq!(f.0.numbers(f.0.doc.iter().last().unwrap().0.id), Some(vec![0.9375]));

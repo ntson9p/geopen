@@ -12,6 +12,8 @@ export type ObjectInfo = {
   num?: number; range?: [number, number, number]; owner?: number;
   /** Of a function: its letter, the formula like in a book, and whether nothing else changes it */
   var?: string; formula?: string; plain?: boolean;
+  /** A function, or a line or parabola that is the graph of one */
+  graph?: boolean;
   /** A number that is drawn as an area */
   area?: boolean;
   /** For `boolean` */
@@ -242,7 +244,7 @@ export class GeoPen extends Base {
     if (json) return this.load(json);
     const text = [...this.childNodes].filter((n) => n.nodeType === 3 || (n as Element).localName === "template" || (n as Element).localName === "pre")
       .map((n) => ((n as HTMLTemplateElement).content ?? n).textContent).join("\n").trim();
-    if (text) this.#script(text);
+    if (text || this.querySelector(":scope > *:not(script)")) this.#script(text);
   }
   async #fetch(src: string, replace = false): Promise<void> {
     const turn = ++this.#asked;
@@ -272,6 +274,8 @@ export class GeoPen extends Base {
         this.dispatchEvent(new CustomEvent("error", { detail: e }));
       }
     }
+    // `<x` starts an element that HTML does not know, and takes the rest of the text along.
+    if ([...this.children].some((e) => e instanceof HTMLUnknownElement || /[^\w-]/.test(e.localName))) bad.push(this.#t("e.html"));
     if (bad.length) this.#ui.root.append(h("div", { class: "fail part", role: "alert" }, bad.slice(0, 3).join("\n")));
     if (!this.hasAttribute("view")) this.#setLayout(this.#needsSpace() ? "3d" : "2d");
     this.fit();
@@ -962,7 +966,7 @@ export class GeoPen extends Base {
       const to = e.relatedTarget as Node | null;
       if (to && to !== at && !el.contains(to)) this.#close();
     };
-    const el = h("div", { class: "pop menu", role: form ? "dialog" : "menu", "aria-label": at instanceof Element ? at.getAttribute("aria-label") : null, keydown: (e: KeyboardEvent) => {
+    const el = h("div", { class: "pop menu", tabindex: "-1", role: form ? "dialog" : "menu", "aria-label": at instanceof Element ? at.getAttribute("aria-label") : null, keydown: (e: KeyboardEvent) => {
       if ((e.target as Element).matches("input, select")) {
         // The arrows belong to the field, but Escape closes the menu from there, too.
         if (e.key === "Escape" && this.#close()) e.preventDefault();
@@ -1203,7 +1207,7 @@ export class GeoPen extends Base {
   #newForm(tool: string): void {
     if (tool === "checkbox") this.#newCheck();
     else if (tool === "function") this.#newFunction();
-    else if (tool === "table") this.#openTable(this.#state!.selected.filter((i) => this.#nameOf(i)?.kind === "function"));
+    else if (tool === "table") this.#openTable(this.#state!.selected.filter((i) => this.#nameOf(i)?.graph));
     else this.#newSlider();
   }
   #newFunction(): void {
@@ -1633,7 +1637,7 @@ export class GeoPen extends Base {
     const lab = o.label !== "none";
     this.#menu(at, [
       { label: h("b", {}, `${t("k." + o.kind)} `, ...rich(o.name)) },
-      ...(o.kind === "function" ? [{ label: t("table").split("|")[0] + "…", run: () => this.#openTable(ids.filter((i) => this.#nameOf(i)?.kind === "function")) }] : []),
+      ...(o.graph ? [{ label: t("table").split("|")[0] + "…", run: () => this.#openTable(ids.filter((i) => this.#nameOf(i)?.graph)) }] : []),
       ...(this.readOnly ? [] : [
         ...(isInput(o) || o.kind === "text" ? [] : [{ label: t("showLabel"), on: lab, run: style({ label: lab ? "none" : "name" }) }]),
         { label: t("showObject"), on: o.visible, run: style({ visible: !o.visible }) },
@@ -1823,10 +1827,12 @@ export class GeoPen extends Base {
         h("div", { class: "cells", tabindex: "0", role: "region", "aria-label": title }));
       this.#tableNow = "";
     }
-    const all = this.#objects.filter((o) => o.kind === "function");
-    let list = all.filter((o) => q.ids.includes(o.id));
-    if (!list.length) list = all.filter((o) => o.visible);
-    if (!list.length) list = all;
+    // Lines of a drawing are only wanted if somebody asks for them, or if there is nothing else.
+    let list = this.#objects.filter((o) => q.ids.includes(o.id) && ["function", "line", "circle", "conic"].includes(o.kind));
+    for (const all of [this.#objects.filter((o) => o.kind === "function"), this.#objects.filter((o) => o.graph)]) {
+      if (!list.length) list = all.filter((o) => o.visible);
+      if (!list.length) list = all;
+    }
     const cells = box.querySelector(".cells")!;
     const err = box.querySelector(".err")!;
     let text = "";

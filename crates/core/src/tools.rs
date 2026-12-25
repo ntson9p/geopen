@@ -199,7 +199,7 @@ pub static TOOLS: &[Tool] = tools! {
         [space] (Sphere, Sphere) => "Intersect($1, $2)";
     }
 
-    "derivative" Form !yes { (Fn) => "$1'(x)"; }
+    "derivative" Form !yes { (Fx) => "$1'(x)"; }
     "root" Form !yes { (Fx) => "Root($1)"; }
     "extremum" Form !yes { (Fx) => "Extremum($1)"; }
     "inflection" Form !yes { (Fx) => "InflectionPoint($1)"; }

@@ -158,6 +158,25 @@ impl Expr {
         }
     }
 
+    /// Calls `f` with every derivative `f'(…)` in it: the object, and which derivative.
+    pub fn derivatives(&self, f: &mut impl FnMut(Id, u8)) {
+        match self {
+            Expr::Call(i, d, a) => {
+                if *d > 0 {
+                    f(*i, *d);
+                }
+                a.derivatives(f);
+            }
+            Expr::Deg(a) | Expr::Neg(a) | Expr::Not(a) | Expr::Lambda(a) => a.derivatives(f),
+            Expr::Bin(_, a, b) => {
+                a.derivatives(f);
+                b.derivatives(f);
+            }
+            Expr::Fn(_, v) | Expr::Tuple(v) | Expr::Cmd(_, _, v) => v.iter().for_each(|e| e.derivatives(f)),
+            _ => {}
+        }
+    }
+
     /// Replaces the objects it refers to.
     pub fn rename(&mut self, f: &impl Fn(Id) -> Id) {
         match self {
@@ -349,10 +368,7 @@ impl Expr {
                 v => Some(v.clone()),
             },
             Expr::Lambda(a) => Some(Value::Function(Arc::new(Fun::new(a, s)))),
-            Expr::Call(i, d, a) => match s.value(*i) {
-                Value::Function(f) => n(f.at(num(a)?, *d)?),
-                _ => None,
-            },
+            Expr::Call(i, d, a) => n(crate::study::function(s.value(*i))?.at(num(a)?, *d)?),
             Expr::Neg(a) => match a.calc(s, at)? {
                 Value::Num(k) => Some(Value::Num(Num { v: -k.v, at: None, ..k })),
                 Value::Angle(k) => ang(-k.v),
@@ -1451,9 +1467,13 @@ impl Parser<'_> {
                 }
             };
         }
-        // `f(2)`, `f'(x)`, and `f` alone for `f(x)`
+        // `f(2)`, `f'(x)`, and `f` alone for `f(x)`. A line or a parabola is one, too, but it can have an image f'.
         let (base, primes) = without_primes(&n);
-        if let Some(i) = self.s.lookup(base).filter(|&i| self.s.kind(i) == Kind::Function) {
+        let line = |i: &Id| call && matches!(self.s.kind(*i), Kind::Line | Kind::Conic);
+        let own = object.filter(line);
+        let of = self.s.lookup(base).filter(|i| self.s.kind(*i) == Kind::Function || object.is_none() && line(i));
+        if let Some(i) = own.or(of) {
+            let primes = if own.is_some() { 0 } else { primes };
             if primes > PRIMES {
                 return err("syntax", n);
             }

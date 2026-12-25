@@ -580,6 +580,21 @@ impl Doc {
         if by.is_some() {
             return err("taken", name);
         }
+        // With a parabola c, `c'(x)` stands for its derivative as long as no object is called c'.
+        if primes > 0 || own.is_some() {
+            let mut used = false;
+            let mut look = |i: Id, d: u8| {
+                let of = |n: &str| format!("{n}{}", "'".repeat(d.into()));
+                used |= if own == Some(i) { self.lookup(&of(name)).is_some_and(|j| j != i) } else { of(self.name(i)) == name };
+            };
+            for n in &self.nodes {
+                n.args.iter().for_each(|a| a.derivatives(&mut look));
+                n.style.when.iter().for_each(|a| a.derivatives(&mut look));
+            }
+            if used {
+                return err("taken", name);
+            }
+        }
         match self.nodes.iter().find(|n| kind == Kind::Function && Some(n.id) != own && without_primes(&n.name).0 == name) {
             Some(n) => err("taken", n.name.clone()),
             None => Ok(()),
@@ -652,7 +667,7 @@ impl Doc {
                     _ if long => format!("{l}{i}"),
                     _ => format!("{l}_{i}"),
                 };
-                if !self.is_taken(&n, def.kind) {
+                if !self.is_taken(&n, def.kind) && self.lookup(&format!("{n}'")).is_none() {
                     return n;
                 }
             }

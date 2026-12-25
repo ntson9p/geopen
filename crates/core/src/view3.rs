@@ -134,7 +134,9 @@ impl View3 {
     }
     /// Shows everything beside the controls.
     pub fn fit(&mut self, doc: &Doc, cover: Cover) {
-        let Some((c, r)) = bounds(doc, |_, _| true) else {
+        let mut balls = extent(doc, |_, _| true);
+        balls.extend(crate::view2::around_graphs(doc).into_iter().map(|p| (p, 0.0)));
+        let Some((c, r)) = around(&balls) else {
             (self.target, self.scale, self.frame) = (ORIGIN, 50.0, None);
             return;
         };
@@ -144,7 +146,6 @@ impl View3 {
             return;
         }
         // What this direction shows of the objects, in the plane of the screen
-        let balls = extent(doc, |_, _| true);
         let span = |a: V3| {
             let lo = balls.iter().map(|b| (b.0 - c).dot(a) - b.1).fold(f64::MAX, f64::min);
             let hi = balls.iter().map(|b| (b.0 - c).dot(a) + b.1).fold(f64::MIN, f64::max);
@@ -436,7 +437,7 @@ impl View3 {
         for (n, s, _) in points.iter().filter(|p| !p.2) {
             draw_point(out, sc, n, *s, 1.0);
         }
-        let strokes = Strokes::new(self, &self.axis_lines(sc.set), shown.iter().copied());
+        let strokes = Strokes::new(self, &self.axis_lines(sc.set), shown.iter().copied()).spread(self, sc.doc, sc.set, &shown);
         for (n, v) in &shown {
             let ok = match v {
                 Value::Point(p) => {
@@ -973,7 +974,10 @@ impl View3 {
         let reach = self.reach(doc);
         let ray = self.ray(s);
         let mut out: Vec<Hit> = vec![];
-        for (n, v) in doc.iter().filter(|(n, v)| doc.is_shown(n) && v.is_defined()) {
+        let shown: Vec<_> = doc.iter().filter(|(n, v)| doc.is_shown(n) && v.is_defined()).collect();
+        let areas = shown.iter().any(|(_, v)| matches!(v, Value::Area(_)));
+        let places = if areas { Strokes::default().spread(self, doc, set, &shown) } else { Strokes::default() };
+        for (n, v) in shown {
             let r = tol * 0.65 + n.style.width as f64 / 2.0;
             let hit = |rank: u8, d: f64, at: V3, part: Option<(Op, u32)>| Hit { id: n.id, rank, d, at, depth: self.depth(at), part };
             let curve = |p: Option<V3>, part: Option<(Op, u32)>| {
@@ -998,7 +1002,7 @@ impl View3 {
                     (d <= tol + n.style.size as f64).then(|| hit(0, d, *p, None))
                 }
                 Value::Function(_) => curve(self.pick_on(v, s), None),
-                Value::Text { .. } | Value::Num(_) | Value::Area(_) => label(self, doc, set, n, v, &Strokes::default()).and_then(|Tag { at: q, anchor: a, text: t, .. }| {
+                Value::Text { .. } | Value::Num(_) | Value::Area(_) => label(self, doc, set, n, v, &places).and_then(|Tag { at: q, anchor: a, text: t, .. }| {
                     let b = label_box(q, a, &t, font_of(set, n));
                     let m = tol * 0.3;
                     let at = match v {
@@ -1065,7 +1069,7 @@ impl View3 {
     /// Point or measurement whose label is under the pointer.
     pub fn label_at(&self, doc: &Doc, set: &Settings, s: P2) -> Option<(u32, [f32; 2])> {
         let mut all: Vec<_> = doc.iter().filter(|(n, v)| doc.is_shown(n) && n.kind != Kind::Text && v.is_defined()).collect();
-        let strokes = Strokes::new(self, &self.axis_lines(set), all.iter().copied());
+        let strokes = Strokes::new(self, &self.axis_lines(set), all.iter().copied()).spread(self, doc, set, &all);
         all.reverse();
         all.iter().find_map(|(n, v)| {
             let tag = label(self, doc, set, n, v, &strokes)?;

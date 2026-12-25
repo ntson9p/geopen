@@ -133,6 +133,27 @@ pub fn sort_hits(v: &mut [Hit]) {
 }
 
 /// `sure` tells whether the value is proven.
+/// Above the last place of a graph on the right that is not too close to the border, and further left than `x` pixels
+fn on_graph(pr: &impl Proj, f: &Fun, x: f64) -> Option<[f64; 2]> {
+    let [w, h] = pr.window();
+    let v = pr.frame()?;
+    let runs: Vec<_> = f.plot(&v).runs.iter().flat_map(|r| crate::graph::clip(r, v.y0, v.y1)).collect();
+    let inside = |p: &[f64; 2]| p[0] > 24.0 && p[0] < x.min(w - 24.0) && p[1] > 24.0 && p[1] < h - 24.0;
+    let at = |p: &(f64, f64)| pr.at(v3(p.0, p.1, 0.0));
+    let steps = runs.iter().flat_map(|r| r.windows(2)).filter(|w| w.iter().all(|p| pr.sees(v3(p.0, p.1, 0.0)))).filter_map(|w| {
+        // A long step can leave the window.
+        let (p, q) = (at(&w[0]), at(&w[1]));
+        let n = (hypot(q[0] - p[0], q[1] - p[1]) / 8.0).ceil().clamp(1.0, 400.0) as usize;
+        let on = (0..=n).rev().map(|i| i as f64 / n as f64).map(|t| [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]).find(inside)?;
+        Some((on, [q[0] - p[0], q[1] - p[1]]))
+    });
+    let (p, d) = steps.max_by(|a, b| a.0[0].total_cmp(&b.0[0]))?;
+    let l = hypot(d[0], d[1]).max(1e-9);
+    // To the upper left of it
+    let (nx, ny) = (d[1] / l, -d[0].abs() / l);
+    let nx = if d[0] < 0.0 { -nx } else { nx };
+    Some([p[0] + nx * 13.0, p[1] + ny * 13.0])
+}
 pub fn label_text(s: &Settings, n: &Node, v: &Value, sure: bool) -> Option<String> {
     let d = s.digits as usize;
     let about = if sure { "" } else { "≈ " };
@@ -194,27 +215,7 @@ pub fn label_place(pr: &impl Proj, n: &Node, v: &Value) -> Option<([f64; 2], Anc
     Some(match v {
         Value::Undef | Value::Bool(_) => return None,
         Value::Area(a) => mid(a.at)?,
-        // Above its last place on the right that is not too close to the border
-        Value::Function(f) => {
-            let [w, h] = pr.window();
-            let v = pr.frame()?;
-            let runs: Vec<_> = f.plot(&v).runs.iter().flat_map(|r| crate::graph::clip(r, v.y0, v.y1)).collect();
-            let inside = |p: &[f64; 2]| p[0] > 24.0 && p[0] < w - 24.0 && p[1] > 24.0 && p[1] < h - 24.0;
-            let at = |p: &(f64, f64)| pr.at(v3(p.0, p.1, 0.0));
-            let steps = runs.iter().flat_map(|r| r.windows(2)).filter(|w| w.iter().all(|p| pr.sees(v3(p.0, p.1, 0.0)))).filter_map(|w| {
-                // A long step can leave the window.
-                let (p, q) = (at(&w[0]), at(&w[1]));
-                let n = (hypot(q[0] - p[0], q[1] - p[1]) / 8.0).ceil().clamp(1.0, 400.0) as usize;
-                let on = (0..=n).rev().map(|i| i as f64 / n as f64).map(|t| [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]).find(inside)?;
-                Some((on, [q[0] - p[0], q[1] - p[1]]))
-            });
-            let (p, d) = steps.max_by(|a, b| a.0[0].total_cmp(&b.0[0]))?;
-            let l = hypot(d[0], d[1]).max(1e-9);
-            // To the upper left of it
-            let (nx, ny) = (d[1] / l, -d[0].abs() / l);
-            let nx = if d[0] < 0.0 { -nx } else { nx };
-            ([p[0] + nx * 13.0, p[1] + ny * 13.0], Anchor::Middle)
-        }
+        Value::Function(f) => (on_graph(pr, f, f64::INFINITY)?, Anchor::Middle),
         Value::Point(p) => near(*p, 4.0 + n.style.size as f64 * 0.8, -6.0 - n.style.size as f64 * 0.8)?,
         Value::Text { at, .. } => (pr.at(*at), Anchor::Left),
         Value::Num(k) => match n.op {
@@ -267,6 +268,8 @@ pub struct Strokes {
     /// The window in square cells with the numbers of the strokes in them
     cells: Vec<Vec<u32>>,
     cols: usize,
+    /// Labels of graphs and areas that others would cover, and how far they give way
+    moves: Vec<(Id, [f64; 2])>,
 }
 /// Side of a cell in pixels
 const CELL: f64 = 40.0;
@@ -322,6 +325,42 @@ impl Strokes {
         st.marks = marks;
         st.sort_into_cells(pr.window());
         st
+    }
+    /// Finds room for the labels of graphs and areas, which often have the same place: one below the other for
+    /// areas, and further back on the same graph. Labels that the user has moved stay where they are.
+    pub fn spread(mut self, pr: &impl Proj, doc: &Doc, s: &Settings, shown: &[(&Node, &Value)]) -> Strokes {
+        let of = |graph: bool| shown.iter().filter(move |(_, v)| if graph { matches!(v, Value::Function(_)) } else { matches!(v, Value::Area(_)) });
+        if of(true).count() + of(false).count() == 0 {
+            return self;
+        }
+        let around = |p: &V3| (pr.at(*p), 6.0);
+        let dots = shown.iter().filter_map(|(_, v)| if let Value::Point(p) = v { Some(around(p)) } else { None });
+        let mut taken: Vec<[f64; 4]> = dots.map(|(p, r)| [p[0] - r, p[1] - r, p[0] + r, p[1] + r]).collect();
+        for (n, v) in of(true).chain(of(false)) {
+            let Some(text) = label_text(s, n, v, !doc.in_doubt(n.id)) else { continue };
+            let Some((p, anchor)) = label_place(pr, n, v) else { continue };
+            let font = s.font as f64;
+            let place = |d: [f64; 2]| label_box([p[0] + d[0], p[1] + d[1]], anchor, &text, font);
+            let own = n.style.off.map(f64::from);
+            if own != [0.0; 2] {
+                taken.push(place(own));
+                continue;
+            }
+            let free = |d: &[f64; 2]| {
+                let b = place(*d);
+                !taken.iter().any(|t| b[0] < t[2] && t[0] < b[2] && b[1] < t[3] && t[1] < b[3])
+            };
+            let to = match v {
+                Value::Function(f) => std::iter::successors(Some(p), |q| on_graph(pr, f, q[0] - 12.0)).take(20).map(|q| [q[0] - p[0], q[1] - p[1]]).find(free),
+                _ => (0..14).map(|i| [0.0, font * 1.35 * f64::from((i + 1) / 2) * if i % 2 == 1 { -1.0 } else { 1.0 }]).find(free),
+            };
+            let to = to.unwrap_or([0.0; 2]);
+            taken.push(place(to));
+            if to != [0.0; 2] {
+                self.moves.push((n.id, to));
+            }
+        }
+        self
     }
     fn sort_into_cells(&mut self, [w, h]: [f64; 2]) {
         self.cols = (w / CELL) as usize + 1;
@@ -401,6 +440,9 @@ impl Strokes {
 /// Offset of a label: where the user dragged it, or for points a place next to the lines.
 fn label_off(pr: &impl Proj, s: &Settings, n: &Node, v: &Value, t: &str, st: &Strokes) -> Option<[f64; 2]> {
     let o = n.style.off.map(f64::from);
+    if let Some(m) = st.moves.iter().find(|m| m.0 == n.id) {
+        return Some(m.1);
+    }
     let (Value::Point(p), true) = (v, o == [0.0; 2]) else { return Some(o) };
     let p = pr.at(*p);
     let d = st.free(p);
@@ -636,9 +678,13 @@ impl Frame {
 
 /// Bounding ball of all visible bounded objects, `None` for an empty construction.
 pub fn bounds(doc: &Doc, keep: impl Fn(&Node, &Value) -> bool) -> Option<(V3, f64)> {
+    around(&extent(doc, keep))
+}
+/// The middle of some balls, and how far away they reach
+pub fn around(balls: &[(V3, f64)]) -> Option<(V3, f64)> {
     let mut lo = v3(f64::MAX, f64::MAX, f64::MAX);
     let mut hi = -lo;
-    for (p, r) in extent(doc, keep) {
+    for &(p, r) in balls {
         lo = v3(lo.x.min(p.x - r), lo.y.min(p.y - r), lo.z.min(p.z - r));
         hi = v3(hi.x.max(p.x + r), hi.y.max(p.y + r), hi.z.max(p.z + r));
     }
