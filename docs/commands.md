@@ -21,7 +21,7 @@ A command with several results makes all of them, `Intersect(c, d)` for example 
 `Intersect(c, d, 1)`. Each result keeps its number while the drawing moves. If a result does not exist in some position (the
 circles do not meet), it is shown as `?` and comes back later.
 
-Numbers: `+ - * / ^`, `2r` for `2*r`, `pi`, `e`, `°`, `sqrt`, `abs`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `ln`, `log`,
+Numbers: `+ - * / ^`, `2r` for `2*r`, `3x 4y` for `3*x*4*y` (but there is no blank inside of a number: `10000`), `pi`, `e`, `°`, `sqrt`, `abs`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `ln`, `log`,
 `exp`, `floor`, `ceil`, `round`, `min(a, b)`, `max(a, b)`, `cbrt`, `root(n, x)` (or `∛x`, `⁴√x`), `log(b, x)` or `log_2(x)` for another base, `cot`, `sec`,
 `csc`, `sinh`, `cosh`, `tanh`, `sign`, and `x(A)`, `y(A)`, `z(A)` for coordinates. Angles are in radians unless they carry `°`. Names of objects start with a letter; `A_1` is shown with a subscript. `xAxis`, `yAxis`, `zAxis` and
 `xOyPlane` exist in every drawing.
@@ -182,11 +182,14 @@ Results are exact: `√2` and not 1.41. Here `f` is a function, and `a` and `b` 
 | `Expand((x + 1)^3)`, `Expand(f)` | Products and powers of sums multiplied out |
 | `Factor(x^2 - 5x + 6)`, `Factor(f)` | A product of factors: (x − 3)(x − 2) |
 | `Derivative(f)`, `Derivative(f, 2)`, `Derivative(a t^2, t)` | Derivative as a formula, the second one, the one for the letter t |
-| `Integral(f)`, `Integral(a t^2, t)` | Antiderivative as a formula. It is one of them; any number can be added to it |
+| `Integral(f)`, `Integral(a t^2, t)`, `Integral(1/(x^2 + a), x)` | Antiderivative as a formula. It is one of them; any number can be added to it (+ C) |
 | `Solve(x^2 = 2)`, `Solve(f(x) = 1)`, `Solve(x^2 - 2)` | Solutions of an equation. Without a sign, the formula has to be 0 |
 | `Solve(a x^2 = b, x)`, `Solve(x^2 = a)` | Solutions for one letter, with the conditions for the others |
+| `Solve(T = 2pi sqrt(L/g), g)` | A formula rearranged for another letter: g = 4π²·L/T² for T > 0 and L ≠ 0 |
+| `Solve(a x > 6, x)` | An inequality with letters, case by case: {x > 6/a, a > 0; x < 6/a, a < 0} |
 | `Solve(x^2 > 4)`, `Solve(1 < x^2 < 9)`, `Solve(x^2 > 4 && x < 5)` | Solutions of inequalities, also of several at once |
-| `Solve({x + y = 3, x y = 2}, {x, y})`, `Solve(x + y = 3, x - y = 1)` | Solutions of a system of equations |
+| `Solve({x + y = 3, x y = 2}, {x, y})`, `Solve(x + y = 3, x - y = 1)`, `Solve({a x + y = 1, x + b y = 2}, {x, y})` | Solutions of a system of equations |
+| `Solve(c, d)`, `Solve(f = g)` | Common points of two circles or lines `c` and `d`, places where two functions have the same value |
 | `Solve(sin(x) = 1/2)`, `Solve(sin(x) = 1/2, 0, 2pi)` | Endlessly many solutions are written with a letter k for all whole numbers. With a range, only those in it are given |
 
 If the result is a formula in x, it is a function with a graph. Other results, with letters or solutions, are only written in the list.
@@ -198,7 +201,11 @@ Where an equation has no exact solution, like `cos(x) = x`, the solutions are de
 Every result is compared with the numbers that the calculation of graphs gives before it is shown.
 
 A condition such as `x ≠ 1` or `a ≠ 0` belongs to the result. Outside of it, the result says nothing: `Solve(a x = 1, x)` gives
-x = 1/a for a ≠ 0.
+x = 1/a for a ≠ 0. A result in braces has several cases, each with its condition behind it: `Derivative(If(x < 1, x^2, 2x - 1))`
+is {2x, x < 1; 2}, where the last case is for all other x.
+
+A decimal number that is typed is exact: `0.1 x` is x/10. A length that was measured in the drawing is not, so results with it
+carry `≈`. Digits that go on for ever are cut off and end with `…`.
 
 In the list, numbers and points are shown with their exact value, if there is a short one: √2 ≈ 1.41 or (π/6, 1/2) ≈ (0.52, 0.5).
 

@@ -428,7 +428,9 @@ impl Code<'_> {
             Expr::Cmd(op, ops::Kind::Num, v) if op.is_algebra() => match answer(*op, v, self.s) {
                 Ok(a) => {
                     doubt(a.sure);
-                    self.num(&a.e);
+                    // (x + a)¹² has the same values as its 13 terms, but they are found sooner and more exactly.
+                    let typed = *op == ops::Op::Expand && v.len() == 1 && v[0].degree().is_some_and(|n| n > 3);
+                    self.num(if typed { &v[0] } else { &a.e });
                 }
                 Err(why) => {
                     doubt(why == Fail::Undefined);

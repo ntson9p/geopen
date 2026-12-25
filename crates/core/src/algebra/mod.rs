@@ -49,6 +49,13 @@ pub(crate) fn spend(n: usize) -> Option<()> {
     Some(())
 }
 
+/// The result of a calculation and how many steps it took
+pub(crate) fn measured<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    let left = LEFT.get();
+    let r = f();
+    (r, left - LEFT.get())
+}
+
 /// Work with long numbers, where nothing can be given up on the way. The next [`spend`] sees it.
 pub(crate) fn burn(n: usize) {
     LEFT.set(LEFT.get().saturating_sub(n));

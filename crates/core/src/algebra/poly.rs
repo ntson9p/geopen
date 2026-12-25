@@ -2,7 +2,9 @@
 //! factoring and exact limits for every real zero.
 
 use super::int::{Int, Rat};
-use super::spend;
+use super::{measured, spend};
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 /// Coefficients, the one of the lowest power first. The last one is not 0.
 pub type Poly = Vec<Int>;
@@ -443,6 +445,30 @@ fn split(f: &Poly) -> Option<Vec<Poly>> {
 /// All factors that cannot be divided any further, with the number of times they are contained, and the number in
 /// front. `p` is not 0.
 pub fn factor(p: &Poly) -> Option<(Int, Vec<(Poly, u32)>)> {
+    if p.len() < 3 {
+        return factor_new(p);
+    }
+    // The same polynomial comes many times. It costs the same number of steps every time, or an answer could depend on
+    // what was asked before.
+    if let Some((r, n)) = FACTORS.with_borrow(|m| m.get(p).cloned()) {
+        spend(n)?;
+        return Some(r);
+    }
+    let (r, n) = measured(|| factor_new(p));
+    let r = r?;
+    FACTORS.with_borrow_mut(|m| {
+        if m.len() >= 500 {
+            m.clear();
+        }
+        m.insert(p.clone(), (r.clone(), n));
+    });
+    Some(r)
+}
+type Factors = (Int, Vec<(Poly, u32)>);
+thread_local! {
+    static FACTORS: RefCell<HashMap<Poly, (Factors, usize)>> = RefCell::default();
+}
+fn factor_new(p: &Poly) -> Option<Factors> {
     let c = content(p);
     let p = primitive(p);
     let x = p.iter().position(|v| !v.is_zero())?;

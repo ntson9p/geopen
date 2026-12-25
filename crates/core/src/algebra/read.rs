@@ -169,7 +169,30 @@ pub fn minus_first(u: &Frac) -> bool {
 }
 
 /// `n` as a product of prime numbers; a rest without small factors counts as one of them.
-pub fn primes(n: &Int) -> Option<Vec<(Int, i64)>> {
+pub fn primes(n: &Int) -> Option<Primes> {
+    if n.bits() < 24 {
+        return new_primes(n);
+    }
+    // Like the factors of a polynomial, this costs the same number of steps every time.
+    if let Some((r, k)) = PRIMES.with_borrow(|m| m.get(n).cloned()) {
+        super::spend(k)?;
+        return Some(r);
+    }
+    let (r, k) = super::measured(|| new_primes(n));
+    let r = r?;
+    PRIMES.with_borrow_mut(|m| {
+        if m.len() >= 500 {
+            m.clear();
+        }
+        m.insert(n.clone(), (r.clone(), k));
+    });
+    Some(r)
+}
+type Primes = Vec<(Int, i64)>;
+thread_local! {
+    static PRIMES: std::cell::RefCell<std::collections::HashMap<Int, (Primes, usize)>> = std::cell::RefCell::default();
+}
+fn new_primes(n: &Int) -> Option<Primes> {
     let mut n = n.abs();
     let mut out: Vec<(Int, i64)> = vec![];
     let mut p = 2i64;
