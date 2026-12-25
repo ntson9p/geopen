@@ -165,6 +165,7 @@ test("a frame address with a stray percent sign", async (t) => {
 
 test("removing and adding again keeps the drawing", async (t) => {
   await t.run(TRI);
+  await t.settle(); // before the first picture the canvas has another size
   const canvas = `document.querySelector("geo-pen").shadowRoot.querySelector("canvas")`;
   const wide = await t.p.evaluate(`${canvas}.width`);
   eq(await t.p.evaluate(() => {

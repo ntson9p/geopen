@@ -640,7 +640,7 @@ pub fn closest(f: &Fun, p: V3) -> Option<V3> {
     let s = spots(&t, 1, p.x - r, p.x + r);
     doubt(s.all);
     let ends = crate::graph::tears(&f.tape, p.x - r, p.x + r, r / 4096.0);
-    doubt(ends.crowds.is_empty());
+    doubt(ends.crowds.is_empty() && !ends.list.iter().any(|s| s.doubt));
     let ends = ends.list.iter().map(|s| Spot { p: s.p, sure: s.here.sure });
     let all = s.list.iter().copied().chain(ends).filter_map(|s| on(&f.tape, &s));
     let all = all.filter_map(|(v, sure)| if let Value::Point(p) = v { Some((p, sure)) } else { None });

@@ -69,6 +69,8 @@ pub struct Special {
     pub here: Side,
     /// Left and right of it
     pub sides: [Side; 2],
+    /// More could happen right beside it, closer than anybody can see.
+    pub doubt: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -83,12 +85,15 @@ pub struct Tears {
 impl Special {
     fn new(t: &Tape, p: Point, size: f64) -> Special {
         let side = |dir| look_in(t, Place::Beside(p, dir), size, f64::INFINITY);
-        Special { p, here: look(t, Place::On(p)), sides: [side(-1), side(1)] }
+        Special { p, here: look(t, Place::On(p)), sides: [side(-1), side(1)], doubt: false }
     }
     /// Is the graph continuous there, as far as known?
     pub fn joined(&self) -> bool {
         let Lim::At(v) = self.here.lim else { return false };
         self.sides.iter().all(|s| matches!(s.lim, Lim::At(l) if !l.and(v).is_empty()))
+    }
+    fn sure(&self) -> bool {
+        self.here.sure && self.sides.iter().all(|s| s.sure)
     }
     pub fn x(&self) -> f64 {
         let i = self.p.i;
@@ -115,7 +120,7 @@ impl Special {
         // Around it, so that its middle is the place
         let w = (here - i.lo).max(i.hi - here);
         let p = if other.is_empty() { i } else { I::new(here - w, here + w) };
-        Special { p: Point { i: p, q: Q::NONE }, here: at(here), sides }
+        Special { p: Point { i: p, q: Q::NONE }, here: at(here), sides, doubt: true }
     }
 }
 
@@ -180,6 +185,7 @@ pub fn tears(t: &Tape, a: f64, b: f64, px: f64) -> Tears {
                 && one.p.q.known()
             {
                 one.here.sure = false;
+                one.doubt = true;
             } else {
                 r.list.truncate(old);
                 r.list.push(Special::guess(t, hull));
@@ -247,9 +253,11 @@ fn refine(t: &Tape, g: I, size: f64, budget: &mut usize, list: &mut Vec<Special>
             let [l, r] = &s.sides;
             let fine = (covers(l, p.hi - g.lo) || far(l, g.lo, (p.lo - l.reach).next_up().min(p.lo.next_down())))
                 && (covers(r, g.hi - p.lo) || far(r, (p.hi + r.reach).next_down().max(p.hi.next_up()), g.hi));
-            let tiny = g.width() <= 1e-6 * px;
+            // Where nothing happens at the fraction itself, the place is another one close to it.
+            let tiny = g.width() <= 1e-6 * px && !(s.joined() && s.sure());
             if fine || tiny || g.width() <= 16.0 * f64::EPSILON * g.mag() {
                 s.here.sure &= fine || !tiny;
+                s.doubt = !fine && tiny;
                 list.push(s);
                 continue;
             }
@@ -257,16 +265,22 @@ fn refine(t: &Tape, g: I, size: f64, budget: &mut usize, list: &mut Vec<Special>
         if g.width() <= 8.0 * f64::EPSILON * g.mag() || g.width() < 1e-300 {
             // As narrow as numbers get. Perhaps one of them is the place itself.
             let mut v = g.lo;
-            let mut p = Point { i: g, q: Q::NONE };
+            let mut s = Special::new(t, Point { i: g, q: Q::NONE }, size);
             while v <= g.hi {
                 if let Some(q) = [Q::decimal(v), Q::exact(v)].into_iter().find(|q| q.known() && t.exact(*q).1) {
-                    p = Point::frac(q);
-                    break;
+                    let at = Special::new(t, Point::frac(q), size);
+                    let calm = at.joined() && at.sure();
+                    if !calm || !s.sure() {
+                        s = Special { doubt: calm, ..at };
+                    }
+                    if !calm {
+                        break;
+                    }
                 }
                 v = v.next_up();
             }
             *budget = budget.saturating_sub(40);
-            list.push(Special::new(t, p, size));
+            list.push(s);
             continue;
         }
         if *budget < 4 {

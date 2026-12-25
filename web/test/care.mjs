@@ -663,7 +663,12 @@ test("Tab leads out of a menu; no button without use", async (t) => {
   await t.el("[data-key=menu]").focus();
   await t.p.keyboard.press("Enter");
   await t.p.keyboard.press("Shift+Tab");
-  eq(await t.el(".menu").count(), 0);
+  await t.el(".menu").waitFor({ state: "detached", timeout: 3000 });
+  // Opened with the mouse, the focus stays on its button.
+  await t.el("[data-key=menu]").click();
+  await t.el(".menu").waitFor();
+  await t.p.keyboard.press("Shift+Tab");
+  await t.el(".menu").waitFor({ state: "detached", timeout: 3000 });
   await t.p.evaluate(() => document.querySelector("geo-pen").setAttribute("panel", "off"));
   eq(await t.el("[data-key=list]").isVisible(), false);
   await t.g((g) => (g.steps = true));

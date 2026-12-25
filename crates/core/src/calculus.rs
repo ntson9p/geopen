@@ -588,7 +588,7 @@ impl<'a> Hunt<'a> {
             return;
         }
         let f = tears(self.t, self.a, self.b, (self.b - self.a) / 4096.0);
-        self.out.all &= f.crowds.is_empty();
+        self.out.all &= f.crowds.is_empty() && !f.list.iter().any(|s| s.doubt);
         self.holes = f.list.iter().map(|s| s.p.i).collect();
         let g = Tape::new(vec![Op::X, Op::Call(std::sync::Arc::new(self.t.clone()), self.d as u8)]);
         let t = self.t;
@@ -1029,7 +1029,7 @@ fn area(t: &Tape, a: f64, b: f64, f: &Tears, tol: f64, enough: usize, n: usize) 
     }
     let mut todo: Vec<(f64, f64)> = parts.into_iter().rev().collect();
     // Between the places there are no gaps.
-    let whole = f.crowds.is_empty();
+    let whole = f.crowds.is_empty() && !f.list.iter().any(|s| s.doubt);
     // This much may be lost at places that are too wild.
     let mut spare = tol * 0.5;
     while let Some((l, r)) = todo.pop() {
@@ -1098,7 +1098,7 @@ pub fn steps(t: &Tape, a: f64, b: f64, around: (f64, f64), n: usize) -> Option<(
         return None;
     }
     let at = |i: usize| if i == n { b } else { a + (b - a) * i as f64 / n as f64 };
-    let mut sure = true;
+    let mut sure = !special.list.iter().any(|s| s.doubt);
     // All places that matter, with the values around them
     let mut list: Vec<(f64, Vec<I>)> = vec![];
     for s in &turns.list {
@@ -1186,7 +1186,7 @@ pub fn asymptotes(t: &Tape, range: Option<(f64, f64)>) -> Option<Asymptotes> {
         _ => return None,
     };
     let f = tears(t, a, b, (b - a) / 65536.0);
-    r.all &= f.crowds.is_empty();
+    r.all &= f.crowds.is_empty() && !f.list.iter().any(|s| s.doubt);
     for s in &f.list {
         if s.sides.iter().any(|s| matches!(s.lim, Lim::Pole(_))) {
             r.vertical.push(Spot { p: s.p, sure: s.sides.iter().all(|s| s.sure) });
@@ -1377,7 +1377,8 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong}");
-        for (f, a, b) in [("1/x", -1.0, 1.0), ("1/x", 0.0, 1.0), ("1/x^2", 0.0, 1.0), ("tan(x)", 0.0, 2.0), ("sqrt(x)", -1.0, 1.0), ("ln(x)", -1.0, 1.0), ("If(x < 1, x, x > 2, x)", 0.0, 3.0)] {
+        for (f, a, b) in [
+            ("floor(If(exp(x) > 4, x - x))", 0.4, 1.6),("1/x", -1.0, 1.0), ("1/x", 0.0, 1.0), ("1/x^2", 0.0, 1.0), ("tan(x)", 0.0, 2.0), ("sqrt(x)", -1.0, 1.0), ("ln(x)", -1.0, 1.0), ("If(x < 1, x, x > 2, x)", 0.0, 3.0)] {
             assert_eq!(integral(&tape(f), a, b, (a, b)), Err(true), "{f}");
         }
         // Endless waves: less exact, but right
