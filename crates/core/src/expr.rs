@@ -257,10 +257,12 @@ impl Expr {
                 match op {
                     '∧' | '∨' if x == K::Bool && y == K::Bool => K::Bool,
                     '<' | '>' | '≤' | '≥' | '≡' | '≠' if nums(x) && nums(y) => {
-                        // `α > 30` instead of `α > 30°` would compare with 30 radians.
+                        // `α > 30` instead of `α > 30°` would compare with 30 radians. In a function like
+                        // `If(atan(x) > 1, …)`, these are numbers.
                         for (k, e) in [(x, b), (y, a)] {
                             if let (K::Angle, Expr::Num(v)) = (k, &**e)
                                 && *v != 0.0
+                                && !self.has_vars()
                             {
                                 return err("type", format!("{} {} {}?", x.name(), shown_op(*op), if k == x { format!("{v}°") } else { y.name().into() }));
                             }

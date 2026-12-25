@@ -2,8 +2,12 @@
 
 Research date: 25 December 2026. Goal: function graphs, algebra and calculus in GeoPen, at least as accurate as GeoGebra.
 
-Items marked **[measured]** come from the prototype in [`research/spikes/functions`](../research/spikes/functions). Nothing of it is
-in the product yet. Everything else links to its source.
+**Step 1 of this plan is built** (see [What to build, in steps](#what-to-build-in-steps)): function graphs and calculus are part of
+GeoPen, with an engine of its own. The [commands](commands.md#functions) describe what it can do. The rest of this page is the study that
+led to it.
+
+Items marked **[measured]** come from the prototype in [`research/spikes/functions`](../research/spikes/functions), not from the
+engine in the product. Everything else links to its source.
 
 ## Recommendation
 
@@ -167,7 +171,7 @@ The judge found these faults in my own prototype. Each becomes a rule and a test
 
 Each step is complete and usable on its own.
 
-**Step 1: functions and calculus**
+**Step 1: functions and calculus (built)**
 - `f(x) = x^2 - a` with sliders, a domain (`0 ≤ x < 3`) and pieces (`If`), `f'`, `f''`, `f(2)`.
 - Graphs as above, with open and filled ends at jumps and a mark at single missing points.
 - A point on a graph; the tangent there; crossings of graphs with graphs, lines and circles.
@@ -185,7 +189,8 @@ Each step is complete and usable on its own.
 
 ## How to keep it right
 
-- The judge from this study runs in CI on every change, with chosen and with new random formulas.
+- The judge from this study runs in CI on every change, with chosen and with new random formulas: `judge/run.sh 7` does the same
+  with the random formulas number 7.
 - Every rule for intervals is checked with exact fractions, every function with Arb.
 - A second look at difficult pictures by eye, as for the geometry.
 - GeoGebra is not used as a judge: its licence restricts commercial use, and Arb gives guaranteed limits.

@@ -180,7 +180,7 @@ impl Jet {
         if self.is_none() || o.is_none() {
             return self.none();
         }
-        if self.con && self.c[0] == ZERO && o.def || o.con && o.c[0] == ZERO && self.def {
+        if self.def && o.def && (self.con && self.c[0] == ZERO || o.con && o.c[0] == ZERO) {
             return Jet::num(ZERO, self.n);
         }
         if self.con && !o.con {
@@ -229,6 +229,17 @@ impl Jet {
     }
     fn pow(&self, n: u32) -> Jet {
         let u = self.c[0];
+        if n == 2 && !self.is_none() {
+            let mut c = [ZERO; MAX];
+            c[0] = u.powi(2);
+            for k in 1..if self.con { 1 } else { self.n } {
+                c[k] = (0..k.div_ceil(2)).fold(ZERO, |s, j| s.add(self.c[j].mul(self.c[k - j]))).scale(2.0);
+                if k % 2 == 0 {
+                    c[k] = c[k].add(self.c[k / 2].powi(2));
+                }
+            }
+            return Jet { nz: self.nonzero(), ..self.with(self, c) };
+        }
         let mut g = [ZERO; MAX];
         // `n over k`, which is exact as long as it fits
         let mut b = ONE;
@@ -390,7 +401,8 @@ impl Jet {
         // t' = 1 − t²
         let (mut t, mut w) = ([ZERO; MAX], [ZERO; MAX]);
         t[0] = self.c[0].tanh();
-        w[0] = ONE.sub(t[0].powi(2)).and(I::new(0.0, 1.0));
+        // Far out this is much smaller than the rounding errors of t².
+        w[0] = ONE.sub(t[0].powi(2)).and(I::new(0.0, 1.0)).and(ONE.div(self.c[0].cosh().powi(2)));
         if !self.con {
             for k in 1..self.n {
                 let s = (1..=k).fold(ZERO, |s, j| s.add(self.c[j].mul(w[k - j]).scale(j as f64)));
@@ -558,16 +570,7 @@ impl Tape {
                     let (Some(b), Some(a)) = (st.pop(), st.pop()) else { break };
                     st.push(std::array::from_fn(|i| {
                         let (a0, b0) = (&a[i], &b[i]);
-                        match op {
-                            Op::Add => a0.add(b0),
-                            Op::Sub => a0.add(&b0.neg()),
-                            Op::Mul => a0.mul(b0),
-                            Op::Div if M == 2 && b0.c[0].has(0.0) => a0.div_at(b0, &a[M - 1], &b[M - 1]),
-                            Op::Div => a0.div(b0),
-                            Op::Max => a0.max(b0),
-                            Op::Min => a0.neg().max(&b0.neg()).neg(),
-                            _ => power(a0, b0),
-                        }
+                        if *op == Op::Div && M == 2 && b0.c[0].has(0.0) { a0.div_at(b0, &a[M - 1], &b[M - 1]) } else { two(op, a0, b0) }
                     }));
                 }
                 Op::Less | Op::LessEq | Op::Equal => {
@@ -624,18 +627,28 @@ impl Tape {
         let (mut st, mut tr, mut torn): (Vec<Q>, Vec<Option<bool>>, bool) = (vec![], vec![], false);
         // Of numbers that are no fractions like √3: does it surely exist (1), and is it not 0 (2)?
         let mut is: Vec<u8> = vec![];
+        // And between which numbers are they? That is enough to compare them with others.
+        let mut js: Vec<Jet> = vec![];
+        let order = |a: Q, b: Q, i: &Jet, j: &Jet| match a.cmp(b) {
+            None if i.def && j.def && i.c[0].hi < j.c[0].lo => Some(Ordering::Less),
+            None if i.def && j.def && i.c[0].lo > j.c[0].hi => Some(Ordering::Greater),
+            c => c,
+        };
         for op in &self.ops {
             let mut some = 0;
+            let mut j = Jet::num(NONE, 1);
             let v = match op {
                 Op::X => x,
                 Op::Con(v, q) => {
                     some = if v.is_empty() { 0 } else if v.has(0.0) { 1 } else { 2 };
+                    j = Jet::num(*v, 1);
                     *q
                 }
                 Op::Less | Op::LessEq | Op::Equal => {
                     let (Some(b), Some(a)) = (st.pop(), st.pop()) else { break };
                     is.truncate(st.len());
-                    let c = a.cmp(b);
+                    let (Some(l), Some(k)) = (js.pop(), js.pop()) else { break };
+                    let c = order(a, b, &k, &l);
                     torn |= c == Some(Ordering::Equal);
                     tr.push(c.map(|c| match op { Op::Less => c.is_lt(), Op::LessEq => c.is_le(), _ => c.is_eq() }));
                     continue;
@@ -660,6 +673,10 @@ impl Tape {
                         _ => None,
                     };
                     some = v.map_or(0, |i| is[i]);
+                    if let Some(i) = v {
+                        j = js[i];
+                    }
+                    js.truncate(s0);
                     let v = v.map_or(Q::NONE, |i| st[i]);
                     st.truncate(s0);
                     is.truncate(s0);
@@ -669,6 +686,8 @@ impl Tape {
                 Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Power | Op::Min | Op::Max => {
                     let (Some(b), Some(a)) = (st.pop(), st.pop()) else { break };
                     let (Some(n), Some(m)) = (is.pop(), is.pop()) else { break };
+                    let (Some(l), Some(k)) = (js.pop(), js.pop()) else { break };
+                    j = two(op, &k, &l);
                     match op {
                         Op::Mul | Op::Div => some = if *op == Op::Mul || n == 2 { m.min(n) } else { 0 },
                         Op::Power => {}
@@ -688,9 +707,9 @@ impl Tape {
                         Op::Power => {
                             torn |= a.is_zero();
                             let k = u32::try_from(b.n.unsigned_abs()).unwrap_or(u32::MAX);
-                            if b.is_whole() && a.sign() > 0 { if b.n < 0 { Q::ONE.div(a.pow(k)) } else { a.pow(k) } } else { Q::NONE }
+                            if a.is_zero() && b.sign() > 0 { a } else if b.is_whole() && a.sign() > 0 { if b.n < 0 { Q::ONE.div(a.pow(k)) } else { a.pow(k) } } else { Q::NONE }
                         }
-                        _ => match a.cmp(b) {
+                        _ => match order(a, b, &k, &l) {
                             None => Q::NONE,
                             Some(c) => {
                                 torn |= c.is_eq();
@@ -700,7 +719,11 @@ impl Tape {
                     }
                 }
                 _ => {
-                    let (Some(a), Some(m)) = (st.pop(), is.pop()) else { break };
+                    let (Some(a), Some(m), Some(k)) = (st.pop(), is.pop(), js.pop()) else { break };
+                    j = match op {
+                        Op::Call(t, d) => if k.is_none() { k } else { Tape::jet(t, k.c[0], usize::from(*d) + 1).shifted(usize::from(*d)) },
+                        _ => unary(op, &k),
+                    };
                     some = match op {
                         Op::Exp | Op::Cosh => 2 * m.min(1),
                         Op::Neg | Op::Pow(_) | Op::Abs | Op::Sinh | Op::Tanh | Op::Atan => m,
@@ -754,7 +777,11 @@ impl Tape {
                     }
                 }
             };
+            // A step of a number like √3
+            let step = matches!(op, Op::Floor | Op::Ceil | Op::Round | Op::Sign) && !v.known() && j.def && j.c[0].lo == j.c[0].hi;
+            let v = if step { Q::exact(j.c[0].lo) } else { v };
             st.push(v);
+            js.push(if v.known() { Jet::num(v.interval(), 1) } else { j });
             is.push(if v.known() { if v.is_zero() { 1 } else { 2 } } else { some });
         }
         (st.pop().unwrap_or(Q::NONE), torn)
@@ -800,9 +827,12 @@ impl Tape {
 
     /// Where the last value starts that the last step works on: `b` in `a b ÷`
     pub fn operand(&self) -> Option<usize> {
-        let (_, rest) = self.ops.split_last()?;
+        self.start(self.ops.len().checked_sub(1)?)
+    }
+    /// The same for the step `end`
+    pub fn start(&self, end: usize) -> Option<usize> {
         let (mut st, mut tr): (Vec<usize>, Vec<usize>) = (vec![], vec![]);
-        for (i, op) in rest.iter().enumerate() {
+        for (i, op) in self.ops[..end].iter().enumerate() {
             match op {
                 Op::X | Op::Con(..) => st.push(i),
                 Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Power | Op::Min | Op::Max => drop(st.pop()),
@@ -1003,7 +1033,7 @@ impl Tape {
                         Op::Min | Op::Max if a.is_nan() || b.is_nan() => f64::NAN,
                         Op::Min => a.min(b),
                         Op::Max => a.max(b),
-                        _ => if a > 0.0 { a.powf(b) } else { f64::NAN },
+                        _ => if a > 0.0 || a == 0.0 && b > 0.0 { a.powf(b) } else { f64::NAN },
                     }
                 }
                 _ => {
@@ -1106,17 +1136,34 @@ fn choose<const M: usize>(st: &[[Jet; M]], tr: &[[Tri; M]], i: usize, k: usize) 
     r
 }
 
+fn two(op: &Op, a: &Jet, b: &Jet) -> Jet {
+    match op {
+        Op::Add => a.add(b),
+        Op::Sub => a.add(&b.neg()),
+        Op::Mul => a.mul(b),
+        Op::Div => a.div(b),
+        Op::Max => a.max(b),
+        Op::Min => a.neg().max(&b.neg()).neg(),
+        _ => power(a, b),
+    }
+}
 fn power(a: &Jet, b: &Jet) -> Jet {
     let x = a.c[0].and(I::new(0.0, f64::INFINITY));
-    if a.is_none() || b.is_none() || x.is_empty() || x.hi <= 0.0 {
+    let e = b.c[0];
+    if a.is_none() || b.is_none() || x.is_empty() || x.hi <= 0.0 && e.hi <= 0.0 {
         return a.none();
     }
+    // 0 to the power of a positive number is 0. Like √x at 0, the power can have an end or a tip there.
+    let at_0 = |r: Jet| Jet { def: a.def && b.def && a.c[0].lo >= 0.0 && e.lo > 0.0, cont: a.cont && b.cont, smooth: 0, nz: false, con: false, ..r };
+    if x.hi <= 0.0 {
+        return at_0(Jet::num(ZERO, a.n).unknown(1));
+    }
     let r = b.mul(&a.ln(false)).exp();
-    let e = b.c[0];
     // Whole powers are exact.
     let whole = e.lo == e.hi && e.lo.fract() == 0.0 && e.lo.abs() < 1024.0;
     let v = if whole { x.powi(e.lo.abs() as u32) } else { x.powf(e) };
-    r.first(if whole && e.lo < 0.0 { ONE.div(v) } else { v })
+    let r = r.first(if whole && e.lo < 0.0 { ONE.div(v) } else { v });
+    if a.c[0].lo <= 0.0 { at_0(r) } else { r }
 }
 
 pub fn unary(op: &Op, a: &Jet) -> Jet {

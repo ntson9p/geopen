@@ -67,6 +67,8 @@ pub struct Side {
     pub all: I,
     /// `y = m x + b` far out: slope and height of the asymptote
     pub slant: Option<(I, I)>,
+    /// How often it had to go closer: a measure for the work
+    pub tries: usize,
 }
 
 impl Point {
@@ -309,6 +311,19 @@ impl Near {
             self.c.push(rest);
             self.end = self.end.min(self.lo + TERMS as i32 - 1);
         }
+        // Something that can be as large as it likes is not smaller because of a factor s, like e^(−ln s) · s.
+        // It counts as a term without that factor.
+        if self.c.iter().enumerate().any(|(i, c)| !c.is_finite() && (self.lo + i as i32 > 0 || i > 0)) {
+            let lo = self.lo.min(0);
+            let mut c = vec![ZERO; (1 - lo) as usize];
+            for (i, v) in self.c.iter().enumerate() {
+                let k = self.lo + i as i32;
+                let bound = v.is_finite() && k <= 0;
+                let j = if bound { (k - lo) as usize } else { -lo as usize };
+                c[j] = c[j].add(if bound { *v } else { v.mul(power(eps, k)) });
+            }
+            (self.lo, self.c, self.end) = (lo, c, self.end.min(0));
+        }
         while self.c.last() == Some(&ZERO) {
             self.c.pop();
         }
@@ -353,6 +368,8 @@ struct Walk {
     sure: bool,
     /// Could there be steps between the point and the bound?
     rough: bool,
+    /// Is there a logarithm that grows beyond all bounds, more slowly than every power?
+    slow: bool,
     last: bool,
 }
 
@@ -660,22 +677,34 @@ impl Walk {
             Op::Real(e, q) => (*e, *q),
             _ => return Err(Fail::Unknown),
         };
+        let odd = matches!(op, Op::Root(n) if n % 2 == 1);
         if let Lim::Pole(s) = v.lim {
             return match s {
-                1 if e.lo > 0.0 => Ok(Near::wild(ALL, v.lim)),
+                1 if e.lo > 0.0 => {
+                    let least = unary(op, &Jet::num(I::at(v.least), 1)).c[0].lo;
+                    Ok(Near { least: if least > 0.0 { least } else { 0.0 }, ..Near::wild(ALL, v.lim) })
+                }
                 1 => Ok(Near::wild(I::new(0.0, f64::INFINITY), Lim::At(ZERO))),
+                _ if odd => Ok(self.root(op, &v.neg())?.neg()),
                 _ => Err(Fail::Undefined),
             };
         }
-        let v = self.lead(v.clone())?;
+        let v = match self.lead(v.clone()) {
+            Err(Fail::Closer) if v.u.is_none() && !v.fixed() && e.lo > 0.0 && self.limit(v) == Lim::At(ZERO) => {
+                // x ln x: only that it goes to 0
+                let all = v.values(self.eps);
+                if all.lo < 0.0 && !odd {
+                    return Err(Fail::Closer);
+                }
+                return Ok(Near::wild(unary(op, &Jet::num(all, 1)).c[0], Lim::At(ZERO)));
+            }
+            v => v?,
+        };
         if v.is_zero() {
             return if e.lo > 0.0 { Ok(v) } else { Err(Fail::Undefined) };
         }
         if v.range(self.eps).sign() < 0 {
-            return match op {
-                Op::Root(n) if n % 2 == 1 => Ok(self.root(op, &v.neg())?.neg()),
-                _ => Err(Fail::Undefined),
-            };
+            return if odd { Ok(self.root(op, &v.neg())?.neg()) } else { Err(Fail::Undefined) };
         }
         let k = v.lo;
         // s^k to that power needs a finer s, or can only be bounded.
@@ -756,6 +785,7 @@ impl Walk {
         let flat = Near { u: None, ..v.shift(-k, if k % self.m == 0 { self.m } else { i32::MAX }) };
         let mut r = self.smooth(Some(op), &|x, n| unary(op, &Jet::x(x, n)), &flat)?;
         if k != 0 {
+            self.slow = true;
             if self.m < 2 {
                 return Err(Fail::Finer(2));
             }
@@ -836,7 +866,17 @@ impl Walk {
             Op::Root(_) | Op::Real(..) => return self.root(op, v),
             Op::Exp => return self.exp(v),
             Op::Ln | Op::Log10 => return self.ln(v, op),
-            Op::Abs => return Ok(if self.sign(v)? < 0 { v.neg() } else { v.clone() }),
+            Op::Abs => {
+                return match (self.sign(v), self.limit(v)) {
+                    (Ok(s), _) => Ok(if s < 0 { v.neg() } else { v.clone() }),
+                    // x ln x: not in which order, but that it goes to 0
+                    (Err(_), Lim::At(x)) if v.u.is_none() => {
+                        let abs = |v: I| I::new(v.mig(), v.mag());
+                        Ok(Near::wild(abs(v.values(self.eps)), Lim::At(abs(x))))
+                    },
+                    (Err(e), _) => Err(e),
+                };
+            }
             _ => {}
         }
         // e^(−∞) is a number like others, but e^(+∞) is not.
@@ -1040,7 +1080,12 @@ impl Walk {
         if b.is_zero() || b.u.is_none() && b.lo == 0 && b.c.len() == 1 && b.fixed() {
             return self.root(&Op::Real(b.at(0), b.q.as_ref().map_or(Q::NONE, |q| q.at(0))), a);
         }
-        let l = self.ln(a, &Op::Ln)?;
+        let a = self.lead(a.clone())?;
+        if a.is_zero() {
+            // 0 to the power of a positive number
+            return if self.sign(b)? > 0 { Ok(a) } else { Err(Fail::Undefined) };
+        }
+        let l = self.ln(&a, &Op::Ln)?;
         let u = self.mul(b, &l)?;
         self.exp(&u)
     }
@@ -1065,12 +1110,18 @@ pub fn look(t: &Tape, at: Place) -> Side {
 /// The same, but not further away than `size` (or, far out, not closer than 1 / `size`). If there
 /// is a limit, all values up to the distance `reach` differ by `tol` at most, if that is possible.
 pub fn look_in(t: &Tape, at: Place, size: f64, tol: f64) -> Side {
-    let nothing = Side { lim: Lim::Unknown, sure: false, rise: 0, flat: false, sign: 0, reach: 0.0, whole: false, all: ALL, slant: None };
+    let mut tries = 0;
+    let r = closer(t, at, size, tol, &mut tries);
+    Side { tries, ..r }
+}
+fn closer(t: &Tape, at: Place, size: f64, tol: f64, tries: &mut usize) -> Side {
+    let nothing = Side { lim: Lim::Unknown, sure: false, rise: 0, flat: false, sign: 0, reach: 0.0, whole: false, all: ALL, slant: None, tries: 0 };
     let guess = || guess(t, at).unwrap_or(nothing);
     let mut m = 1;
     let far = matches!(at, Place::Far(_));
     let mut k = 0;
     while k <= LAST && m <= 12 {
+        *tries += 1;
         // Distance, or 1/x far out
         let d = size * 0.0625f64.powi(k);
         let eps = d.powf(1.0 / f64::from(m));
@@ -1087,7 +1138,7 @@ pub fn look_in(t: &Tape, at: Place, size: f64, tol: f64) -> Side {
                 (Near { q: Some(q), ..Near::series(-m, vec![I::at(f64::from(dir))], i32::MAX) }, None)
             }
         };
-        let mut w = Walk { eps, m, p, pin: None, inner: None, sure: true, rough: false, last: k == LAST };
+        let mut w = Walk { eps, m, p, pin: None, inner: None, sure: true, rough: false, slow: false, last: k == LAST };
         let r = w.run(t, &x).and_then(|r| if r.lo < 0 && r.fixed() { w.lead(r) } else { Ok(r) });
         let sure = w.sure;
         // The bound that was used, rounded to the safe side
@@ -1132,6 +1183,10 @@ pub fn look_in(t: &Tape, at: Place, size: f64, tol: f64) -> Side {
             return match r.lim {
                 Lim::Unknown | Lim::Undefined => {
                     k += 1;
+                    if k > LAST && w.slow {
+                        // √x ln x: with x = s⁴ in place of s², the logarithm loses against the root.
+                        (k, m) = (0, m * 2);
+                    }
                     continue;
                 }
                 Lim::At(v) if fine(v) => Side { lim: r.lim, slant: far.then_some((ZERO, v)), ..side },
@@ -1166,7 +1221,7 @@ pub fn mass(t: &Tape, p: Point, dir: i32, size: f64, tol: f64) -> Option<Result<
         (c[0], c[m as usize]) = (p.i, I::at(f64::from(dir)));
         let q = Exact { lo: 0, c: vec![p.q, Q::int(dir.into())], end: i32::MAX };
         let x = Near { q: q.tidy().filter(|_| p.q.known()), ..Near::series(0, c, i32::MAX) }.tidy(eps);
-        let mut w = Walk { eps, m, p: Some(p), pin: None, inner: None, sure: true, rough: false, last: k == LAST };
+        let mut w = Walk { eps, m, p: Some(p), pin: None, inner: None, sure: true, rough: false, slow: false, last: k == LAST };
         let r = match w.run(t, &x).and_then(|r| if r.lo < 0 && r.fixed() { w.lead(r) } else { Ok(r) }) {
             Err(Fail::Closer) => {
                 k += 1;
@@ -1212,7 +1267,7 @@ fn guess(t: &Tape, at: Place) -> Option<Side> {
         Place::Beside(p, dir) => (8..34).map(|k| (if dir > 0 { p.i.hi } else { p.i.lo }) + f64::from(dir) * 0.5f64.powi(k) * (1.0 + p.i.mag())).collect(),
         Place::Far(dir) => (8..68).map(|k| f64::from(dir) * 2f64.powf(0.5 * f64::from(k))).collect(),
     };
-    let side = |lim| Side { lim, sure: false, rise: 0, flat: false, sign: 0, reach: 0.0, whole: false, all: ALL, slant: None };
+    let side = |lim| Side { lim, sure: false, rise: 0, flat: false, sign: 0, reach: 0.0, whole: false, all: ALL, slant: None, tries: 0 };
     let y: Vec<f64> = x.iter().map(|&x| t.val(x)).collect();
     if y.iter().all(|y| y.is_nan()) {
         return Some(side(Lim::Undefined));
@@ -1299,6 +1354,24 @@ mod tests {
         pole(right(&tape(&[&[X, Op::Real(PI_I.neg(), Q::NONE)]]), 0.0), 1);
         is(right(&tape(&[&[X, Op::Tan, X, Op::Div]]), 0.0), 1.0);
         is(left(&tape(&[&[X, Op::Sin, X, Op::Sub, X, Op::Pow(3), Op::Div]]), 0.0), -1.0 / 6.0);
+        // √x ln x, ∜x ln x, √x (ln x)²
+        is(right(&tape(&[&[X, Op::Root(2), X, Op::Ln, Op::Mul]]), 0.0), 0.0);
+        is(right(&tape(&[&[X, Op::Root(4), X, Op::Ln, Op::Mul]]), 0.0), 0.0);
+        is(right(&tape(&[&[X, Op::Root(2), X, Op::Ln, Op::Pow(2), Op::Mul]]), 0.0), 0.0);
+        // ∛(x ln x), √(−x ln x), |x ln x|
+        is(right(&tape(&[&[X, X, Op::Ln, Op::Mul, Op::Root(3)]]), 0.0), 0.0);
+        is(right(&tape(&[&[X, Op::Neg, X, Op::Ln, Op::Mul, Op::Root(2)]]), 0.0), 0.0);
+        is(right(&tape(&[&[X, X, Op::Ln, Op::Mul, Op::Abs]]), 0.0), 0.0);
+        // ∛(ln x), 1/∛(ln x), 1/√(−ln x)
+        pole(right(&tape(&[&[X, Op::Ln, Op::Root(3)]]), 0.0), -1);
+        is(right(&tape(&[&[n(1.0), X, Op::Ln, Op::Root(3), Op::Div]]), 0.0), 0.0);
+        is(right(&tape(&[&[n(1.0), X, Op::Ln, Op::Neg, Op::Root(2), Op::Div]]), 0.0), 0.0);
+        // x e^(−ln x) = 1, x cosh(ln x) = (x² + 1)/2, 1 + x e^(−2 ln x): never surely something else
+        let far = [&[X, X, Op::Ln, Op::Neg, Op::Exp, Op::Mul][..], &[X, X, Op::Ln, Op::Cosh, Op::Mul], &[n(1.0), X, X, Op::Ln, n(-2.0), Op::Mul, Op::Exp, Op::Mul, Op::Add]];
+        for (ops, v) in far.into_iter().zip([1.0, 0.5, f64::NAN]) {
+            let s = right(&tape(&[ops]), 0.0);
+            assert!(!s.sure || matches!(s.lim, Lim::At(y) if y.has(v)), "{ops:?} {s:?}");
+        }
         // sin(1/x) has no limit, x sin(1/x) has one.
         let s = tape(&[&[n(1.0), X, Op::Div, Op::Sin]]);
         assert!(!right(&s, 0.0).sure && !matches!(right(&s, 0.0).lim, Lim::At(_)));

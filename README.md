@@ -1,6 +1,6 @@
 # GeoPen
 
-Interactive plane and solid geometry for any web page: draw, drag, measure, turn. The kernel is written in Rust and runs as
+Interactive geometry and function graphs for any web page: draw, drag, measure, turn. The kernel is written in Rust and runs as
 WebAssembly in the reader's browser. There is no server, no framework and no dependency.
 
 ![A plane cuts a cube, in the full editor](docs/editor.png)
@@ -9,7 +9,10 @@ WebAssembly in the reader's browser. There is no server, no framework and no dep
   boxes, texts with live values, objects that are shown under a condition
 - **Space**: planes, pyramids, prisms, the five regular solids, cones, cylinders, frustums, spheres, cross-sections, solids divided
   by a plane, nets, angles and distances. Hidden edges are dashed exactly where they are hidden, in every direction
-- **Editor**: more than 70 tools, a command line, object list, undo, styles, copy and paste, comparison of objects, step by step playback, mouse,
+- **Functions**: graphs that are proven, not guessed from single points: with gaps, jumps, open and filled ends. Zeros, extrema,
+  inflection points, asymptotes, derivatives, tangents, integrals, areas between graphs, sums of rectangles, tables of values,
+  axes with different scales. What cannot be proven is marked with `≈`
+- **Editor**: more than 90 tools, a command line, object list, undo, styles, copy and paste, comparison of objects, step by step playback, mouse,
   touch and keyboard, English and Vietnamese, light and dark
 - **Export**: SVG, PNG, LaTeX (TikZ), a file of its own (JSON), HTML to paste into another page
 
@@ -30,6 +33,14 @@ Copy the files of `web/dist` to your site (see [Build](#build)).
   C = (1, 3)
   t = Polygon(A, B, C)
   c = Incircle(A, B, C)
+</geo-pen>
+
+<!-- a function with a slider -->
+<geo-pen readonly style="height: 400px">
+  a = 1
+  f(x) = x^3 - 3a x
+  Extremum(f)
+  Integral(f, 0, 1)
 </geo-pen>
 ```
 
@@ -86,7 +97,7 @@ same calls as messages: `frame.contentWindow.postMessage({ geopen: "run", args: 
 
 With React, Vue, Svelte or Angular, import `geopen.js` once and write `<geo-pen>` like any other element.
 
-`gallery.html` shows fourteen drawings, `index.html` is the editor as a full page that remembers the drawing.
+`gallery.html` shows eighteen drawings, `index.html` is the editor as a full page that remembers the drawing.
 
 ## Build
 
@@ -107,6 +118,7 @@ cd web && npm ci && npm run build && npm run serve
 | Test | Command |
 |---|---|
 | Kernel | `cargo test -p geopen-core` |
+| Graphs and calculus against another library | `judge/run.sh`, with a number for other random formulas. Needs `pip install python-flint numpy` |
 | Browser | `cd web && npm test`, with `BROWSER=firefox` or `webkit` for the others |
 
 ## How it is made
@@ -115,12 +127,13 @@ cd web && npm ci && npm run build && npm run serve
 crates/core    the kernel: objects, commands, tools, undo, files, cameras, hidden lines. Pure Rust without dependencies
 crates/wasm    a thin layer that makes the kernel callable from JavaScript
 web/src        the element: buttons, forms, keyboard, and a painter that draws the kernel's lists on a canvas
+judge          compares graphs, zeros, extrema and integrals with Arb, a library that shares no code with the kernel
 ```
 
 The kernel knows no browser. It takes pointer positions and returns a list of lines, areas and texts to draw, for the plane and for
 space. An iOS app can use the same kernel and needs only its own painter and buttons; the kernel already compiles for
 `aarch64-apple-ios` on every change. [`docs/architecture-options.md`](docs/architecture-options.md) explains the decision and the alternatives,
-[`docs/function-graphs.md`](docs/function-graphs.md) how function graphs and calculus could be added.
+[`docs/function-graphs.md`](docs/function-graphs.md) how function graphs and calculus work, and what could come next.
 
 Every object is defined by an expression over other objects. Moving a point computes only what depends on it. An object that is
 impossible at the moment (the circles do not meet) is undefined, never wrong, and comes back when it is possible again.

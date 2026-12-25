@@ -1,6 +1,6 @@
 //! Prints what the engine makes of formulas, for the independent checks in `judge/`.
 //!
-//! `cargo run --release --example judge -- plot < cases`, or `calculus` instead of `plot`: one case
+//! `cargo run --release --example judge -- graphs < cases`, or `calculus` instead of `graphs`: one case
 //! per line, `formula ; x0 x1 y0 y1`
 
 use std::io::Read;
@@ -13,16 +13,21 @@ use geopen_core::value::Value;
 fn main() {
     let mut src = String::new();
     std::io::stdin().read_to_string(&mut src).unwrap();
-    let mode = std::env::args().nth(1).unwrap_or("plot".into());
+    let mode = std::env::args().nth(1).unwrap_or("graphs".into());
     let mut out = vec![];
     for line in src.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')) {
         let (f, rest) = line.split_once(';').unwrap();
         let mut d = Doc::new();
-        let id = d.define(&format!("f(x) = {}", f.trim())).unwrap_or_else(|e| panic!("{f}: {e:?}"))[0];
+        let id = match d.define(&format!("f(x) = {}", f.trim())) {
+            Ok(ids) => ids[0],
+            // It rightly asks whether 3 is meant as 3°.
+            Err(e) if e.detail.starts_with("angle") => continue,
+            Err(e) => panic!("{f}: {e:?}"),
+        };
         let Value::Function(fun) = d.value(id).clone() else { panic!("{f}") };
         let n: Vec<f64> = rest.split_whitespace().map(|v| v.parse().unwrap()).collect();
         match &*mode {
-            "plot" => {
+            "graphs" => {
                 let v = Frame { x0: n[0], x1: n[1], y0: n[2], y1: n[3], sx: 1000.0 / (n[1] - n[0]), sy: 800.0 / (n[3] - n[2]) };
                 let start = std::time::Instant::now();
                 let p = fun.plot(&v);

@@ -282,6 +282,15 @@ impl Code<'_> {
         let Some((i, q)) = self.con(from) else {
             // The base comes first.
             self.ops.truncate(from);
+            self.num(a);
+            let zero = self.con(from).is_some_and(|c| c.1.is_zero());
+            self.ops.truncate(from);
+            if zero {
+                // 0^b is 0 for b > 0 and has no value otherwise.
+                self.ops.push(Op::num(0.0));
+                self.num(b);
+                return self.ops.extend([Op::Less, Op::num(0.0), Op::If(1, false)]);
+            }
             return self.two(a, b, Op::Power);
         };
         self.ops.truncate(from);

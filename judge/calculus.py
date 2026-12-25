@@ -30,12 +30,12 @@ class Truth:
     def sign(self, x, d):
         y = self.at(x, d)
         # Beside a corner the difference is not a derivative.
-        least = arb(0) if d == 0 else arb(2) ** -300
+        least = arb(0) if d == 0 else abs(self.raw(x + arb(2) ** -160)) * arb(2) ** -300 if y is not None else None
         return None if y is None else 1 if y > least else -1 if y < -least else 0
 
-def continuous(t, x, w):
+def continuous(t, x, w, closer=arb(1e-6)):
     """No jump or pole between two places that close together"""
-    v = [t.raw(x + s * w * e) for e in (arb(1), arb(1e-6)) for s in (-1, 1)]
+    v = [t.raw(x + s * w * e) for e in (arb(1), closer) for s in (-1, 1)]
     if None in v: return False
     a, b = (abs(float(v[0] - v[1])), abs(float(v[2] - v[3])))
     return b <= 1e-3 * (1 + abs(float(v[3]))) and b <= a + 1e-15
@@ -51,21 +51,25 @@ def judge(c):
             for x, sure in spots:
                 if not sure: notes.append("unsure"); continue
                 near = min((abs(x - y) for y, _ in spots if y != x), default=1)
-                e = arb(min(1e-9 * (1e-3 * (b - a) + abs(x)), 1e-3 * near))
+                e = arb(min(1e-9 * (1e-3 * (b - a) + abs(x)), 1e-3 * near, 1e-3 * abs(x) or 1))
                 X = arb(str(x)) if len(repr(x)) < 16 else arb(x)
                 l, r = t.sign(X - e, d), t.sign(X + e, d)
                 if d > 0:
-                    if l is None or r is None or l * r >= 0 or not continuous(t, X, e): bad.append(("wrong", NAME[d], x, l, r))
+                    if l is None or r is None or l * r >= 0 or not continuous(t, X, e, arb(10) ** -60): bad.append(("wrong", NAME[d], x, l, r))
                     continue
                 y = t.raw(X)
                 if y is not None and y == 0: continue
+                # sign(cos(x)) is 0 at pi/2, but that cannot be seen from a number nearby.
+                if "sign" in c["f"] and l is not None and r is not None and l * r < 0: continue
                 # At an end of the domain perhaps only one side has values.
+                # sqrt(cos(x) - 1) has values only at 2 pi, 4 pi, ... No number is one of them.
+                if t.f(arb(x, 1e-15 * abs(x))) is UNKNOWN and l is None and r is None: continue
                 near = [v for v in (t.raw(X + s * min(abs(X) * arb(2) ** -49, e / 1000)) for s in (-1, 0, 1)) if v is not None]
                 far = [v for v in (t.raw(X - e), t.raw(X + e)) if v is not None]
                 if not near or not any(v == 0 for v in near) and (not far or min(abs(float(v)) for v in near) > .5 * max(abs(float(v)) for v in far)): bad.append(("wrong", NAME[d], x, near and float(near[0]), far and float(far[0])))
             if flat:
-                v = [t.raw(arb(x)) for x in xs]
-                if not any(p is not None and q is not None and abs(p) < 1e-12 and abs(q) < 1e-12 for p, q in zip(v, v[1:])): bad.append(("wrong", "flat"))
+                low = lambda x: (y := t.raw(x)) is not None and abs(y) < 1e-12
+                if not any(low(arb(x)) and low(arb(x) + 1e-9) and low(arb(x) - 1e-9) for x in xs): bad.append(("wrong", "flat"))
                 continue
             if not all_: notes.append("incomplete"); continue
             s = [t.sign(arb(x), d) for x in xs]

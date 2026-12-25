@@ -22,8 +22,8 @@ A command with several results makes all of them, `Intersect(c, d)` for example 
 circles do not meet), it is shown as `?` and comes back later.
 
 Numbers: `+ - * / ^`, `2r` for `2*r`, `pi`, `e`, `°`, `sqrt`, `abs`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `ln`, `log`,
-`exp`, `floor`, `ceil`, `round`, `min(a, b)`, `max(a, b)`, and `x(A)`, `y(A)`, `z(A)` for coordinates. Angles are in radians
-unless they carry `°`. Names of objects start with a letter; `A_1` is shown with a subscript. `xAxis`, `yAxis`, `zAxis` and
+`exp`, `floor`, `ceil`, `round`, `min(a, b)`, `max(a, b)`, `cbrt`, `root(n, x)`, `log(b, x)` or `log_2(x)` for another base, `cot`, `sec`,
+`csc`, `sinh`, `cosh`, `tanh`, `sign`, and `x(A)`, `y(A)`, `z(A)` for coordinates. Angles are in radians unless they carry `°`. Names of objects start with a letter; `A_1` is shown with a subscript. `xAxis`, `yAxis`, `zAxis` and
 `xOyPlane` exist in every drawing.
 
 Conditions: `<`, `>`, `<=`, `>=`, `==`, `!=` (or `≤ ≥ ≠`), `0 < r < 2`, `&&` (and), `||` (or), `!` (not), `true`, `false`. Every object can
@@ -147,9 +147,17 @@ Here `f` and `g` are functions, `h` a line, `A` a point, and `r` a number. Where
 | `RectangleSum(f, 0, 2, 8)`, `RectangleSum(f, 0, 2, 8, 0)` | Sum of rectangles as high as the graph in the middle, or at another part of each: 0 is left, 1 is right |
 | `TrapezoidalSum(f, 0, 2, 8)` | Sum of 8 trapezoids |
 
-Results come from left to right. Without a range, a command searches the whole axis and proves that nothing is missing. Where
-that is impossible, because there are endless many like the zeros of `sin(x)`, it asks for a range. What could not be proven is
-marked with `≈`.
+Results come from left to right. Without a range, a command searches the whole axis. Where that is impossible, because there can be
+endlessly many like the zeros of `sin(x)`, it needs a range; in the editor, the input line takes the visible part of the axis then
+and says so. At most 64 results are made; if there are more, a smaller range is needed. Sums take up to 2000 parts.
+
+**What is certain.** Graphs, zeros, extrema and integrals are calculated with limits that contain the true value for sure. So a
+result without a mark is proven in all digits that are shown, and no other one was overlooked. What could not be proven is marked: values with `≈`,
+`≈ ?` if not even that much is known, and a pale column in the graph where its shape is not known, for example in
+`sin(1/x)` right beside 0. An open circle is a point that is missing, a filled one belongs to the graph.
+
+A graph ends where the formula has no value: `sqrt(x)` for x < 0, `1/x` at 0, `x^2/x` at 0 as well. A power with a variable
+in the exponent needs a positive base, or the base 0 and a positive exponent.
 
 ## Choosing
 

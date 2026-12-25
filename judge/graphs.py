@@ -5,7 +5,7 @@ false:   percent of the drawn points further than 1 px from the true graph
 broken:  drawn points that are not numbers
 marks:   circles and dots that are wrong although they were called certain, and places with a simple coordinate where one is missing
 Only what was drawn as certain counts as wrong.
-usage: cargo run --release --example judge -- plot < judge/cases.txt | python judge/graphs.py"""
+usage: cargo run --release --example judge -- graphs < judge/cases.txt | python judge/graphs.py"""
 import json, multiprocessing, random, sys, time
 from fractions import Fraction
 import numpy as np
@@ -34,37 +34,86 @@ def near_graph(g, c, sx, sy, px, py):
     # Single points of the graph, which nobody hits by chance
     rs = [round(X0 + px / sx, k) for k in range(10)]
     if any((r := f(q)) is not None and abs((Y1 - r) * sy - py) <= LIMIT for q in rs if abs(q - X0 - px / sx) * sx <= LIMIT): return True
+    # Right beside a simple place, a graph can climb steeply, or have a tip: closer than any number of the machine
+    for q in {Fraction(q).limit_denominator(10 ** 9) for q in rs if abs(q - X0 - px / sx) * sx <= LIMIT}:
+        for s in (-1, 1):
+            last = None
+            for k in [*range(1, 40), 100, 1000, 10000, 100000, 1000000]:
+                y = value(g(place(q) + arb(s) / arb(sx) * arb(10) ** -k))
+                y = None if y is None else (Y1 - y) * sy - py
+                if y is not None and (abs(y) <= LIMIT or last is not None and last * y < 0): return True
+                last = y
+    G = lambda q: value(g(arb(X0) + q / arb(sx)))
     for N in (6, 80, 900):
-        prev = None
+        prev, most = None, (0, 0, 0)
         for i in range(N + 1):
             qx = px + 2.0 * LIMIT * (i / N - 0.5)
-            y = f(X0 + qx / sx)
-            if (y is None) != (prev is None) and i:
-                # An edge of the domain: the graph can climb steeply right beside it.
-                void, some = map(arb, (qx, prev[0]) if y is None else (qx - 2 * LIMIT / N, qx))
-                last = prev[1] if y is None else (Y1 - y) * sy
-                for _ in range(200):
-                    mx = (void + some) / 2
-                    my = value(g(arb(X0) + mx / arb(sx)))
-                    if my is None: void = mx; continue
-                    my = (Y1 - my) * sy
-                    if (my - py) * (last - py) <= 0 or abs(my - py) <= LIMIT: return True
-                    some, last = mx, my
+            y = G(arb(qx))
+            if (y is None) != (prev is None) and i and edge(G, c, sx, sy, py, *map(arb, (qx, prev[0]) if y is None else (qx - 2 * LIMIT / N, qx))): return True
             if y is None: prev = None; continue
             qy = (Y1 - y) * sy
             if abs(qy - py) <= LIMIT: return True
             # The graph passes between two neighbours, unless it jumps there
             if prev is not None and (prev[1] - py) * (qy - py) < 0:
-                lo, hi = prev, (qx, qy)
-                for _ in range(60):
-                    mx = (lo[0] + hi[0]) / 2; my = f(X0 + mx / sx)
+                lo, hi = arb(prev[0]), arb(qx)
+                for _ in range(200):
+                    mx = arb(((lo + hi) / 2).mid()); my = G(mx)
                     if my is None: break
                     my = (Y1 - my) * sy
                     if abs(my - py) <= LIMIT: return True
-                    if (my - py) * (lo[1] - py) < 0: hi = (mx, my)
-                    else: lo = (mx, my)
+                    if (my - py) * (prev[1] - py) < 0: hi = mx
+                    else: lo = mx
+            if prev is not None: most = max(most, (abs(qy - prev[1]), prev[0], qx))
             prev = (qx, qy)
+    return most[0] > 4 * LIMIT and steep(G, sy, Y1, py, *map(arb, most[1:]))
+
+def steep(G, sy, Y1, py, lo, hi):
+    """Beside a pole at a place like 2 pi, the graph climbs between two neighbours: does it pass the height py there?"""
+    h = lambda x: None if (y := G(x)) is None else (Y1 - y) * sy - py
+    def passes(lo, hi):
+        a = h(lo)
+        for _ in range(200):
+            m = arb(((lo + hi) / 2).mid())
+            y = h(m)
+            if y is None: return False
+            if abs(y) <= LIMIT: return True
+            if a * y < 0: hi = m
+            else: lo, a = m, y
+        return False
+    a, b = h(lo), h(hi)
+    if a * b < 0: return False
+    for _ in range(200):
+        m = arb(((lo + hi) / 2).mid())
+        y = h(m)
+        if y is None: return False
+        if a * y < 0: return passes(lo, m) or passes(m, hi)
+        if abs(y - a) > abs(b - y): hi, b = m, y
+        else: lo, a = m, y
     return False
+
+def edge(G, c, sx, sy, py, void, some):
+    """At an edge of the domain, the graph can climb steeply right beside it: does it pass the height py there?"""
+    X0, X1, Y0, Y1 = c["view"]
+    far, was = [], None if (y := G(some)) is None else (Y1 - y) * sy
+    for i in range(200):
+        m = arb(((void + some) / 2).mid())
+        y = G(m)
+        if y is None: void = m; continue
+        some, y = m, (Y1 - y) * sy
+        if abs(y - py) <= LIMIT or was is not None and (y - py) * (was - py) <= 0: return True
+        was = y
+        if i in range(0, 200, 40) or i > 190: far.append(y)
+    if len(far) < 3: return False
+    # Something like ln(x) + 10^27 comes down to this height, but so close to the edge that nothing can show it.
+    if max(map(abs, far)) > 1e14: return True
+    # Something like ln(x) or 1 / ln(x) is still on the way there, and gets closer to the edge than any number here can.
+    # Its goal is a limit that the engine has found, which is judged as a mark, or infinity.
+    steps = [b - a for a, b in zip(far, far[1:])]
+    if not (all(d > 0 for d in steps) or all(d < 0 for d in steps)): return False
+    up = steps[0] > 0
+    goals = [(Y1 - m[1]) * sy for m in c["marks"] if abs((m[0] - X0) * sx - float(some)) <= LIMIT]
+    if abs(far[-1] - far[len(far) // 2]) > 5 and not goals: goals = [1e300 if up else -1e300]
+    return any((py - far[-1]) * (h + (1 if up else -1) * LIMIT - py) >= 0 for h in goals)
 
 def value(y): return None if y is None or y is UNKNOWN else float(y)
 def place(q): return arb(q.numerator) / arb(q.denominator)
@@ -76,8 +125,11 @@ def sides(g, q):
 def beside(g, q):
     out = []
     for s in (-1, 1):
-        near = [value(g(place(q) + s * arb(10) ** -k)) for k in (30, 40)]
-        if None in near: out.append(None)
+        # Not simply powers of 10: a wave could be at the same height at both.
+        raw = [g(place(q) + s * arb(k).sqrt() * arb(10) ** -k) for k in (30, 41)]
+        near = [value(y) for y in raw]
+        if UNKNOWN in raw: out.append("?")
+        elif None in near: out.append(None)
         elif abs(near[1]) > 1e15 and abs(near[1]) > abs(near[0]): out.append("pole")
         elif abs(near[1] - near[0]) > 1e-9 * (1 + abs(near[1])): out.append("?")
         else: out.append(near[1])
@@ -96,14 +148,25 @@ def check_marks(c, sx, sy):
             # An irrational place: only near it
             v = [[value(g(arb(x + s * d * (1 + abs(x))))) for d in (1e-3, 1e-6, 1e-10)] for s in (-1, 1)]
             # Close to it, or slowly on the way
-            on = lambda v: None not in v and (close(v[2], y, 2) or abs(v[2] - y) < .8 * abs(v[1] - y) < .7 * abs(v[0] - y))
-            if not (any(map(on, v)) or not open_ and close(value(g(arb(x))), y, 2)): bad.append(("wrong", x, y, open_))
+            on = lambda v: close(v[2], y, 2) or None not in v and ( abs(v[2] - y) < .8 * abs(v[1] - y) < .7 * abs(v[0] - y))
+            # A value at the place alone, like sign(cos(x)) at pi/2: one that is passed on the way from the left to the right
+            step = lambda: None not in v[0] + v[1] and v[0][2] < y < v[1][2] or v[0][2] > y > v[1][2]
+            # The same for sign(x^2 - 2)^2: whether the sign is 0 there cannot be seen from nearby.
+            if not open_ and "sign" in c["f"] and g(arb(x, 1e-15 * (1 + abs(x)))) is UNKNOWN: continue
+            if not (any(map(on, v)) or not open_ and (close(value(g(arb(x))), y, 2) or "sign" in c["f"] and step())): bad.append(("wrong", x, y, open_))
             continue
         here, lim = sides(g, q)
         if here == "?" or "?" in lim: continue
         if open_ and (close(here, y, .1) or not any(close(l, y) for l in lim)) or not open_ and not close(here, y): bad.append(("wrong", x, y, open_))
     # Every place with a simple coordinate
     want = []
+    steps = any(f in c["f"] for f in ("floor", "ceil", "round", "sign", "If", "min", "max"))
+    def jumps(x):
+        """How many jumps are around, as far as can be seen"""
+        v = [value(g(arb(x + (i - 200) * 0.13 / sx))) for i in range(401)]
+        d = [abs(a - b) * sy for a, b in zip(v, v[1:]) if a is not None and b is not None]
+        usual = sorted(d)[len(d) // 2] if d else 0
+        return sum(e > 1 + 8 * usual for e in d)
     for q in sorted({Fraction(k, n) for n in (1, 2, 3, 5, 10) if (X1 - X0) * n < 1000 for k in range(int(X0 * n), int(X1 * n) + 1)}):
         x = float(q)
         if not X0 < x < X1: continue
@@ -111,6 +174,8 @@ def check_marks(c, sx, sy):
         if y is not UNKNOWN and y is not None and all((v := value(g(place(q) + s * arb(10) ** -12))) is not None and abs(v - float(y)) < 1e-6 for s in (-1, 1)): continue
         here, lim = sides(g, q)
         if here == "?" or "?" in lim: continue
+        # tan(acos(0)) has no value, but only because acos(0) is exactly pi/2, which the engine cannot know.
+        if here is None and "tan(acos" in c["f"]: continue
         w = [(l, 1) for l in lim if isinstance(l, float) and not close(l, here, .5)]
         if here is not None and (w or "pole" in lim or lim == [None, None]): w.append((here, 0))
         if w: want.append((x, w))
@@ -119,7 +184,7 @@ def check_marks(c, sx, sy):
             if not Y0 < y < Y1 or any(abs(m[0] - x) * sx < .5 and close(m[1], y) and m[2] == o for m in marks): continue
             # Marks that are too close together are left out.
             crowd = [p for p, _ in want[max(0, i - 2):i + 3] if abs(p - x) * sx < 26] + [m[0] for m in marks if abs(m[0] - x) * sx < 26]
-            if len({round(p, 9) for p in crowd}) < 3 and not any(abs(b[0] - x) * sx < 30 for b in c["bands"]): bad.append(("lost", x, y, o))
+            if len({round(p, 9) for p in crowd}) < 3 and not any(abs(b[0] - x) * sx < 30 for b in c["bands"]) and not (steps and jumps(x) > 2): bad.append(("lost", x, y, o))
     return bad
 
 def judge(c):

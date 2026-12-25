@@ -14,6 +14,10 @@ def less(a, b, eq=False):
     if a > b: return False
     if a.is_exact() and b.is_exact() or a is b: return eq
     raise Unsure
+def pick(a, b, first):
+    """One of two numbers. If both are the same, like cbrt(x) and x^(1/3), no comparison can end."""
+    try: return a if first() else b
+    except Unsure: return a.union(b)
 def whole(v, up):
     """The whole number below or above, if it is known"""
     n = v.floor() if not up else -((-v).floor())
@@ -52,7 +56,7 @@ ENV = dict(arb=arb, inverse=inverse, over=over, same=same, NAN=NAN, less=less, p
     asin=lambda v: v.asin() if less(abs(v), arb(1), True) else NAN, acos=lambda v: v.acos() if less(abs(v), arb(1), True) else NAN,
     floor=lambda v: whole(v, False), ceil=lambda v: whole(v, True), cbrt=lambda v: root(v, 3),
     round=lambda v: sign(v) * whole(abs(v) + arb(0.5), False),
-    min=lambda a, b: a if less(a, b, True) else b, max=lambda a, b: b if less(a, b, True) else a)
+    min=lambda a, b: pick(a, b, lambda: less(a, b, True)), max=lambda a, b: pick(b, a, lambda: less(a, b, True)))
 
 class Rewrite(ast.NodeTransformer):
     def visit_Constant(self, n): return ast.parse(f"arb('{n.value}')" if isinstance(n.value, float) else f"arb({n.value})", mode="eval").body
@@ -71,13 +75,18 @@ class Rewrite(ast.NodeTransformer):
         return self.generic_visit(n)
     def visit_Compare(self, n):
         out = []
+        same = [ast.dump(a) == ast.dump(b) for a, b in zip([n.left] + n.comparators, n.comparators)]
         v = [self.visit(e) for e in [n.left] + n.comparators]
-        for a, op, b in zip(v, n.ops, v[1:]):
+        for a, op, b, alike in zip(v, n.ops, v[1:], same):
+            if alike and not "'x'" in ast.dump(a):
+                out.append(ast.Constant(isinstance(op, (ast.LtE, ast.GtE))))
+                continue
             if isinstance(op, (ast.Gt, ast.GtE)): a, b = b, a
             out.append(ast.Call(ast.Name("less", ast.Load()), [a, b, ast.Constant(isinstance(op, (ast.LtE, ast.GtE)))], []))
         return ast.BoolOp(ast.And(), out) if len(out) > 1 else out[0]
     def visit_Call(self, n):
         a = [self.visit(e) for e in n.args]
+        if n.func.id in ("min", "max") and ast.dump(n.args[0]) == ast.dump(n.args[1]): return a[0]
         if n.func.id != "If": return ast.Call(n.func, a, [])
         out = a.pop() if len(a) % 2 else ast.Name("NAN", ast.Load())
         while a:

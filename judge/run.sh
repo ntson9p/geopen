@@ -1,0 +1,22 @@
+#!/bin/sh
+# judge/run.sh [seed] [count]: has the engine draw and solve the chosen formulas, then random ones, and lets Arb check the
+# results. Needs `pip install python-flint numpy`. PYTHON names another interpreter.
+set -eu
+cd "$(dirname "$0")/.."
+python="${PYTHON:-python3}"
+seed="${1:-1}"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp judge/cases.txt "$work/chosen"
+"$python" judge/formulas.py "$seed" "${2:-300}" > "$work/random"
+cargo build -q --release -p geopen-core --example judge
+bin="${CARGO_TARGET_DIR:-target}/release/examples/judge"
+bad=0
+for set in chosen random; do
+  for kind in graphs calculus; do
+    echo "== $set formulas$([ $set = random ] && echo ", seed $seed" || true): $kind"
+    "$bin" $kind < "$work/$set" > "$work/json"
+    "$python" -W ignore judge/$kind.py < "$work/json" || bad=1
+  done
+done
+exit $bad

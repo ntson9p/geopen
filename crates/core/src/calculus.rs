@@ -30,9 +30,6 @@ pub struct Spots {
 }
 
 impl Spot {
-    fn sure(i: I) -> Spot {
-        Spot { p: Point { i, q: Q::NONE }, sure: true }
-    }
     /// The number to work with: the shortest one that cannot be told from the place
     pub fn x(&self) -> f64 {
         if self.p.q.known() { self.p.q.interval().mid() } else { self.p.i.best() }
@@ -82,7 +79,7 @@ pub fn spots(t: &Tape, d: usize, a: f64, b: f64) -> Spots {
             if s.flat && !others.is_empty() {
                 // Is it still 0 there with the other parts?
                 let j = (0..512).map(|i| t.jet(I::at(a + (b - a) * (f64::from(i) + 0.137) / 512.0), 1)).filter(|j| !j.is_none());
-                let (some, zero) = j.fold((false, false), |s, j| (true, s.1 || j.def && j.c[0] == ZERO));
+                let (some, zero) = j.fold((false, false), |s, j| (true, s.1 || j.def && j.c[0].has(0.0) && j.c[0].mag() < 1e-6));
                 (s.flat, s.all) = (zero, s.all && (zero || !some));
             }
             r.join(s);
@@ -90,11 +87,66 @@ pub fn spots(t: &Tape, d: usize, a: f64, b: f64) -> Spots {
         r.tidy(t, d);
         return r;
     }
+    if d == 1
+        && let Some(s) = peeled(t, a, b)
+    {
+        return s;
+    }
     let mut h = Hunt::new(t, d, a, b);
     h.run();
     r = h.out;
     r.tidy(t, d);
     r
+}
+
+/// arcsin u, √u, e^u, −u and u + 3 are highest or lowest where u is, |u| and u² also where u is 0.
+fn peeled(t: &Tape, a: f64, b: f64) -> Option<Spots> {
+    let (last, rest) = t.ops.split_last()?;
+    let con = |r: &[Op]| matches!(r, [Op::Con(v, _)] if !v.is_empty() && !v.has(0.0));
+    let (u, even) = match last {
+        Op::Neg | Op::Exp | Op::Ln | Op::Log10 | Op::Sinh | Op::Tanh | Op::Asin | Op::Acos | Op::Atan | Op::Root(_) => (rest, false),
+        Op::Real(e, _) if !e.has(0.0) => (rest, false),
+        Op::Pow(n) if *n > 0 => (rest, n % 2 == 0),
+        Op::Abs | Op::Cosh => (rest, true),
+        Op::Add | Op::Sub | Op::Mul | Op::Div => {
+            let (p, q) = rest.split_at(t.operand()?);
+            let shift = matches!(last, Op::Add | Op::Sub);
+            match (p, q) {
+                (p, [Op::Con(v, _)]) if shift && !v.is_empty() || con(q) => (p, false),
+                ([Op::Con(v, _)], q) if shift && !v.is_empty() || con(p) => (q, false),
+                _ => return None,
+            }
+        }
+        Op::Call(f, 0) if rest == [Op::X] => (&f.ops[..], false),
+        _ => return None,
+    };
+    let u = Tape::new(u.to_vec());
+    let mut s = spots(&u, 1, a, b);
+    if even {
+        let zeros = spots(&u, 0, a, b);
+        // With jumps, |u| can go on where u does not.
+        if u.torn || zeros.flat {
+            return None;
+        }
+        s.join(zeros);
+    }
+    s.list = s.list.iter().filter_map(|s| smooth_at(t, s.p).map(|sure| Spot { sure: s.sure && sure, ..*s })).collect();
+    s.tidy(t, 1);
+    Some(s)
+}
+/// Has the function values on both sides of a place, without a jump? Perhaps (`false`), or no (`None`)
+fn smooth_at(t: &Tape, p: Point) -> Option<bool> {
+    let near = |k: f64| t.jet(p.i.widened(k * (1.0 + p.i.mag())), 1);
+    if [1e-3, 1e-6, 1e-9, 1e-12].into_iter().map(near).any(|j| j.def && j.cont) {
+        return Some(true);
+    }
+    let s = [Place::Beside(p, -1), Place::On(p), Place::Beside(p, 1)].map(|at| look(t, at));
+    let there = |s: &Side| matches!(s.lim, Lim::At(_));
+    let one = |a: &Side, b: &Side| matches!((a.lim, b.lim), (Lim::At(a), Lim::At(b)) if !a.and(b).is_empty());
+    match s.iter().all(|s| s.sure) {
+        true => (s.iter().all(there) && one(&s[0], &s[1]) && one(&s[1], &s[2])).then_some(true),
+        false => (!s.iter().any(|s| s.sure && !there(s))).then_some(false),
+    }
 }
 
 /// How far from 0 zeros, extrema or inflection points can be, if there is a bound for that at all
@@ -295,8 +347,13 @@ type Parts = Vec<(Tape, Vec<(Tape, bool)>)>;
 fn split(t: &Tape) -> Option<Parts> {
     let (last, rest) = t.ops.split_last()?;
     let tape = |r: &[Op]| Tape::new(r.to_vec());
-    let con = |t: &Tape| matches!(t.ops[..], [Op::Con(v, _)] if !v.has(0.0));
+    let con = |t: &Tape| matches!(t.ops[..], [Op::Con(v, _)] if !v.is_empty() && !v.has(0.0));
+    if let Some(p) = sines(&t.ops) {
+        return Some(p);
+    }
     Some(match last {
+        Op::Exp => vec![],
+        Op::Ln | Op::Log10 | Op::Acos => vec![(tape(&[rest, &[Op::at(1.0), Op::Sub]].concat()), vec![])],
         Op::Neg | Op::Abs | Op::Root(_) | Op::Pow(1..) | Op::Sinh | Op::Tanh | Op::Asin | Op::Atan => vec![(tape(rest), vec![])],
         Op::Real(e, _) if e.lo > 0.0 => vec![(tape(rest), vec![])],
         Op::Mul | Op::Div => {
@@ -315,6 +372,99 @@ fn split(t: &Tape) -> Option<Parts> {
         }
         _ => return None,
     })
+}
+
+/// `2 cos² v + 3 sin v − 3` is a polynomial in sin v. Where that is 0 for sin v = 1, the graph only touches
+/// the axis, which no search can prove. But sin v = 1 where sin(v/2 − π/4) changes its sign.
+fn sines(ops: &[Op]) -> Option<Parts> {
+    let (mut v, mut c) = (None, None);
+    for of in [Op::Sin, Op::Cos] {
+        v = None;
+        // Without the other one
+        if let Some([a, b]) = in_sine(ops, &of, &mut v)
+            && b.is_empty()
+        {
+            c = Some((a, of));
+            break;
+        }
+    }
+    let ((mut c, of), v) = (c?, v?);
+    if c.is_empty() {
+        return Some(vec![(Tape::new(vec![Op::frac(Q::ZERO)]), vec![(Tape::new(v), false)])]);
+    }
+    let mut parts: Parts = vec![];
+    let with = |more: &[Op]| Tape::new([&v[..], more].concat());
+    for one in [1, -1] {
+        let (mut some, by) = (false, [Q::int(-one), Q::ONE]);
+        while let Some((q, _)) = over(&c, &by).filter(|(_, rest)| rest.is_empty()) {
+            (c, some) = (q, true);
+        }
+        if some {
+            let half = Op::frac(Q::frac(1, 2));
+            let quarter = Op::Con(PI_I.scale(0.25), Q::NONE);
+            parts.push((
+                match (&of, one) {
+                    (Op::Sin, 1) => with(&[half, Op::Mul, quarter, Op::Sub, Op::Sin]),
+                    (Op::Sin, _) => with(&[half, Op::Mul, quarter, Op::Add, Op::Sin]),
+                    (_, 1) => with(&[half, Op::Mul, Op::Sin]),
+                    _ => with(&[half, Op::Mul, Op::Cos]),
+                },
+                vec![],
+            ));
+        }
+    }
+    let rest = squarefree(&c)?;
+    if parts.is_empty() && rest.iter().all(|p| p.1 == 1) {
+        return None;
+    }
+    parts.extend(rest.iter().map(|(h, _)| (with(&[of.clone(), Op::Call(std::sync::Arc::new(horner(h)), 0)]), vec![])));
+    Some(parts)
+}
+/// A formula as `a(s) + c b(s)`, where `s` is the sine of `v` and `c` its cosine, or the other way round
+fn in_sine(ops: &[Op], of: &Op, v: &mut Option<Vec<Op>>) -> Option<[Vec<Q>; 2]> {
+    let (last, rest) = ops.split_last()?;
+    let two = |v: &mut Option<Vec<Op>>| {
+        let (a, b) = rest.split_at(Tape::new(ops.to_vec()).operand()?);
+        Some((in_sine(a, of, v)?, in_sine(b, of, v)?))
+    };
+    let mul = |[a, b]: &[Vec<Q>; 2], [p, q]: &[Vec<Q>; 2]| {
+        // c² = 1 − s²
+        let square = times(&times(b, q)?, &[Q::ONE, Q::ZERO, Q::int(-1)])?;
+        let r = [sum(&times(a, p)?, &square, Q::ONE)?, sum(&times(a, q)?, &times(b, p)?, Q::ONE)?];
+        (r[0].len().max(r[1].len()) <= 31).then_some(r)
+    };
+    match last {
+        Op::Con(_, q) => Some([trim(vec![*q])?, vec![]]),
+        Op::Sin | Op::Cos => {
+            if v.get_or_insert_with(|| rest.to_vec()) != rest {
+                return None;
+            }
+            Some(if last == of { [vec![Q::ZERO, Q::ONE], vec![]] } else { [vec![], vec![Q::ONE]] })
+        }
+        Op::Neg => {
+            let [a, b] = in_sine(rest, of, v)?;
+            Some([times(&a, &[Q::int(-1)])?, times(&b, &[Q::int(-1)])?])
+        }
+        Op::Pow(n) if *n <= 30 => {
+            let u = in_sine(rest, of, v)?;
+            (0..*n).try_fold([vec![Q::ONE], vec![]], |r, _| mul(&r, &u))
+        }
+        // The line y = 0 x + 1
+        Op::Mul if matches!(rest, [Op::X, Op::Con(_, q)] | [Op::Con(_, q), Op::X] if q.is_zero()) => Some([vec![], vec![]]),
+        Op::Mul => two(v).and_then(|(a, b)| mul(&a, &b)),
+        Op::Add | Op::Sub => {
+            let ([a, b], [p, q]) = two(v)?;
+            let k = if *last == Op::Add { Q::ONE } else { Q::int(-1) };
+            Some([sum(&a, &p, k)?, sum(&b, &q, k)?])
+        }
+        Op::Div => {
+            let ([a, b], [p, q]) = two(v)?;
+            let k = if q.is_empty() && p.len() == 1 { Q::ONE.div(p[0]) } else { return None };
+            Some([times(&a, &[k])?, times(&b, &[k])?])
+        }
+        Op::Call(f, 0) if rest == [Op::X] => in_sine(&f.ops, of, v),
+        _ => None,
+    }
 }
 
 /// Has `o` a value at a place (one other than 0, if asked for)? Then the place stays.
@@ -369,6 +519,7 @@ struct Hunt<'a> {
 }
 
 const ENOUGH: usize = 20_000;
+const WORK: usize = 4000;
 /// Nobody reads longer lists.
 const MANY: usize = 100;
 
@@ -443,7 +594,13 @@ impl<'a> Hunt<'a> {
         let t = self.t;
         let g = if self.d == 0 { t } else { &g };
         let (mut a, mut sure) = (self.a, true);
+        // At a hundred poles, one closer than the other, this is a lot of work.
+        let mut work = 0;
         for (i, s) in f.list.iter().enumerate() {
+            if work > WORK / g.cost || self.out.list.len() > MANY {
+                self.out.all = false;
+                return;
+            }
             // The function is surely not 0 beside many of these places.
             let gap = |o: Option<&Special>, end: f64| (o.map_or(end, |o| o.p.i.mid()) - s.p.i.mid()).abs() * 0.5;
             let mut skip = |dir: i32, gap: f64| {
@@ -452,6 +609,7 @@ impl<'a> Hunt<'a> {
                     return 0.0;
                 }
                 let s = look_in(g, Place::Beside(s.p, dir), size, f64::INFINITY);
+                work += s.tries;
                 if s.sign == 0 && !(s.sure && s.lim == Lim::Undefined) {
                     return 0.0;
                 }
@@ -523,7 +681,7 @@ impl<'a> Hunt<'a> {
         let at = |i: usize| if i == 0 { a } else if i == n { b } else { a + (b - a) * (i as f64 + 0.137) / n as f64 };
         let mut todo: Vec<(f64, f64)> = (0..n).rev().map(|i| (at(i), at(i + 1))).collect();
         self.rest.clear();
-        let enough = self.evals + ENOUGH;
+        let enough = (self.evals + ENOUGH).min(3 * ENOUGH);
         while let Some((l, r)) = todo.pop() {
             if self.evals > enough || self.out.list.len() > MANY {
                 self.out.all = false;
@@ -548,7 +706,7 @@ impl<'a> Hunt<'a> {
                 }
                 if p * q < 0 {
                     let i = self.newton(x, d);
-                    self.out.list.push(Spot::sure(i));
+                    self.found(i);
                     continue;
                 }
                 // On the seam or within rounding: look a little further on that side.
@@ -558,7 +716,7 @@ impl<'a> Hunt<'a> {
                 if j.def && j.cont && usize::from(j.smooth) > d && !dg.has(0.0) && self.sign(u.lo, d) * self.sign(u.hi, d) < 0 {
                     let i = self.newton(u, d);
                     if i.hi >= self.a && i.lo <= self.b {
-                        self.out.list.push(Spot::sure(i));
+                        self.found(i);
                     }
                     continue;
                 }
@@ -569,7 +727,9 @@ impl<'a> Hunt<'a> {
             let m = x.mid();
             // Below the rounding errors, further steps show nothing new.
             let noise = self.jet(I::at(m)).der(d);
-            let lost = noise.has(0.0) && noise.width() > 0.0 && g.width() < 4.0 * noise.width();
+            let mut lost = noise.has(0.0) && noise.width() > 0.0 && g.width() < 4.0 * noise.width();
+            // Beside a corner like the one of arccos(cos x) at π, rounding does the same.
+            lost |= corner && [0.5, 0.27].iter().all(|k| usize::from(self.jet(I::at(l + (r - l) * k)).smooth) < d);
             if r - l <= tiny(m) || m <= l || m >= r || lost {
                 match self.rest.last_mut() {
                     Some(p) if p.hi >= l - tiny(l) => p.hi = r,
@@ -581,22 +741,30 @@ impl<'a> Hunt<'a> {
             todo.push((l, m));
         }
         for x in std::mem::take(&mut self.rest) {
+            if self.evals > enough || self.out.list.len() > MANY {
+                self.out.all = false;
+                break;
+            }
             self.cluster(x, b - a);
         }
     }
 
+    /// There surely is one in this interval, but perhaps it is not known where exactly.
+    fn found(&mut self, i: I) {
+        self.out.list.push(Spot { p: Point { i, q: Q::NONE }, sure: close(i, self.size()) });
+    }
     /// A small part of the axis where nothing could be decided
     fn cluster(&mut self, x: I, range: f64) {
         self.n = self.d + 9;
         self.decide(x, range);
         self.n = self.d + 5;
     }
-    fn decide(&mut self, x: I, range: f64) {
-        let d = self.d;
+    fn decide(&mut self, mut x: I, range: f64) {
+        let (d, small) = (self.d, x);
         let scale = x.mag() + self.size();
         let (mut signs, mut at): ((i32, i32), Option<(I, usize)>) = ((0, 0), None);
         for k in [0.0, 1e-15, 1e-14, 1e-12, 1e-10, 1e-8, 1e-6, 1e-4] {
-            let w = x.widened(k * scale);
+            let w = small.widened(k * scale);
             let (j, _, dg) = self.both(w, d);
             if !(j.def && j.cont) {
                 break;
@@ -607,6 +775,10 @@ impl<'a> Hunt<'a> {
             }
             if signs == (0, 0) {
                 signs = s;
+                if s.0 * s.1 < 0 {
+                    // Somewhere in here, not only in the smaller part
+                    x = w;
+                }
             }
             if usize::from(j.smooth) <= d {
                 break;
@@ -614,7 +786,7 @@ impl<'a> Hunt<'a> {
             if !dg.has(0.0) && dg.is_finite() {
                 if s.0 * s.1 < 0 {
                     let i = self.newton(w, d);
-                    self.out.list.push(Spot::sure(i));
+                    self.found(i);
                 }
                 return;
             }
@@ -643,8 +815,9 @@ impl<'a> Hunt<'a> {
             }
         }
         if signs == (0, 0) && x.width() > 1e-3 * range {
-            // 0 as far as the numbers of the machine can tell, like sin² + cos² − 1
-            self.out.flat |= d == 0;
+            // 0 as far as the numbers of the machine can tell, like sin² + cos² − 1? Or can they tell nothing,
+            // like for sin(x + 10¹⁷)?
+            self.out.flat |= d == 0 && self.jet(I::at(x.mid())).der(d).mag() < 1e-6;
             self.out.all = false;
             return;
         }
@@ -654,10 +827,11 @@ impl<'a> Hunt<'a> {
         let p = Point { i, q: Q::NONE };
         if signs.0 * signs.1 < 0 {
             // It surely changes its sign, between these two.
-            if d == 2 && !self.smooth(x) && !self.straight(self.exact(x)) {
+            let p = if self.smooth(x) { p } else { self.exact(x) };
+            if d == 2 && !self.smooth(x) && !self.straight(p) {
                 return;
             }
-            self.out.list.push(Spot { p, sure: close(x, self.size()) });
+            self.out.list.push(Spot { p, sure: close(x, self.size()) || p.i != x && self.turns(p) == Some(true) });
         } else if d == 0 {
             let q = self.exact(i);
             if q.q.known() {
@@ -668,21 +842,58 @@ impl<'a> Hunt<'a> {
         } else if signs == (0, 0) {
             // A corner that is a tear in the derivative
             let p = self.exact(x);
-            let g = Tape::new(vec![Op::X, Op::Call(std::sync::Arc::new(self.t.clone()), d as u8)]);
-            let s = [-1, 1].map(|dir| look(&g, Place::Beside(p, dir)));
-            if s[0].sign * s[1].sign < 0 && (d == 1 || self.straight(p)) {
-                self.out.list.push(Spot { p, sure: s.iter().all(|s| s.sure) && self.t.jet(p.i, 1).cont });
+            match self.turns(p) {
+                Some(sure) if d == 1 || self.straight(p) => {
+                    self.out.list.push(Spot { p, sure: sure && close(p.i, self.size()) && self.t.jet(p.i, 1).cont });
+                }
+                _ => {}
             }
-            self.out.all &= s.iter().all(|s| s.sign != 0 || s.flat);
+            let g = self.derivative();
+            self.out.all &= [-1, 1].iter().all(|&dir| Some(look(&g, Place::Beside(p, dir))).is_some_and(|s| s.sign != 0 || s.flat));
         }
+    }
+    /// The `d`-th derivative as a formula
+    fn derivative(&self) -> Tape {
+        Tape::new(vec![Op::X, Op::Call(std::sync::Arc::new(self.t.clone()), self.d as u8)])
+    }
+    /// Does the derivative change its sign at a place, and is that proven?
+    fn turns(&self, p: Point) -> Option<bool> {
+        let g = self.derivative();
+        let s = [-1, 1].map(|dir| look(&g, Place::Beside(p, dir)));
+        (s[0].sign * s[1].sign < 0).then_some(s[0].sure && s[1].sure)
     }
     fn smooth(&mut self, x: I) -> bool {
         self.jet(x).smooth > 0
     }
-    /// The fraction in the interval where the function is 0, or where its formula changes
+    /// The fraction in the interval where the function is 0, or where its formula changes. Or a corner
+    /// like those of arcsin(cos x): where the inner part turns
     fn exact(&self, x: I) -> Point {
         let q = Q::within(x);
-        if q.known() && (self.d > 0 || self.t.exact(q).0.is_zero()) { Point::frac(q) } else { Point { i: x, q: Q::NONE } }
+        if q.known() {
+            let (v, torn) = self.t.exact(q);
+            if if self.d > 0 { torn } else { v.is_zero() } {
+                return Point::frac(q);
+            }
+        }
+        let i = if self.d > 0 { self.t.ops.iter().enumerate().filter_map(|(i, op)| self.turn(i, op, x)).next() } else { None };
+        Point { i: i.unwrap_or(x), q: Q::NONE }
+    }
+    /// The only place in `x` where the part that the step `i` works on is highest or lowest
+    fn turn(&self, i: usize, op: &Op, x: I) -> Option<I> {
+        if !matches!(op, Op::Asin | Op::Acos | Op::Root(_) | Op::Real(..) | Op::Abs) {
+            return None;
+        }
+        let u = Tape::new(self.t.ops[self.t.start(i)?..i].to_vec());
+        let mut h = Hunt::new(&u, 1, x.lo, x.hi);
+        // Rounding at the ends of a narrow interval hides the signs.
+        let w = x.widened(x.width() + 1e-9 * (x.mag() + self.size()));
+        let (j, _, dg) = h.both(w, 1);
+        let rises = j.def && j.cont && j.smooth > 1 && !dg.has(0.0) && dg.is_finite();
+        if !rises || h.sign(w.lo, 1) * h.sign(w.hi, 1) >= 0 {
+            return None;
+        }
+        let i = h.newton(w, 1).and(x);
+        (!i.is_empty() && i.width() < x.width()).then_some(i)
     }
 
     /// Narrows down the only zero of the `k`-th derivative in `x`, never losing it: interval Newton
@@ -832,7 +1043,7 @@ fn area(t: &Tape, a: f64, b: f64, f: &Tears, tol: f64, enough: usize, n: usize) 
             return Err(Stop::Nothing);
         }
         let rough = x.c[0].width() * (r - l);
-        if (x.def || whole) && (rough <= tol * 1e-3 * ((r - l) / (b - a)).max(1e-3) || rough <= spare * 0.25) {
+        if (x.def || whole) && (rough <= tol * 1e-3 * ((r - l) / (b - a)).max(1e-3) || rough <= spare * 0.02) {
             // Too narrow to matter, also with a jump inside
             spare -= rough;
             sum = sum.add(x.c[0].mul(h).scale(2.0));
@@ -848,7 +1059,11 @@ fn area(t: &Tape, a: f64, b: f64, f: &Tears, tol: f64, enough: usize, n: usize) 
                 s = s.add(c.mul(h.powi(k as u32 + 1)).div(I::at(k as f64 + 1.0)));
             }
             let s = s.scale(2.0);
-            if s.width() <= tol * ((r - l) / (b - a)).max(1e-3) {
+            // Beside a corner like that of arccos(cos x), more is hidden by rounding than elsewhere, but only on
+            // a short way. Smaller pieces would not change that.
+            let noise = s.width() <= 4.0 * c.c[0].width() * (r - l) && s.width() <= spare * 0.02;
+            if noise || s.width() <= tol * ((r - l) / (b - a)).max(1e-3) {
+                spare -= if noise { s.width() } else { 0.0 };
                 sum = sum.add(s);
                 continue;
             }
@@ -1046,12 +1261,26 @@ mod tests {
             ("x^2 - 25", vec![-5.0, 5.0]),
             ("sqrt(3) x - x^2 e", vec![0.0, 3f64.sqrt() / E]),
             ("(1 - cos(x)) e^x sqrt(2)", vec![0.0]),
+            // The graph touches the axis at places that are no fractions, or has a corner there.
+            ("sin(x) - 1", vec![-1.5 * PI, PI / 2.0]),
+            ("cos(2x) + 1", vec![-1.5 * PI, -PI / 2.0, PI / 2.0, 1.5 * PI]),
+            ("2 cos(x)^2 + 3 sin(x) - 3", vec![-1.5 * PI, -7.0 * PI / 6.0, PI / 6.0, PI / 2.0, 5.0 * PI / 6.0]),
+            ("(2 sin(x) - 1)^2", vec![-7.0 * PI / 6.0, PI / 6.0, 5.0 * PI / 6.0]),
+            ("sin(x) - 2", vec![]),
+            ("acos(sin(x))", vec![-1.5 * PI, PI / 2.0]),
+            ("ln(sin(x))", vec![-1.5 * PI, PI / 2.0]),
+            ("asin(cos(x))", vec![-1.5 * PI, -PI / 2.0, PI / 2.0, 1.5 * PI]),
+            ("sqrt(1 - cos(x)^2)", vec![-PI, 0.0, PI]),
+            // Without a value anywhere
+            ("asin(2 + cosh(1)) x", vec![]),
         ] {
             wrong += &check(f, 0, -5.0, 5.0, &want);
         }
         assert!(wrong.is_empty(), "{wrong}");
         assert!(spots(&tape("floor(x)"), 0, -5.0, 5.0).flat);
         assert!(spots(&tape("x - x"), 0, -5.0, 5.0).flat);
+        let s = spots(&tape("sin(x + 10^17)"), 0, -5.0, 5.0);
+        assert!(!s.flat && !s.all && s.list.iter().all(|s| !s.sure));
         assert!(spots(&tape("sin(x)^2 + cos(x)^2 - 1"), 0, -5.0, 5.0).flat);
         assert!(!spots(&tape("sin(1/x)"), 0, -5.0, 5.0).all);
         // Touching at a place that is no fraction, not visible in the formula: found, not proven
@@ -1072,6 +1301,14 @@ mod tests {
             ("sin(x)", vec![-1.5 * PI, -PI / 2.0, PI / 2.0, 1.5 * PI]),
             ("abs(x)", vec![0.0]),
             ("abs(x^2 - 2)", vec![-SQRT_2, 0.0, SQRT_2]),
+            ("asin(cos(x))", vec![-PI, 0.0, PI]),
+            ("2 acos(cos(4 - x))/3 + 1", vec![4.0 - 2.0 * PI, 4.0 - PI, 4.0]),
+            ("sqrt(sin(x)^2)", vec![-1.5 * PI, -PI, -PI / 2.0, 0.0, PI / 2.0, PI, 1.5 * PI]),
+            ("sqrt(x^2 - 4x + 5)", vec![2.0]),
+            ("1/(x^2 - 4x)", vec![2.0]),
+            ("e^(-x^2)", vec![0.0]),
+            ("sqrt(x^2 - 1)", vec![]),
+            ("abs(1/x)", vec![]),
             ("cbrt(x^2)", vec![0.0]),
             ("cbrt(x)", vec![]),
             ("1/x", vec![]),
@@ -1129,6 +1366,8 @@ mod tests {
             ("cbrt(x)", -1.0, 8.0, 11.25),
             ("x^2", 2.0, 2.0, 0.0),
             ("sin(200x)^2", 0.0, PI, PI / 2.0),
+            // Many corners at places that are no fractions
+            ("acos(cos(x))", 0.0, 14.0 * PI, 7.0 * PI * PI),
         ] {
             let v = integral(&tape(f), a, b, (a, b));
             if !v.is_ok_and(|v| (v.widened(1e-15).has(want) || (v.mid() - want).abs() < 1e-14) && v.width() < 1e-10) {
@@ -1146,6 +1385,17 @@ mod tests {
         assert!(integral(&tape("cos(x)^0.5"), 0.0, half, (0.0, half.next_up())).is_ok_and(|v| v.has(1.1981402347355922) && v.width() < 1e-9));
         let v = integral(&tape("sin(1/x)"), 0.0, 1.0, (0.0, 1.0)).unwrap();
         assert!(v.has(0.5040670619069284) && v.width() < 1e-3, "{v:?}");
+    }
+
+    #[test]
+    fn corners_that_are_no_fractions() {
+        // Not proven, but found, and never called certain at a wrong place
+        let r = spots(&tape("x/2 + asin(sin(x))"), 1, -5.0, 5.0);
+        let want = [-1.5 * PI, -PI / 2.0, PI / 2.0, 1.5 * PI];
+        assert!(r.list.len() == 4 && r.list.iter().zip(want).all(|(s, w)| (s.x() - w).abs() < if s.sure { 1e-12 } else { 1e-6 }), "{r:?}");
+        // Far out, tanh is flatter than its own rounding errors.
+        let r = spots(&tape("tanh(2x/sin(2x))"), 2, 5.0, 5.5);
+        assert!(r.list.len() == 1 && r.list[0].sure && (r.list[0].x() - 5.343203987485943).abs() < 1e-9, "{r:?}");
     }
 
     #[test]

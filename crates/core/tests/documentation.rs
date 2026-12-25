@@ -69,6 +69,23 @@ fn examples_work() {
     assert!(tried > 100, "{tried}");
 }
 
+/// The figures in the README
+#[test]
+fn readme_works() {
+    let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")).unwrap();
+    let mut tried = 0;
+    for figure in page.split("<geo-pen readonly").skip(1) {
+        let cmds = figure.split_once('>').unwrap().1.split("</geo-pen>").next().unwrap();
+        let mut d = Doc::new();
+        for l in cmds.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let ids = d.define(l).unwrap_or_else(|e| panic!("{l}: {e:?}"));
+            assert!(ids.iter().all(|&i| d.value(i).is_defined()), "{l}");
+            tried += 1;
+        }
+    }
+    assert!(tried >= 9, "{tried}");
+}
+
 #[test]
 fn nothing_is_missing() {
     let page = page();

@@ -5,17 +5,23 @@ export type Layout = "2d" | "3d" | "split";
 export interface ObjectInfo {
   id: number;
   name: string;
-  /** number, angle, boolean, text, point, vector, line, ray, segment, plane, circle, arc, conic, polygon, sphere, solid, curve */
+  /** number, angle, boolean, text, point, vector, line, ray, segment, plane, circle, arc, conic, polygon, sphere, solid, curve, function */
   kind: string;
   /** Definition in the command language, for example `Circle(A, 3)`. */
   def: string;
-  /** Current value as text. */
+  /** Current value as text. It starts with `≈` if it could not be proven, and is `≈ ?` if nothing is known. */
   value: string;
   defined: boolean;
   free: boolean;
   movable: boolean;
   num?: number;
   range?: [min: number, max: number, step: number];
+  /** Of a `function`: the name of its variable, its formula with the names of sliders, and whether that contains none */
+  var?: string;
+  formula?: string;
+  plain?: boolean;
+  /** This number is drawn as an area, like an integral. */
+  area?: boolean;
   /** Value of a `boolean` */
   on?: boolean;
   /** The object is drawn only while this is true, for example `a > 2`. */
@@ -65,7 +71,9 @@ export type Look = Partial<Pick<ObjectInfo, "color" | "fill" | "width" | "size" 
 
 /** Thrown for commands that cannot be carried out. `message` is in the language of the figure. */
 export class GeoPenError extends Error {
-  /** syntax, type, arguments, unknown, command, equation, circular, kind, copy, name, taken, empty, condition, file, version, readOnly, crash */
+  /** syntax, type, arguments, unknown, command, equation, circular, kind, copy, name, taken, empty, condition, file, version, readOnly, crash,
+   *  and for functions: none (nothing was found), range (it needs one), many (too many results), flat (true everywhere on a part of the axis),
+   *  graph (not the graph of a function), infunction (a command that cannot stand in a formula), rows (too many rows in a table) */
   readonly key: string;
   readonly detail: string;
 }
@@ -91,8 +99,9 @@ export class GeoPen extends HTMLElement {
   readonly objects: readonly ObjectInfo[];
   /** Runs commands, one per line. `//` starts a comment. Returns the names of the new objects. */
   run(commands: string): string[];
-  /** Coordinates of a point or vector, the value of a number (angles in radians), or true or false. */
-  value(name: string): number | boolean | number[] | undefined;
+  /** Coordinates of a point or vector, the value of a number (angles in radians), or true or false. For functions, `at` is the x:
+   *  `value("f", 2)`, undefined where the function has no value. */
+  value(name: string, at?: number): number | boolean | number[] | undefined;
   /** Moves a free point, or changes a free number or a check box. */
   set(name: string, value: number | boolean | readonly number[]): boolean;
   /** Changes the look. `when: "a > 2"` shows objects only under a condition, `when: ""` always. */
@@ -103,6 +112,8 @@ export class GeoPen extends HTMLElement {
   redo(): boolean;
   clear(): void;
   fit(): void;
+  /** Length of 1 on the y-axis compared with the x-axis, in the plane view. 1 is usual; functions like 100 x² need less. */
+  ratio: number;
   /** Direction of the spatial view in degrees. */
   look(yaw: number, pitch: number, smooth?: boolean): void;
   /** Shows a flat object of the spatial view from the front. */
