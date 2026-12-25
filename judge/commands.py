@@ -455,7 +455,9 @@ class Judge:
         dist = lambda x, y: (arb(x.numerator) / x.denominator - arb(p[0].numerator) / p[0].denominator) ** 2 + (y - arb(p[1].numerator) / p[1].denominator) ** 2
         here = dist(Q(v[0]), arb(v[1]))
         rad = Q(float(here.sqrt())) + Q(1, 100)
-        best = min(((float(dist(x, w)), x) for i in range(-150, 151) for x in [p[0] + rad * Q(i, 150)] for w in [self.f(x)] if w not in (None, UNKNOWN)), default=None)
+        # A graph with a height that is hardly known, like 0 ± 10^(10^90), is at most so far away.
+        top = lambda d: float(d.upper()) if d.upper() < 1e300 else 1e300
+        best = min(((top(dist(x, w)), x) for i in range(-150, 151) for x in [p[0] + rad * Q(i, 150)] for w in [self.f(x)] if w not in (None, UNKNOWN)), default=None)
         if best:
             a, b = best[1] - rad / 100, best[1] + rad / 100
             low = best[0]
@@ -463,7 +465,7 @@ class Judge:
                 m, n = (a + (b - a) / 3).limit_denominator(10 ** 25), (b - (b - a) / 3).limit_denominator(10 ** 25)
                 f, g = self.f(m), self.f(n)
                 if f in (None, UNKNOWN) or g in (None, UNKNOWN): break
-                f, g = float(dist(m, f)), float(dist(n, g))
+                f, g = top(dist(m, f)), top(dist(n, g))
                 low = min(low, f, g)
                 if f < g: b = n
                 else: a = m
