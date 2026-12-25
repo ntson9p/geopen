@@ -216,8 +216,15 @@ pub fn bound(t: &Tape, d: usize) -> Option<f64> {
     let g = if d == 0 { t } else { &g };
     let mut r = 1.0f64;
     for dir in [-1, 1] {
-        // ln x − 5 needs a look from further away than x − 5.
-        let s = (0..12).map(|k| look_in(g, Place::Far(dir), 0.5 * 0.0625f64.powi(k), f64::INFINITY)).find(|s| {
+        // ln x − 5 needs a look from further away than x − 5. But if nothing is known from here,
+        // which takes long, one look from the furthest place is enough.
+        let mut k = 0;
+        let looks = std::iter::from_fn(|| {
+            let s = (k < 12).then(|| look_in(g, Place::Far(dir), 0.5 * 0.0625f64.powi(k), f64::INFINITY))?;
+            k = if s.sure || k == 11 { k + 1 } else { 11 };
+            Some(s)
+        });
+        let s = looks.into_iter().find(|s| {
             let quiet = s.sign != 0 || s.lim == Lim::Undefined || d > 0 && s.flat && matches!(s.lim, Lim::At(v) if v == ZERO);
             // Jumps do not matter: only where the graph is in one piece, there can be an extremum.
             s.sure && quiet && s.reach.is_finite() && s.reach > 0.0

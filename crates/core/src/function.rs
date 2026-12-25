@@ -327,6 +327,9 @@ impl Code<'_> {
     fn power(&mut self, a: &Expr, b: &Expr) {
         let from = self.ops.len();
         if *a == Expr::E {
+            if self.undone(Func::Exp, b) {
+                return;
+            }
             return self.one(b, Op::Exp);
         }
         self.num(b);
@@ -365,6 +368,9 @@ impl Code<'_> {
     fn func(&mut self, f: Func, v: &[Expr], e: &Expr) {
         let from = self.ops.len();
         let (Some(a), b) = (v.first(), v.get(1)) else { return self.undef() };
+        if self.undone(f, a) {
+            return;
+        }
         let op = match f {
             Func::Sqrt => Op::Root(2),
             Func::Cbrt => Op::Root(3),
@@ -430,6 +436,39 @@ impl Code<'_> {
             Func::X | Func::Y | Func::Z => return if e.has_vars() { self.undef() } else { self.number(e.eval(self.s).number()) },
         };
         self.one(a, op);
+    }
+    /// `cos(acos(u))` and others are `u` itself wherever they have a value: exactly, without any rounding.
+    fn undone(&mut self, f: Func, a: &Expr) -> bool {
+        let (g, u) = match a {
+            Expr::Fn(g, v) if let [u] = &v[..] => (*g, u),
+            Expr::Bin('^', e, u) if **e == Expr::E => (Func::Exp, &**u),
+            _ => return false,
+        };
+        if !u.has_vars() {
+            return false;
+        }
+        match (f, g) {
+            (Func::Tan, Func::Atan) | (Func::Ln, Func::Exp) => {
+                self.num(u);
+                return true;
+            }
+            // 0 < u
+            (Func::Exp, Func::Ln) => {
+                self.ops.push(Op::num(0.0));
+                self.num(u);
+                self.ops.push(Op::Less);
+            }
+            // Not 1 < |u|
+            (Func::Cos, Func::Acos) | (Func::Sin, Func::Asin) => {
+                self.ops.push(Op::num(1.0));
+                self.one(u, Op::Abs);
+                self.ops.extend([Op::Less, Op::Not]);
+            }
+            _ => return false,
+        }
+        self.num(u);
+        self.ops.push(Op::If(1, false));
+        true
     }
     fn test(&mut self, e: &Expr) {
         // A condition that is always true or always false. Its numbers differ, so it is not mistaken

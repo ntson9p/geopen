@@ -187,10 +187,11 @@ pub fn tears(t: &Tape, a: f64, b: f64, px: f64) -> Tears {
                 one.here.sure = false;
                 one.doubt = true;
             } else {
-                // Rounding makes 1 / cos(sinh(e^x)) unclear in many numbers around a single pole.
-                let one = Special::new(t, Point { i: hull, q: Q::NONE }, px);
+                // Rounding makes 1 / cos(sinh(e^x)) unclear in many numbers around a single pole. But where there
+                // is more room than that, there can be two places, like 0 and 10^-7 in sign(log(x) + 7).
+                let one = (hull.width() <= 64.0 * f64::EPSILON * hull.mig()).then(|| Special::new(t, Point { i: hull, q: Q::NONE }, px));
                 r.list.truncate(old);
-                r.list.push(if one.sure() && !one.joined() { one } else { Special::guess(t, hull) });
+                r.list.push(one.filter(|s| s.sure() && !s.joined()).unwrap_or_else(|| Special::guess(t, hull)));
             }
         } else if found.len() > 8 {
             // What was found in a crowd helps nobody.
@@ -883,6 +884,11 @@ mod tests {
         for f in ["sign(x^2) ln(x)", "sign(x^2)/x"] {
             let p = draw(f, -5.0, 5.0, -2.0, 2.0);
             assert!(p.runs.iter().flatten().all(|p| p.0.abs() > 1e-9), "{f}: {:?}", p.runs);
+        }
+        // A jump closer to the end of the domain than a pixel: the two parts were joined.
+        for f in ["sign(log(x)+7)", "sign(asin(x)+log(x)+x+7)", "If(x > 0, sign(sin(x) - 0.0000001))"] {
+            let p = draw(f, -20.0, 20.0, -3.0, 3.0);
+            assert!(p.runs.iter().all(|r| r.iter().all(|p| p.1 == r[0].1)), "{f}: {:?}", p.runs);
         }
         // What is missing beside 0 is marked, if it is high.
         assert!(!draw("sign(x^4) ln(x)", -1.0, 1.0, -1000.0, 1000.0).bands.is_empty());
