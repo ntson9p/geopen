@@ -1058,7 +1058,7 @@ Simplify(cbrt(1-sin(x)^2))      →  (∛(cos(x)))²
 Simplify(sqrt(a^2+a^2 cos(x)))  →  |a|·√(cos(x) + 1)
 Simplify(sqrt(5+4cos(x)+3sin(x)))  →  √(3sin(x) + 4cos(x) + 5)
 Simplify(sqrt(5+3cos(x)))       →  √(3cos(x) + 5)
-Simplify(sqrt(1+cos(x)) + cos(x/2))  →  cos(x/2) + √(cos(x) + 1)
+Simplify(sqrt(1+cos(x)) + cos(x/2))  →  √(cos(x) + 1) + cos(x/2)
 Simplify(sqrt(1-cos(4x)))       →  √2·|sin(2x)|
 Simplify(1/sqrt(1-cos(x)))      →  1/√(1 − cos(x))
 Simplify(sqrt((1-cos(x))/(1+cos(x))))  →  |sin(x)|/(cos(x) + 1)
@@ -1120,3 +1120,87 @@ Simplify(sqrt(1-sin(x)^2) + sqrt(sin(x)-1/2))  →  √2·√(2sin(x) − 1)/2 +
 Solve(sqrt(1-cos(2x))=1, x)     →  x = π/4 + kπ/2, k ∈ ℤ
 Derivative(sqrt(1-sin(x)^2), x)  →  −|cos(x)|·tan(x)
 Integral(1/sqrt(1-sin(x)^2)^2, x)  →  tan(x)
+Solve(sin(x/2)=8 sin(x/2)^2 cos(x/2)^2)  →  x = 2kπ ∨ x ≈ 0.25 + 4kπ ∨ x ≈ 2.39 + 4kπ ∨ x ≈ 3.89 + 4kπ ∨ x ≈ 6.03 + 4kπ, k ∈ ℤ
+Solve(sin(x)=8 sin(x)^2 cos(x)^2)  →  x = kπ ∨ x ≈ 0.13 + 2kπ ∨ x ≈ 1.2 + 2kπ ∨ x ≈ 1.95 + 2kπ ∨ x ≈ 3.01 + 2kπ, k ∈ ℤ
+Solve(1=8 sin(x) cos(x)^2)      →  x ≈ 0.13 + 2kπ ∨ x ≈ 1.2 + 2kπ ∨ x ≈ 1.95 + 2kπ ∨ x ≈ 3.01 + 2kπ, k ∈ ℤ
+Solve(1=8 x (1-x^2))            →  x ≈ −1.06 ∨ x ≈ 0.13 ∨ x ≈ 0.93
+Solve(sin(x)^3+sin(x)=1)        →  x ≈ 0.75 + 2kπ ∨ x ≈ 2.39 + 2kπ, k ∈ ℤ
+Solve(tan(x)^3+tan(x)=1)        →  Range
+Solve(1=8 sin(x) (1-sin(x)^2))  →  x ≈ 0.13 + 2kπ ∨ x ≈ 1.2 + 2kπ ∨ x ≈ 1.95 + 2kπ ∨ x ≈ 3.01 + 2kπ, k ∈ ℤ
+Solve(x^3+x<1)                  →  x < 0.68…
+Solve(sin(x)^3+sin(x)<1)        →  2.39… + 2kπ < x < 7.03… + 2kπ, k ∈ ℤ
+Solve(x^3+x!=1)                 →  x ≠ 0.68…
+Solve(cos(x)>x)                 →  x < 0.73…
+Solve(sin(x)^3+sin(x)=1, 0, 7)  →  x ≈ 0.75 ∨ x ≈ 2.39
+Simplify(sqrt(1-sin(x)^2-2cos(x)^2))  →  ≈ |cos(x)|, 2cos²(x) + sin²(x) ≤ 1
+Simplify(sqrt(-cos(x)^2))       →  |cos(x)|, cos²(x) ≤ 0
+Simplify(sqrt(-x^2))            →  x, x = 0
+Simplify(sqrt(-(x-1)^2))        →  x − 1, x = 1
+Simplify(sqrt(-2 cosh(x)^2+1+sinh(x)^2))  →  ≈ √(sinh²(x) − 2cosh²(x) + 1)
+Simplify(root(4,-sin(x)^4))     →  |sin(x)|, sin²(x) ≤ 0
+Simplify(cbrt(1-sin(x)^2-2cos(x)^2))  →  −(∛(cos(x)))²
+Solve(sqrt(-cos(x)^2)=0, x)     →  x = π/2 + kπ, k ∈ ℤ
+Solve(sqrt(1-sin(x)^2-2cos(x)^2)=0, x)  →  x = π/2 + kπ, k ∈ ℤ
+Simplify((sqrt(sqrt(1/x)))^(1/3))  →  1/x^(1/12)
+Simplify(sqrt(sqrt(1/x)))       →  √(√(1/x))
+Simplify(sqrt(1/x)^(1/3))       →  1/x^(1/6)
+Simplify(cbrt(sqrt(1/x)))       →  ∛(√(1/x))
+Simplify(sqrt(1/x))             →  1/√x
+Simplify(sqrt(sqrt(x)))         →  √(√x)
+Simplify(sqrt(cbrt(1/x)))       →  √(∛(1/x))
+Simplify(cbrt(cbrt(1/x)))       →  ∛(∛(1/x))
+Simplify(cbrt(sqrt(x/(x+1))))   →  ∛(√(x/(x + 1)))
+Simplify(sqrt(sqrt(x/(x+1))))   →  √(√(x/(x + 1)))
+Simplify(sqrt(sqrt(1/x^3)))     →  √(√(1/x³))
+Simplify((1/x)^(1/12))          →  1/x^(1/12)
+Simplify(sqrt(x) root(4,x) cbrt(x))  →  x^(13/12)
+Simplify(sqrt(x) root(4,x) cbrt(x)/x)  →  x^(1/12), x ≠ 0
+Simplify(sqrt(x) cbrt(x)/x)     →  √x·∛x/x
+Simplify(sqrt(x) cbrt(x)^2 root(6,x)^5/x^2)  →  1, x > 0
+Simplify(root(4,x)/cbrt(x))     →  ⁴√x/∛x
+Simplify(root(4,x)/cbrt(x)^2/x)  →  1/x^(17/12)
+Simplify(sqrt(x)/cbrt(x))       →  x^(1/6), x ≠ 0
+Simplify(x sqrt(x) cbrt(x))     →  x·√x·∛x
+Simplify(root(5,x) root(4,x) root(3,x) root(2,x))  →  x^(77/60)
+Simplify(root(5,x)/(root(4,x) root(3,x) root(2,x)))  →  1/x^(53/60)
+Simplify(root(5,x^2)/(root(4,x^3) root(3,x) root(2,x)))  →  1/x^(71/60)
+Derivative(root(4,x) cbrt(x))   →  7/(12x^(5/12))
+Derivative(sqrt(sqrt(1/x))^(1/3))  →  −∛(x²)/(12x^(7/4))
+Simplify((x-1)/(cbrt(x)-1))     →  (∛x)² + ∛x + 1, x ≠ 1
+Simplify((x-1)/(sqrt(x)-1))     →  √x + 1, x ≠ 1
+Simplify((x sqrt(x)-1)/(sqrt(x)-1))  →  x + √x + 1, x ≠ 1
+Simplify((sqrt(x)-root(4,x))/(root(4,x)-1))  →  x^(1/4), x ≠ 1
+Simplify((sqrt(x)-1)/(root(4,x)-1))  →  x^(1/4) + 1, x ≠ 1
+Simplify((x-4)/(sqrt(x)+2))     →  √x − 2
+Simplify(sqrt(x+1) cbrt(x+1)/(x+1))  →  1/(x + 1)^(1/6)
+Simplify((x+1)/sqrt(x+1))       →  √(x + 1), x ≠ −1
+Simplify(x/(sqrt(x+1)-1))       →  √(x + 1) + 1, x ≠ 0
+Simplify((sqrt(x)+cbrt(x))/root(6,x))  →  x^(1/6) + x^(1/3), x ≠ 0
+Simplify(1/(sqrt(x)+cbrt(x)))   →  1/(√x + ∛x)
+Simplify((x-1)/(x^(2/3)+x^(1/3)+1))  →  x^(1/3) − 1
+Simplify((x^2+x)/(sqrt(x) (x+1)))  →  √x, x ≠ 0
+Simplify((x+8)/(cbrt(x)+2))     →  (∛x)² − 2∛x + 4, x ≠ −8
+Simplify((2x-1)/sqrt(2x-1))     →  √(2x − 1), x ≠ 1/2
+Simplify((a-1)/(sqrt(a)-1))     →  √a + 1, a ≠ 1
+Simplify((a-b)/(sqrt(a)-sqrt(b)))  →  √b + √a, √b ≠ √a
+Simplify((a-b)/(cbrt(a)-cbrt(b)))  →  (b − a)/(∛b − ∛a)
+Simplify(cbrt(x)^5/x^2)         →  1/∛x
+Simplify(x^(1/2) x^(1/3) x^(1/6))  →  x, x ≥ 0
+Simplify(x root(4,x))           →  x^(5/4)
+Simplify(x/root(4,x))           →  x^(3/4), x ≠ 0
+Simplify(root(4,x)/x)           →  ⁴√x/x
+Simplify(root(4,x)/x^2)         →  1/x^(7/4)
+Simplify(root(4,x)^3/x)         →  1/x^(1/4)
+Simplify(root(4,x)^3)           →  x^(3/4)
+Simplify(x^2 root(6,x))         →  x^(13/6)
+Simplify(root(4,x)^2/x)         →  1/√x
+Derivative(root(4,x))           →  1/(4x^(3/4))
+Derivative(root(6,x)^5)         →  5/(6x^(1/6))
+Integral(root(4,x))             →  4x^(5/4)/5
+Integral(1/root(4,x))           →  4x^(3/4)/3
+Integral(x root(4,x))           →  4x^(9/4)/9
+Solve(root(4,x)=x)              →  x = 0 ∨ x = 1
+Solve(sqrt(x)=cbrt(x))          →  x = 0 ∨ x = 1
+Simplify((x+root(4,x))/x)       →  1/x^(3/4) + 1
+Expand((root(4,x)+1)^3)         →  x^(3/4) + 3√x + 3x^(1/4) + 1
+Factor(x-root(4,x))             →  x − x^(1/4)

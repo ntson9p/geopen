@@ -519,7 +519,7 @@ fn list(x: &Expr, found: &[One], k: Option<&Expr>) -> Option<Expr> {
     for (at, t) in &steps {
         let turn = turns(t, k?);
         let e = if at.is_zero() { turn } else { bin('+', neat(at), turn) };
-        parts.push(bin('≡', x.clone(), e));
+        parts.push(bin(equals(at), x.clone(), e));
     }
     Some(all('∨', parts).unwrap_or(Expr::Bool(false)))
 }
@@ -852,7 +852,7 @@ fn with_letters(e: &Expr, x: &Expr, v: K, bases: &[Expr], k: &Expr) -> Result<So
                 places.push(at.clone());
                 let e = turn.and_then(|t| in_turns(&at, t, k, &all_conds)).unwrap_or_else(|| short_form(&at, &all_conds));
                 let e = short.filter(|s| cost(s) <= cost(&e)).unwrap_or(e);
-                parts.push((bin('≡', x.clone(), e), all_conds));
+                parts.push((bin(equals(&at), x.clone(), e), all_conds));
             }
         }
         // x = b for a ≥ 0 and x = b for a ≤ 0

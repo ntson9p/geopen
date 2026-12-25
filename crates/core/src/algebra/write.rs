@@ -58,6 +58,15 @@ fn times(v: Vec<Expr>) -> Expr {
     v.into_iter().reduce(|a, b| Expr::Bin('*', bx(a), bx(b))).unwrap_or(Expr::Num(1.0))
 }
 
+/// Is there a number in it that nobody can draw or calculate with? They end at 2¹⁰²⁴, which has 309 digits.
+pub fn too_large(e: &Expr) -> bool {
+    let mut found = false;
+    change(e, &mut |e| {
+        found |= matches!(e, Expr::Big(r) if r.n.bits().max(r.d.bits()) > 1023);
+        None
+    });
+    found
+}
 /// Was a number typed with decimals, or measured?
 pub fn has_decimals(e: &Expr) -> bool {
     let mut found = false;
@@ -245,6 +254,8 @@ type Parts = (Rat, Signed, Vec<(Sum, i64)>);
 impl Writer<'_> {
     /// The root of a number or formula with a power: √u, ∛u², u^(3/4)
     fn root(&self, n: i64, u: &Sum, p: i64) -> Expr {
+        // The second power of ⁴√x is √x.
+        let (n, p) = if n % 2 == 0 && p % (n / 2) == 0 { (2, p / (n / 2)) } else { (n, p) };
         let e = self.sum(u);
         let up = |r: Expr| if p == 1 { r } else { Expr::Bin('^', bx(r), bx(Expr::Num(p as f64))) };
         let odd = n % 2 == 1;
@@ -270,7 +281,8 @@ impl Writer<'_> {
             Kernel::Zero(..) => up(Expr::Near(value(k, Power::ONE).map_or(0.0, |v| v.best()))),
             Kernel::Base(b) => self.root(e.d, &Sum::rat(Rat::whole(b.pow(e.n as u32))), 1),
             Kernel::Exp(u) => self.power(&u.scale(&e.rat())),
-            Kernel::Root(n, u) => self.root(i64::from(*n), u, e.n),
+            Kernel::Root(n, u) if e.d == 1 => self.root(i64::from(*n), u, e.n),
+            Kernel::Root(n, u) => up(self.root(i64::from(*n), u, 1)),
             Kernel::Abs(u) => up(Expr::Fn(Func::Abs, vec![self.sum(u)])),
             Kernel::Fn(Func::LogB, v) if v[0].as_rat() == Some(Rat::int(10)) => up(Expr::Fn(Func::Log, vec![self.frac(&v[1])])),
             Kernel::Fn(f, v) => up(Expr::Fn(*f, v.iter().map(|u| self.frac(u)).collect())),
@@ -400,10 +412,11 @@ impl Writer<'_> {
             m.remove(j);
         }
         // √x · x^(1/3) = x^(5/6)
+        let is_root = |k: K| matches!(&*kernel(k), Kernel::Root(..));
         while let Some((i, j, k, e)) = m.iter().enumerate().find_map(|(i, p)| {
             let Kernel::Root(n, s) = &*kernel(p.0) else { return None };
             let [(q, c)] = &s.0[..] else { return None };
-            if q.len() != 1 || q[0].1 != Power::ONE || !c.is_one() || !surely(s, self.0).at_least_0() {
+            if q.len() != 1 || q[0].1 != Power::ONE || is_root(q[0].0) || !c.is_one() || !surely(s, self.0).at_least_0() {
                 return None;
             }
             let (j, l) = m.iter().enumerate().skip(i + 1).find_map(|(j, r)| if let Kernel::Root(l, t) = &*kernel(r.0) && t == s { Some((j, *l)) } else { None })?;
@@ -418,19 +431,21 @@ impl Writer<'_> {
             }
             m.retain(|p| p.1.n != 0);
         }
-        // x · x^(1/3) = x^(4/3)
+        // x · x^(1/3) = x^(4/3), but x√x stays.
         while let Some((i, j)) = m.iter().enumerate().find_map(|(i, p)| {
             let Kernel::Root(n, s) = &*kernel(p.0) else { return None };
             let [(q, c)] = &s.0[..] else { return None };
-            if n % 2 == 0 || q.len() != 1 || q[0].1 != Power::ONE || !c.is_one() || !surely(s, self.0).at_least_0() || surely(s, &[]).at_least_0() {
+            if *n == 2 || q.len() != 1 || q[0].1 != Power::ONE || is_root(q[0].0) || !c.is_one() || !surely(s, self.0).at_least_0() || surely(s, &[]).at_least_0() {
                 return None;
             }
             Some((i, m.iter().position(|r| r.0 == q[0].0)?))
         }) {
             let Kernel::Root(n, _) = &*kernel(m[i].0) else { break };
-            let Some(e) = Power::new(m[i].1.n + m[j].1.n * i64::from(*n), i64::from(*n)) else { break };
+            // x can have a power with a fraction from the step before.
+            let Some(e) = Power::new(m[i].1.n, i64::from(*n)).and_then(|e| e.add(m[j].1)) else { break };
             m[j].1 = e;
             m.remove(i);
+            m.retain(|p| p.1.n != 0);
         }
         // All powers of e together, and those of the same other base
         let mut ups: Vec<(Option<Frac>, Frac)> = vec![];

@@ -201,7 +201,14 @@ fn roots(u: &Frac) -> usize {
 /// 1 − sin²(x) = cos²(x) is never negative.
 pub fn is_square_of_waves(u: &Frac) -> bool {
     let has = u.kernels().iter().any(|k| matches!(&*kernel(*k), Kernel::Fn(Func::Sin | Func::Cos, _)));
-    has && super::attempt(20_000, || root_of_waves(2, u, &[], true)).is_some_and(|r| roots(&r) == 0)
+    let is = || {
+        let square = |w: Frac| {
+            let (c, f) = factors(&w.n.mul(&w.d)?)?;
+            (c.sign() > 0 && f.iter().all(|(f, e)| e.d == 1 && e.n % 2 == 0 || surely(f, &[]).at_least_0())).then_some(())
+        };
+        [pythagoras(u, Func::Cos), pythagoras(u, Func::Sin), squares(u, false), squares(u, true)].into_iter().flatten().find_map(square)
+    };
+    has && super::attempt(20_000, is).is_some()
 }
 /// √(1 − sin²(x)) = |cos(x)|, and √(1 + 2 sin(x) cos(x)) = |sin(x) + cos(x)|: with sin² + cos² = 1, there is a square below.
 /// With `half`, also √(1 + cos(x)) = √2·|cos(x/2)|.
@@ -267,6 +274,53 @@ fn split_root(n: u32, u: &Frac, conds: &[Cond]) -> Option<Frac> {
         }
     }
     out.mul(&root(n, &rest, conds)?)?.div(&below)
+}
+/// √x·∛x/x = 1/x^(1/6): if all roots of the same letter are powers of one, everything is a quotient of polynomials in it.
+pub fn one_root(u: &Frac, conds: &[Cond]) -> Option<Frac> {
+    struct One {
+        n: u32,
+        under: Sum,
+        t: K,
+        /// x = (tⁿ − b)/a if a x + b is under the root
+        x: K,
+        is: Frac,
+    }
+    let root = |k: K| if let Kernel::Root(n, s) = &*kernel(k) { Some((*n, s.clone())) } else { None };
+    let mut all: Vec<One> = vec![];
+    for (n, s) in u.kernels().into_iter().filter_map(root).filter(|r| !r.1.is_fixed()) {
+        if let Some(o) = all.iter_mut().find(|o| o.under == s) {
+            o.n = o.n / Int::of(n.into()).gcd(&Int::of(o.n.into())).small()? as u32 * n;
+        } else if let Some((x, p, c, 1)) = s.in_one()
+            && let [b, a] = &p[..]
+            && !all.iter().any(|o| o.x == x)
+        {
+            // Not finished: tⁿ comes when n is known.
+            let is = Frac::rat(Rat::whole(b.clone()).mul(&c).neg());
+            all.push(One { n, under: s.clone(), t: number_of(Kernel::Letter(format!("\u{3}{x}").into())), x, is: is.scale(&Rat::whole(a.clone()).mul(&c).inv()) });
+        }
+    }
+    all.retain(|o| o.n % 2 == 1 || surely(&o.under, conds).at_least_0());
+    if all.is_empty() || all.iter().any(|o| o.n > 60) {
+        return None;
+    }
+    for o in &mut all {
+        let (_, p, c, _) = o.under.in_one()?;
+        o.is = Frac::power_of(o.t, Power::int(o.n.into()))?.scale(&Rat::whole(p[1].clone()).mul(&c).inv()).add(&o.is)?;
+    }
+    let r = u.map(&mut |k, e| {
+        let whole = |v: Frac| if e.d == 1 { v.pow(e.n.try_into().ok()?) } else { None };
+        if let Some(o) = all.iter().find(|o| o.x == k) {
+            return whole(o.is.clone());
+        }
+        match root(k).and_then(|(m, w)| Some((m, all.iter().find(|o| o.under == w)?))) {
+            Some((m, o)) => whole(Frac::power_of(o.t, Power::int(i64::from(o.n / m)))?),
+            None => Frac::power_of(k, e),
+        }
+    })?;
+    r.map(&mut |k, e| match all.iter().find(|o| o.t == k) {
+        Some(o) => Frac::sum(Sum::kernel(number_of(Kernel::Root(o.n, o.under.clone())))).pow(e.n.try_into().ok()?),
+        None => Frac::power_of(k, e),
+    })
 }
 /// A logarithm as the sum of those of all factors
 fn logs(u: &Frac, conds: &[Cond]) -> Option<Frac> {

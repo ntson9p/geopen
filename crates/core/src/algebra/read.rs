@@ -581,7 +581,7 @@ fn plain_root(n: u32, u: &Frac, conds: &[Cond]) -> Option<Frac> {
         let x = k.map(kernel);
         match (k, x.as_deref()) {
             (Some(k), Some(Kernel::Exp(_) | Kernel::Base(_))) => out = out.mul(&Frac::power_of(k, p.mul(e)?)?)?,
-            (_, Some(Kernel::Root(m, v))) if m % 2 == 0 || !even => {
+            (_, Some(Kernel::Root(m, v))) if m % 2 == 0 || !even || surely(v, conds).at_least_0() => {
                 out = out.mul(&root(m * n, &Frac::sum(v.clone()), conds)?.pow(p.n.try_into().ok()?)?)?;
             }
             _ if p.d > 1 => return None,

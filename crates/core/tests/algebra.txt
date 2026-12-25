@@ -215,7 +215,7 @@ Solve(a^2 = 9, a)
 f(x) = ln(sqrt(x) + 1/2) - x
     f: ln(sqrt(x) + 1 / 2) - x   →  ln(√x + 1/2) − x
 Derivative(f)
-    f_1: Derivative(f(x))   →  (√x − 2x·√x − x)/(x(2√x + 1))
+    f_1: Derivative(f(x))   →  (1 − 2x − √x)/(2x + √x)
 Solve(f'(x) = 0)
     result1: Solve(f'(x) = 0)   →  x = 1/4
 Extremum(f)
@@ -224,7 +224,7 @@ Extremum(f)
 f(x) = ln(sqrt(x) + 2) + x
     f: ln(sqrt(x) + 2) + x   →  ln(√x + 2) + x
 Derivative(f)
-    f_1: Derivative(f(x))   →  (2x·√x + 4x + √x)/(2x(√x + 2))
+    f_1: Derivative(f(x))   →  (2x + 4√x + 1)/(2(x + 2√x))
 f'(4)
     a: f'(4)   →  1.0625   = 17/16
 Solve(f'(x) = 17/16)
@@ -234,9 +234,9 @@ Solve(f'(x) > 1)
 Solve(f'(x) >= 17/16)
     result3: Solve(f'(x) >= 17 / 16)   →  0 < x ≤ 4
 Derivative(1/(sqrt(x) + 2) + 1/(sqrt(x) + sqrt(x+1)))
-    f_2: Derivative(1 / (sqrt(x) + 2) + 1 / (sqrt(x) + sqrt(x + 1)))   →  −(3x²·√(x + 1) + 3x²·√x + 4x² + 4x·√x·√(x + 1) + 6x·√(x + 1) + 8x·√x + 4x + 5√x)/(2x(x + 1)(2x² + 2x·√x·√(x + 1) + 8x·√(x + 1) + 8x·√x + 9x + 8√x·√(x + 1) + 4√x + 4))
+    f_2: Derivative(1 / (sqrt(x) + 2) + 1 / (sqrt(x) + sqrt(x + 1)))   →  −(3x² + 3x·√x·√(x + 1) + 4x·√(x + 1) + 4x·√x + 8x + 6√x·√(x + 1) + 4√x + 5)/(2(x + 1)(2x²·√(x + 1) + 2x²·√x + 8x² + 8x·√x·√(x + 1) + 8x·√(x + 1) + 9x·√x + 4x + 4√x))
 Derivative(1/(sqrt(x) + b) + 1/(sqrt(x) + sqrt(x+1)), x)
-    result4: Derivative(1 / (sqrt(x) + b) + 1 / (sqrt(x) + sqrt(x + 1)), x)   →  −(2bx² + b²x·√(x + 1) + b²x·√x + 3x²·√(x + 1) + 3x²·√x + 2bx·√x·√(x + 1) + 2bx + b²·√x + 2x·√(x + 1) + 4x·√x + √x)/(2x(x + 1)(2b²x + 2x² + 4bx·√(x + 1) + 4bx·√x + 2b²·√x·√(x + 1) + b² + 2x·√x·√(x + 1) + x + 2b·√x)), x > 0 ∧ b + √x ≠ 0 ∧ √(x + 1) + √x ≠ 0
+    result4: Derivative(1 / (sqrt(x) + b) + 1 / (sqrt(x) + sqrt(x + 1)), x)   →  −(b²x + 3x² + 2bx·√(x + 1) + 2bx·√x + b²·√x·√(x + 1) + b² + 3x·√x·√(x + 1) + 4x + 2b·√x + 2√x·√(x + 1) + 1)/(2(x + 1)(4bx² + 2b²x·√(x + 1) + 2b²x·√x + 2x²·√(x + 1) + 2x²·√x + 4bx·√x·√(x + 1) + 2bx + b²·√x + x·√x)), x > 0 ∧ b + √x ≠ 0 ∧ √(x + 1) + √x ≠ 0
 
 f(x) = If(x < 5, 0, x)
     f: If(x < 5, 0, x)   →  {0, x < 5; x}
@@ -537,7 +537,7 @@ d = Distance(A, B)
 Solve(x^2=d)
     result6: Solve(x^2 = d)   →  x ≈ −1.5 ∨ x ≈ 1.5
 Solve(b x=d, x)
-    result7: Solve(b * x = d, x)   →  ≈ x = 2.24/b, b ≠ 0
+    result7: Solve(b * x = d, x)   →  x ≈ 2.24/b, b ≠ 0
 Solve(x^2<d)
     result8: Solve(x^2 < d)   →  −1.49… < x < 1.49…
 Solve(d=sqrt(5))

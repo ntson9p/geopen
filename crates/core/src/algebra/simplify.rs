@@ -1,11 +1,11 @@
 //! The commands that write a formula in another way. What they give has a value for the same numbers as before, or says
 //! where it has none: `(x² − 1)/(x − 1)` is `x + 1, x ≠ 1`.
 
-use super::deep::{deep, divides_waves, pythagoras, root_of_waves};
+use super::deep::{deep, divides_waves, one_root, pythagoras, root_of_waves};
 use super::form::*;
 use super::int::{Int, Rat};
 use super::read::*;
-use super::write::{Writer, cost, decimals, has_decimals, int, rat, shortest};
+use super::write::{Writer, cost, decimals, has_decimals, int, rat, shortest, too_large};
 use super::zeros::{Set, is_rough, region};
 use super::{attempt, poly, spend};
 use crate::expr::{Expr, Func};
@@ -490,6 +490,7 @@ pub fn forms(u: &Frac, conds: &[Cond]) -> Vec<Expr> {
             push(attempt(MOST, || pythagoras(&d, Func::Sin)));
             push(attempt(MOST, || multiples(&d)));
             push(attempt(MOST, || one_log(&d)));
+            push(attempt(MOST, || one_root(&d, conds)));
             push(Some(d));
         }
         push(attempt(MOST, || one_log(u)));
@@ -732,9 +733,12 @@ fn one(e: &Expr, way: Way) -> Option<Expr> {
             }
             // Nothing is simpler than what is as short.
             v.sort_by_key(cost);
-            v.into_iter().next()?
+            v.into_iter().find(|e| !too_large(e)).unwrap_or_else(|| e.clone())
         }
     };
+    if way != Way::Simple && too_large(&w2) {
+        return None;
+    }
     if way == Way::Simple && cost(&w2) > cost(e) {
         return Some(e.clone());
     }

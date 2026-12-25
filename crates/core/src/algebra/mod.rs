@@ -234,13 +234,7 @@ mod tests {
     /// Roots of waves: quadratic formulas of sin and cos, many of them squares
     #[test]
     fn random_waves() {
-        use check::{Verdict, compare};
-        use simplify::{Way, rewrite};
-        let d = Doc::new();
-        let show = |e: &Expr| crate::show::formula(e, &d);
-        let (mut bad, mut open, mut all, mut without) = (vec![], 0, 0, 0);
-        for i in seeds(120) {
-            let c = &mut check::Chance(i.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        rewritten(120, |c| {
             let x = ["x", "x", "2x", "x/2", "3x", "(x+1)"][c.next(6) as usize];
             let n = |c: &mut check::Chance| [0, 1, 1, -1, 2, -1, 3, 4, -2][c.next(9) as usize];
             let (a, b, k) = (n(c), n(c), 1 + c.next(4));
@@ -256,7 +250,7 @@ mod tests {
             };
             let part = |c: &mut check::Chance| ["sin(x)", "1+cos(x)", "1-cos(x)", "sin(2x)", "1+cos(2x)", "1-cos(2x)", "sin(x)+sin(2x)", "1+cos(x)+cos(2x)", "sin(x)^2", "cos(x)-sin(x)", "1+sin(2x)", "tan(x)+1",
                 "1+tan(x)^2", "cos(2x)", "1-sin(2x)", "1-2sin(x)^2", "sin(3x)", "cos(x)+cos(3x)", "1-cos(2x)+sin(2x)", "sin(x)-cos(x)+1", "e^(sin(x)^2)", "sin(x/2)"][c.next(22) as usize];
-            let s = match c.next(9) {
+            match c.next(9) {
                 0 => format!("sqrt({inside})"),
                 1 => format!("cos({x})/sqrt({inside})"),
                 2 => format!("cbrt({inside}) + sin(x)"),
@@ -265,7 +259,52 @@ mod tests {
                 5 => format!("({})/({}) + ({})/({})", part(c), part(c), part(c), part(c)),
                 6 => format!("({}) ({})/({})", part(c), part(c), part(c)),
                 _ => format!("({})/({})", part(c), part(c)),
+            }
+        });
+    }
+    /// Roots of the same letter: √x·∛x/x, (√x − 1)/(⁴√x − 1)
+    #[test]
+    fn random_roots() {
+        rewritten(120, |c| {
+            let x = [("x", "x+1"), ("x", "a"), ("x", "x"), ("(2x-1)", "x"), ("(1-x)", "(1-x)"), ("(1/x)", "x")][c.next(6) as usize];
+            let root = |c: &mut check::Chance| {
+                let x = if c.next(3) == 0 { x.1 } else { x.0 };
+                match c.next(7) {
+                    0 | 1 => format!("sqrt({x})"),
+                    2 => format!("cbrt({x})"),
+                    3 => format!("root({}, {x})", 3 + c.next(4)),
+                    4 => format!("root({}, ({x})^{})", 2 + c.next(5), 2 + c.next(3)),
+                    5 => format!("({x})^({}/{})", 1 + c.next(5), 2 + c.next(5)),
+                    _ => format!("sqrt({}({x}))", ["", "sqrt", "cbrt", "2"][c.next(4) as usize]),
+                }
             };
+            let sum = |c: &mut check::Chance| match c.next(5) {
+                0 => format!("({} + {})", root(c), root(c)),
+                1 => format!("({} - {})", root(c), 1 + c.next(3)),
+                2 => format!("({} + {})", x.0, 1 + c.next(3)),
+                3 => format!("({} - 1)", x.0),
+                _ => format!("({} - {} + 1)", root(c), root(c)),
+            };
+            match c.next(8) {
+                0 => format!("{} {}/{}", root(c), root(c), x.0),
+                1 => format!("{} {}/({} {})", root(c), root(c), root(c), root(c)),
+                2 => format!("{} {} {}", root(c), root(c), root(c)),
+                3 => format!("({}/{})^({}/{})", root(c), root(c), 1 + c.next(3), 2 + c.next(3)),
+                4 => format!("{}/{}", sum(c), root(c)),
+                5 => format!("{} {}", sum(c), root(c)),
+                _ => format!("{}/{}", sum(c), sum(c)),
+            }
+        });
+    }
+    /// All four ways to write something, compared with the original
+    fn rewritten(n: u64, make: impl Fn(&mut check::Chance) -> String) {
+        use check::{Verdict, compare};
+        use simplify::{Way, rewrite};
+        let d = Doc::new();
+        let show = |e: &Expr| crate::show::formula(e, &d);
+        let (mut bad, mut open, mut all, mut without) = (vec![], 0, 0, 0);
+        for i in seeds(n) {
+            let s = make(&mut check::Chance(i.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1));
             let Ok((_, Stmt::Expr(Expr::Cmd(_, _, v)) | Stmt::Function(_, Expr::Cmd(_, _, v)))) = parse(&format!("Simplify({s})"), &d) else { panic!("{s}") };
             let e = &v[0];
             for way in 0..4 {

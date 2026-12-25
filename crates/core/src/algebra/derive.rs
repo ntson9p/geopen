@@ -6,7 +6,7 @@ use super::int::Rat;
 use super::read::*;
 use super::simplify::{forms, missing, only, pieces};
 use super::solve::truth;
-use super::write::cost;
+use super::write::{cost, too_large};
 use super::zeros::{Set, continuous, has, order};
 use crate::expr::{Expr, Func};
 use crate::function::{Fun, with_doubt};
@@ -115,7 +115,7 @@ fn smooth(e: &Expr, x: K, n: u32) -> Option<Expr> {
     if n > 0 && r.conds.iter().any(|c| parts(c).iter().any(|k| has(*k, x) && !continuous(*k, x))) {
         return None;
     }
-    let e = forms(&u, &r.conds).into_iter().min_by_key(cost)?;
+    let e = forms(&u, &r.conds).into_iter().filter(|e| !too_large(e)).min_by_key(cost)?;
     Some(only(missing(&e, &r.conds, (n > 0).then_some(x))?, e))
 }
 /// The same for a function in pieces

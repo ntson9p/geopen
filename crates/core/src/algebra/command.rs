@@ -11,7 +11,7 @@ use super::check::{Verdict, change, compare, equal, letters, primitive, with};
 use super::simplify::{Way, all, bin, rewrite};
 use super::solve::{Why, solve};
 use super::system::system;
-use super::write::{decimals, has_decimals};
+use super::write::{decimals, has_decimals, too_large};
 use crate::expr::{Expr, Func, Id, Scope};
 use crate::formula;
 use crate::ops::{Kind, Op};
@@ -185,8 +185,12 @@ pub(super) fn recall(op: Op, v: Vec<Expr>) -> Result<Answer, Fail> {
         return r;
     }
     // In `x ≈ 1.50` it is said already.
-    let said = op == Op::Solve && key.1.iter().flat_map(letters).all(|l| Some(&l) == letters(&key.1[0]).first());
-    let mut r = run(op, &key.1).map(|a| Answer { sure: a.sure && (said || !key.1.iter().any(is_measured)), ..a });
+    let alone = op == Op::Solve && key.1.iter().flat_map(letters).all(|l| Some(&l) == letters(&key.1[0]).first());
+    let said = |e: &Expr| alone || op == Op::Solve && any(e, |e| matches!(e, Expr::Bin('≈', ..)));
+    let mut r = run(op, &key.1).map(|a| Answer { sure: a.sure && (!key.1.iter().any(is_measured) || said(&a.e)), ..a });
+    if r.as_ref().is_ok_and(|a| too_large(&a.e)) {
+        r = Err(Fail::Hard);
+    }
     if let Ok(a) = &mut r
         && key.1.iter().any(has_decimals)
     {
@@ -594,7 +598,7 @@ fn all_fit(e: &Expr, shared: Option<&Expr>, whole: &Expr, names: &[Expr], k: Opt
     let mut rest = vec![];
     for p in &parts {
         match p {
-            Expr::Bin('≡', x, r) if names.contains(x) => test = with(&test, x, r),
+            Expr::Bin('≡' | '≈', x, r) if names.contains(x) => test = with(&test, x, r),
             p => rest.push(p.clone()),
         }
     }

@@ -244,6 +244,11 @@ fn everywhere(e: &Expr, s: &dyn Scope) -> bool {
 fn write(e: &Expr, s: &dyn Scope) -> Part {
     let at = |e: &Expr, min: u8| write(e, s).at(min);
     let all = |e: &Expr| write(e, s).whole();
+    // x > 1.32…: this number has no end. The same for 0.75… + 2kπ.
+    let side = |e: &Expr| match e {
+        Expr::Bin('+', n, t) if let Some(n) = endless(n, s.digits()) => format!("{n} + {}", at(t, 2)),
+        e => endless(e, s.digits()).unwrap_or_else(|| at(e, 2)),
+    };
     // The value of a slider
     let slider = |v: f64| Part { slider: true, ..Part::number(v, short(v, s.digits())) };
     match e {
@@ -363,20 +368,19 @@ fn write(e: &Expr, s: &dyn Scope) -> Part {
         }
         Expr::Bin('≡', a, b) => Part::new(format!("{} = {}", at(a, 2), at(b, 2)), 1),
         Expr::Bin('≈', a, b) => {
+            // x ≈ 0.75 + 2kπ
             let b = match &**b {
                 Expr::Near(v) => number(*v, small(*v, s.digits())),
+                Expr::Bin('+', n, t) if let Expr::Near(v) = **n => format!("{} + {}", number(v, small(v, s.digits())), at(t, 2)),
                 b => at(b, 2),
             };
             Part::new(format!("{} ≈ {b}", at(a, 2)), 1)
         }
         Expr::Bin(op @ ('<' | '>' | '≤' | '≥' | '≠'), a, b) => {
-            // x > 1.32…: this number has no end.
-            let side = |e: &Expr| endless(e, s.digits()).unwrap_or_else(|| at(e, 2));
             Part::new(format!("{} {op} {}", side(a), side(b)), 1)
         }
         Expr::Bin('∧', a, b) => match (&**a, &**b) {
             (Expr::Bin(o @ ('<' | '≤' | '>' | '≥'), x, m), Expr::Bin(p @ ('<' | '≤' | '>' | '≥'), n, y)) if m == n && matches!(o, '<' | '≤') == matches!(p, '<' | '≤') => {
-                let side = |e: &Expr| endless(e, s.digits()).unwrap_or_else(|| at(e, 2));
                 Part::new(format!("{} {o} {} {p} {}", side(x), at(m, 2), side(y)), 1)
             }
             _ => Part::new(format!("{} ∧ {}", at(a, 1), at(b, 1)), 1),
