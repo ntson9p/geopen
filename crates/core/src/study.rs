@@ -718,6 +718,11 @@ pub fn closest(f: &Fun, p: V3) -> Option<V3> {
             break;
         }
     }
+    // Squares of such distances are no numbers any more.
+    if r > 1e150 {
+        doubt(false);
+        return None;
+    }
     // Not narrower than what the numbers can tell apart
     let r = r * (1.0 + 1e-9) + 1e-9 * (1.0 + p.x.abs());
     let (px, py) = (F::meant(p.x, 0.0), F::meant(p.y, 0.0));
@@ -983,6 +988,17 @@ mod tests {
             ("f(x) = (x^2-2)/(x-sqrt(2)); f(sqrt(2))", "-"),
             ("f(x) = sin(x)/(x-pi); f(pi)", "-"),
             ("f(x) = (x-x)/(sqrt(3)^2-3); f(3)", "-"),
+            // Narrow hills in a wide range, and large numbers with all their digits
+            ("Integral(e^(-x^2), -1000, 1000)", "1.772454"),
+            ("Integral(e^(-(x-37)^2), -100000, 100000)", "1.772454"),
+            ("Integral(x*e^(-x), 0, 100000)", "1"),
+            ("Integral(1/x^2, 1, 100000)", "0.99999"),
+            ("Integral(sin(x), 0, 1000)", "0.437621"),
+            ("Integral(abs(sin(x)), 0, 100)", "63.862319"),
+            ("Integral(1/sqrt(x), 0, 1000000)", "2000"),
+            // Larger than any number of the machine: this did not end.
+            ("ClosestPoint((0, 0), exp(7^4)+ceil(x))", "-?"),
+            ("Extremum(floor(x), -1.7*10^308, 1.7*10^308)", "many Extremum(floor(x), -1.7*10^308, 1.7*10^308)"),
             // Constants of school are exact.
             ("Asymptote(1/(log(10)-exp(x)))", "x=0 y=0x+1 y=0x+0"),
             ("Asymptote(1/(ln(e^2)-2exp(x)))", "x=0 y=0x+0.5 y=0x+0"),

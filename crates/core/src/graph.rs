@@ -144,6 +144,10 @@ pub fn tears(t: &Tape, a: f64, b: f64, px: f64) -> Tears {
     if !t.torn || a >= b {
         return r;
     }
+    if !(b - a).is_finite() {
+        r.crowds.push(I::new(a, b));
+        return r;
+    }
     let torn = |l: f64, r: f64| {
         let j = t.jet(I::new(l, r), 1);
         !j.is_none() && !(j.def && j.cont)
@@ -290,7 +294,14 @@ fn refine(t: &Tape, g: I, size: f64, budget: &mut usize, list: &mut Vec<Special>
             // As narrow as numbers get. Perhaps one of them is the place itself.
             let mut v = g.lo;
             let mut s = Special::new(t, Point { i: g, q: Q::NONE }, size);
+            // Around 0 there are far more numbers than anybody can try.
+            let mut left = 40;
             while v <= g.hi {
+                if left == 0 {
+                    s.doubt = true;
+                    break;
+                }
+                left -= 1;
                 if let Some(q) = [Q::decimal(v), Q::exact(v)].into_iter().find(|q| q.known() && t.exact(*q).1) {
                     let at = Special::new(t, Point::frac(q), size);
                     let calm = at.joined() && at.sure() || at.gap();

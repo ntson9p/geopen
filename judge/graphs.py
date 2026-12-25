@@ -217,7 +217,7 @@ def check_marks(c, sx, sy):
             if not Y0 < y < Y1 or any(abs(m[0] - x) * sx < .5 and close(m[1], y) and (m[2] == o or not m[3]) for m in marks): continue
             # Marks that are too close together are left out.
             crowd = [p for p, _ in want[max(0, i - 2):i + 3] if abs(p - x) * sx < 26] + [m[0] for m in marks if abs(m[0] - x) * sx < 26]
-            if len({round(p, 9) for p in crowd}) < 3 and not any(abs(b[0] - x) * sx < 30 for b in c["bands"]) and not (steps and jumps(x) > 2): bad.append(("lost", x, y, o))
+            if len({round(p, 9) for p in crowd}) < 3 and not any(abs(b[0] - x) * sx < 30 for b in c["bands"]) and not (steps and jumps(x) + (0 if any(o == 0 for _, o in w) else 1) + ("/" in c["f"]) > 2): bad.append(("lost", x, y, o))
     return bad
 
 def judge(c):

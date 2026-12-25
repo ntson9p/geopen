@@ -1153,7 +1153,7 @@ pub fn integral(t: &Tape, a: f64, b: f64, around: (f64, f64)) -> Result<I, bool>
     }
     // About how large it is
     let y = (0..64).map(|i| t.val(a + (b - a) * (f64::from(i) + 0.5) / 64.0).abs()).filter(|y| y.is_finite());
-    let size = (y.fold(0.0, |s, y| s + y) / 64.0 * (b - a)).max(f64::MIN_POSITIVE);
+    let size = (y.fold(0.0, |s, y| s + y) / 64.0 * (b - a)).max(least(t, a, b)).max(f64::MIN_POSITIVE);
     if size > 1e200 {
         return Err(false);
     }
@@ -1164,11 +1164,40 @@ pub fn integral(t: &Tape, a: f64, b: f64, around: (f64, f64)) -> Result<I, bool>
     // Accuracy, most pieces, terms of the series. If the first try fails, more terms hardly help.
     let most = (40_000 / t.cost).clamp(1500, 12_000);
     [(1e-13, most, 14), (1e-8, 3000, 8), (1e-3, 15_000, 5)].iter().find_map(|&(k, enough, n)| match area(t, a, b, &special, size * k, enough, n) {
+        // Ten decimals of a large number need more. That was easy, so it is worth a try.
+        Ok(v) if n == 14 && v.width() > 4e-12 && size > 10.0 => {
+            let better = area(t, a, b, &special, (size * 3e-15).max(4e-12), most, n).ok();
+            Some(Ok(better.map(|w| v.and(w)).filter(|w| !w.is_empty()).unwrap_or(v)))
+        }
         Ok(v) => Some(Ok(v)),
         Err(Stop::Nothing) => Some(Err(true)),
         Err(Stop::Hard) => None,
     })
     .unwrap_or(Err(false))
+}
+
+/// The integral of |t| is at least this. Finds narrow hills: e^(−x²) from −1000 to 1000 is 0 almost everywhere.
+fn least(t: &Tape, a: f64, b: f64) -> f64 {
+    // A piece, the smallest |t| in it and how much more there can be, times its width
+    let part = |l: f64, r: f64| {
+        let j = t.jet(I::new(l, r), 1);
+        let y = if j.def { j.c[0].scale(r - l) } else { ALL };
+        (l, r, y.mig(), y.mag() - y.mig())
+    };
+    let mut parts = vec![part(a, b)];
+    for i in 0..200 {
+        // The largest one without bounds or the one with the most to find, in turns
+        let wild = parts.iter().enumerate().filter(|p| !p.1.3.is_finite()).max_by(|p, q| (p.1.1 - p.1.0).total_cmp(&(q.1.1 - q.1.0)));
+        let calm = parts.iter().enumerate().filter(|p| p.1.3.is_finite() && p.1.3 > 0.0).max_by(|p, q| p.1.3.total_cmp(&q.1.3));
+        let Some((k, &(l, r, ..))) = (if i % 2 == 0 { wild.or(calm) } else { calm.or(wild) }) else { break };
+        let m = l + (r - l) * 0.5;
+        if m <= l || m >= r {
+            break;
+        }
+        parts[k] = part(l, m);
+        parts.push(part(m, r));
+    }
+    parts.iter().map(|p| p.2).filter(|v| v.is_finite()).sum()
 }
 
 /// The integral of |t| if there is nothing but rounding, like in sin 2x − 2 sin x cos x
@@ -1196,8 +1225,25 @@ enum Stop {
     Hard,
 }
 
+/// Adds many numbers like a tournament: with n of them, each one is only rounded log n times.
+#[derive(Default)]
+struct Sum(Vec<(u32, I)>);
+
+impl Sum {
+    fn add(&mut self, v: I) {
+        let mut v = (0, v);
+        while let Some(w) = self.0.pop_if(|w| w.0 == v.0) {
+            v = (v.0 + 1, w.1.add(v.1));
+        }
+        self.0.push(v);
+    }
+    fn total(&self) -> I {
+        self.0.iter().rev().fold(ZERO, |s, v| s.add(v.1))
+    }
+}
+
 fn area(t: &Tape, a: f64, b: f64, f: &Tears, tol: f64, enough: usize, n: usize) -> Result<I, Stop> {
-    let (mut sum, mut evals) = (ZERO, 0);
+    let (mut sum, mut evals) = (Sum::default(), 0);
     let mut parts = vec![];
     let mut from = a;
     for (i, s) in f.list.iter().enumerate() {
@@ -1217,19 +1263,19 @@ fn area(t: &Tape, a: f64, b: f64, f: &Tears, tol: f64, enough: usize, n: usize) 
             // Close to the place the function is a series, and that has an integral.
             match mass(t, s.p, dir, space.min(0.125 * (1.0 + s.p.i.mag())), tol * 0.01) {
                 Some(Ok((v, d))) => {
-                    sum = sum.add(v);
+                    sum.add(v);
                     ends[k] = if dir < 0 { s.p.i.lo - d } else { s.p.i.hi + d };
                     let off = off(ends[k], d * f64::from(dir));
                     let y = t.range(I::at(ends[k]).widened(off)).mag();
-                    sum = sum.add(I::new(-y, y).scale(off));
+                    sum.add(I::new(-y, y).scale(off));
                 }
                 Some(Err(())) => return Err(Stop::Nothing),
                 None => open = true,
             }
         }
         if open {
-            sum = sum.add(t.range(place).mul(w));
-            if !sum.is_finite() {
+            sum.add(t.range(place).mul(w));
+            if !sum.total().is_finite() {
                 return Err(Stop::Hard);
             }
         }
@@ -1260,7 +1306,7 @@ fn area(t: &Tape, a: f64, b: f64, f: &Tears, tol: f64, enough: usize, n: usize) 
         if (x.def || whole) && (rough <= tol * 1e-3 * ((r - l) / (b - a)).max(1e-3) || rough <= spare * 0.02) {
             // Too narrow to matter, also with a jump inside
             spare -= rough;
-            sum = sum.add(x.c[0].mul(h).scale(2.0));
+            sum.add(x.c[0].mul(h).scale(2.0));
             continue;
         }
         if x.def && x.cont && usize::from(x.smooth) >= n {
@@ -1278,15 +1324,15 @@ fn area(t: &Tape, a: f64, b: f64, f: &Tears, tol: f64, enough: usize, n: usize) 
             let noise = s.width() <= 4.0 * c.c[0].width() * (r - l) && s.width() <= spare * 0.02;
             if noise || s.width() <= tol * ((r - l) / (b - a)).max(1e-3) {
                 spare -= if noise { s.width() } else { 0.0 };
-                sum = sum.add(s);
+                sum.add(s);
                 continue;
             }
         }
         if m <= l || m >= r || r - l < 1e-13 * (b - a) {
             // As close as numbers get
             if (x.def || whole) && x.c[0].is_finite() {
-                sum = sum.add(x.c[0].or(ZERO).mul(h).scale(2.0));
-                if sum.width() > tol * 1e3 {
+                sum.add(x.c[0].or(ZERO).mul(h).scale(2.0));
+                if sum.total().width() > tol * 1e3 {
                     return Err(Stop::Hard);
                 }
                 continue;
@@ -1296,7 +1342,7 @@ fn area(t: &Tape, a: f64, b: f64, f: &Tears, tol: f64, enough: usize, n: usize) 
         todo.push((m, r));
         todo.push((l, m));
     }
-    Ok(sum)
+    Ok(sum.total())
 }
 
 /// The values in a narrow interval where the function has no gap, closer than from the interval alone

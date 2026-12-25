@@ -62,8 +62,8 @@ def judge(c):
                 l, r = t.sign(X - e, d), t.sign(X + e, d)
                 if d > 0:
                     # The domain or the next place can be very close: cos(ln(x)) near 0
-                    for _ in range(3):
-                        if l is not None and r is not None and l * r < 0 or float(e) < 3e-14 * abs(x): break
+                    for _ in range(4):
+                        if l is not None and r is not None and l * r < 0 or float(e) < 3e-15 * abs(x): break
                         e /= 30
                         l, r = t.sign(X - e, d), t.sign(X + e, d)
                     if 0 in (l, r):
@@ -149,18 +149,21 @@ def judge(c):
             y = [0.0 if p is None else float(p) for p in y]
             s, h = sum(y) * (b - a) / n, (b - a) / n
             # The sum over all steps is too small for a single step beside the end.
-            rough = h * (sum(abs(p - q) for p, q in zip(y, y[1:])) + max(map(abs, y))) + 1e-12
+            # And 1/x^2 is much larger at the end than in the middle of the first step.
+            z = [0.0 if (p := t.raw(arb(e))) is None else float(p) for e in (a, b)]
+            rough = h * (sum(abs(p - q) for p, q in zip([z[0]] + y, y + [z[1]])) + max(map(abs, y))) + 1e-12
             if max(map(abs, y)) < 1e4 and not v[0] - 2 * rough <= s <= v[1] + 2 * rough: bad.append(("wrong", "integral", v, s, rough))
             # More exactly where the function is smooth: three rules that agree
-            def gauss(m):
+            def gauss(m, part):
                 w = [(-0.9061798459386640, 0.2369268850561891), (-0.5384693101056831, 0.4786286704993665), (0.0, 0.5688888888888889), (0.5384693101056831, 0.4786286704993665), (0.9061798459386640, 0.2369268850561891)]
-                # Two different parts: with equal steps, all rules agree on a wrong value if two jumps lie symmetrically.
-                c, z = a + 0.382 * (b - a), []
+                # Two parts, never the same ones: all rules agree on a wrong value if two jumps lie symmetrically, or if a
+                # corner is right where the parts meet.
+                c, z = a + part * (b - a), []
                 for l, r, n in ((a, c, m // 3), (c, b, m - m // 3)):
                     k = (r - l) / n / 2
                     z += [(w1 * k, t.raw(arb(l + (2 * i + 1) * k + k * x1))) for i in range(n) for x1, w1 in w]
                 return None if any(p is None for _, p in z) else sum(w1 * float(p) for w1, p in z)
-            p, q, r = gauss(100), gauss(170), gauss(233)
+            p, q, r = gauss(100, 0.382), gauss(170, 0.291), gauss(233, 0.443)
             if None not in (p, q, r) and max(abs(p - q), abs(q - r)) < 1e-13 * (1 + abs(p)):
                 notes.append("exact")
                 if not v[0] - 1e-11 * (1 + abs(p)) <= q <= v[1] + 1e-11 * (1 + abs(p)): bad.append(("wrong", "integral", v, q))
