@@ -1,4 +1,4 @@
-"""Random formulas and views: formulas.py seed count [mix|any|steps|logs|school] > cases"""
+"""Random formulas and views: formulas.py seed count [mix|any|steps|logs|school|algebra] > cases"""
 import random, sys
 r = random.Random(int(sys.argv[1]))
 kind = sys.argv[3] if len(sys.argv) > 3 else "mix"
@@ -61,10 +61,21 @@ def school():
         f"If(x<{n()}, {a}, {b})", f"If(x<=-{n()}, {a}, x<{n()}, {b}, {q})", f"If({q}>0, {a}, {b})", f"If({q}>=0, {a})", f"min({a}, {b})", f"max({a}, {b})", f"abs({a}-{b})",
         f"sqrt({a}{s()}{b})", f"({a})^2-({b})", f"sin({a})", f"exp({a})", f"ln({a})", f"{n()}*floor({a})", f"1/({a}{s()}{n()})"])
 
+# What can be simplified: quotients of sines and cosines, and roots of the same letter
+def algebra():
+    W = "sin(x);1+cos(x);1-cos(x);sin(2*x);1+cos(2*x);1-cos(2*x);sin(x)+sin(2*x);sin(x)^2;cos(x)-sin(x);1+sin(2*x);tan(x)+1;1+tan(x)^2;cos(2*x);1-2*sin(x)^2;cos(x)+cos(3*x);sin(x)-cos(x)+1;sin(x/2)".split(";")
+    w = lambda: pick(W)
+    s = lambda: pick(["+", "-"])
+    v = pick(["x", "x", "x", "(x+1)", "(2*x-1)", "(1-x)", "(1/x)"])
+    root = lambda: pick([f"sqrt({v})", f"cbrt({v})", f"{v}^(1/4)", f"cbrt({v}^2)", f"sqrt({v}^3)", f"{v}^(2/3)", f"sqrt(sqrt({v}))", f"sqrt(cbrt({v}))", f"sqrt({v}^2)", v])
+    sum = lambda: pick([f"({root()}{s()}{root()})", f"({root()}{s()}{pick('123')})", f"({v}{s()}{pick('12')})"])
+    return pick([f"({w()})/({w()})", f"({w()})/({w()})", f"({w()})*({w()})/({w()})", f"({w()})/({w()})+({w()})/({w()})", f"ln(({w()})/({w()}))", f"sqrt({w()})", f"sqrt({pick('123')}{s()}{pick('123')}*({w()}))",
+        f"{root()}*{root()}/{root()}", f"{root()}*{root()}/{v}", f"{sum()}/{sum()}", f"{sum()}/{root()}", f"({root()}/{root()})^(1/{pick('234')})", f"{sum()}*{root()}"])
+
 n = 0
 while n < int(sys.argv[2]):
-    way = kind if kind != "mix" else pick(["any"] * 6 + ["steps", "logs", "school", "school"])
-    f = {"any": lambda: e(pick([2, 3, 3, 4])), "steps": steps, "logs": logs, "school": school}[way]()
+    way = kind if kind != "mix" else pick(["any"] * 6 + ["steps", "logs", "school", "school", "algebra", "algebra"])
+    f = {"any": lambda: e(pick([2, 3, 3, 4])), "steps": steps, "logs": logs, "school": school, "algebra": algebra}[way]()
     if "x" not in f.replace("exp", "").replace("max", ""): continue
     c, w = pick([0, 0, 0, 1, -2, 0.3]), pick([10, 10, 10, 4, 1, 40, 0.01])
     d, h = pick([0, 0, 1]), pick([8, 8, 4, 2, 30])

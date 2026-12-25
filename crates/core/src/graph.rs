@@ -266,10 +266,12 @@ pub fn tears(t: &Tape, a: f64, b: f64, px: f64) -> Tears {
                     one = Special::new(t, Point { i, q: Q::NONE }, px);
                 }
                 one.p.i = i;
-                if p.firm() == s.firm() || one.firm() {
-                    *p = one;
-                } else if s.firm() {
+                // What is proven for one of them holds only if the place is in there: tan(x) + 1 seems to be 0 in both, but
+                // cos(2x)/(tan(x) + 1) has a pole in one of them, and 0/0 in the other one, where the place is.
+                if s.firm() && p.calm() {
                     *p = s;
+                } else if !(p.firm() && s.calm()) {
+                    *p = one;
                 }
             }
             // The same jump in numbers side by side: in floor(acos(x − 1)), the place is only as exact as x − 1.
@@ -881,6 +883,48 @@ mod tests {
             assert!(r.windows(2).all(|w| w[0].0 <= w[1].0 + 1e-9 * (x1 - x0)), "{f}");
         }
         p
+    }
+    /// Quotients of two functions that are both 0 at the same irrational place have a gap there, and surely no pole. The
+    /// place itself is always in the interval that was found, from wherever it is looked at.
+    #[test]
+    fn common_zeros() {
+        use crate::calculus::{asymptotes, spots};
+        // Simple zeros at π/4, −π/4 and 3π/4, at π/3 and −π/3, and at the root of 2, between two numbers of the machine
+        let at = |v: f64| (v, v.next_up());
+        let (q, t) = (std::f64::consts::FRAC_PI_4, std::f64::consts::FRAC_PI_3);
+        type Same = (&'static [&'static str], Vec<(f64, f64)>);
+        let all: [Same; 4] = [
+            (&["cos(2x)", "tan(x)-1", "sin(x)-cos(x)", "cos(x)+cos(3x)", "sin(4x)", "1-2sin(x)^2", "tan(x)^2-1", "2cos(x)^2-1", "sin(x)^2-cos(x)^2"], vec![at(q)]),
+            (&["cos(2x)", "tan(x)+1", "sin(x)+cos(x)", "cos(x)+cos(3x)", "sin(4x)", "1-2cos(x)^2", "tan(x)^2-1"], vec![(-q.next_up(), -q), at(2.356194490192345)]),
+            (&["cos(x)-1/2", "sin(3x)", "1+2cos(2x)", "tan(x)^2-3", "4sin(x)^2-3"], vec![at(t.next_down()), (-t, -t.next_down())]),
+            (&["x^2-2", "x^4-4", "x-sqrt(2)", "2/x-x", "ln(x^2/2)", "e^(x^2)-e^2"], vec![at(std::f64::consts::SQRT_2.next_down())]),
+        ];
+        let mut k = 0;
+        for (list, places) in &all {
+            for (i, n) in list.iter().enumerate() {
+                for (lo, hi) in places {
+                    let here = |i: I| i.lo <= *lo && i.hi >= *hi;
+                    for (a, b) in [(1.0, 1.0), (0.3, 0.71), (0.123, 0.0456), (1e-3, 0.37), (0.02, 1e-5)] {
+                        let (a, b) = (lo - a, hi + b);
+                        let u = tape(n);
+                        let s = spots(&u, 0, a, b);
+                        assert!(s.list.iter().any(|s| here(s.p.i)), "{n} between {a} and {b}: {:?}", s.list);
+                        for (j, d) in list.iter().enumerate().filter(|d| d.0 != i) {
+                            k += 1;
+                            let u = tape(&format!("({n})/({d})"));
+                            let px = (b - a) * [1e-3, 1e-4, 2.4e-4][(i + j) % 3];
+                            let r = tears(&u, a, b, px);
+                            let near: Vec<_> = r.list.iter().filter(|s| s.p.i.lo <= *hi && s.p.i.hi >= *lo || (s.p.i.mid() - lo).abs() < 1e-9).collect();
+                            assert!(near.len() == 1 && here(near[0].p.i), "({n})/({d}) between {a} and {b}: {near:?}");
+                            assert!(!near[0].sides.iter().any(|s| s.sure && !matches!(s.lim, Lim::At(_))), "({n})/({d}) between {a} and {b}: {near:?}");
+                            let v = asymptotes(&u, Some((a, b))).map_or(vec![], |a| a.vertical);
+                            assert!(!v.iter().any(|s| (s.p.i.mid() - lo).abs() < 1e-9), "({n})/({d}) between {a} and {b}: {v:?}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(k > 1000, "{k}");
     }
     /// The marks as text: `(` for a missing point, `[` for one that belongs to the graph
     fn marked(f: &str) -> String {
