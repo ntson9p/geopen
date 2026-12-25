@@ -161,7 +161,7 @@ fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool
             }
             places.extend(at.windows(2).map(|w| Point::at(0.5 * (w[0].hi + w[1].lo))));
         }
-        let mut n = 0;
+        let (mut n, mut dim) = (0, 0);
         for p in places {
             let ((u, du), (w, dw)) = (with_doubt(|| f.on(p, d)), with_doubt(|| g.on(p, 0)));
             match (u, w) {
@@ -184,11 +184,15 @@ fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool
                 }
                 (Some(_), None) if more => {}
                 (None, Some((_, true))) if !du => return Verdict::Other,
-                (Some((_, true)), None) if !dw => gap = true,
+                (Some(_), None) if !dw => gap = true,
+                // Perhaps 0/0, which nobody can see from numbers. At a single place, or close to 0 and far away, it can be
+                // that the numbers are not fine enough or too large: e^(1/x) for x = 1/1000.
+                (Some(_), None) if (0.2..12.0).contains(&p.i.mag()) => dim += 1,
                 _ => {}
             }
         }
         good += n;
+        gap |= dim > 3;
     }
     if gap {
         return Verdict::Gap;

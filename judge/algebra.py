@@ -121,7 +121,10 @@ def solutions(c, t, k, op, right, lo, hi, xs):
                 if y is not UNKNOWN and not y.contains(0) and (op == "≡" or not (y < 0) == (op == "≤")): return "wrong", "no solution", s, n, float(y)
             else:
                 if re.search("sign|floor|ceil|round", c.src): continue
-                a, b = (g(z + w * arb(10) ** -11 * (1 + abs(z))) for w in (-1, 1))
+                # As far as the number is known
+                digits = len(m[1]) if (m := re.search(r"\.(\d+)$", s[2])) else 11
+                step = max(1e-11 * (1 + abs(float(z))), 10.0 ** (1 - digits))
+                a, b = (g(z + w * arb(step)) for w in (-1, 1))
                 if None in (a, b) or UNKNOWN in (a, b) or not a * b > 0 or min(abs(float(a)), abs(float(b))) < 1e-9: continue
                 # A graph like |x² − 2| touches the axis.
                 m = g(z)

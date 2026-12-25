@@ -92,6 +92,14 @@ impl Special {
         let Lim::At(v) = self.here.lim else { return false };
         self.sides.iter().all(|s| matches!(s.lim, Lim::At(l) if !l.and(v).is_empty()))
     }
+    /// Is it the same that happens there, at places that are no fractions?
+    fn looks_like(&self, o: &Special) -> bool {
+        let same = |a: &Side, b: &Side| match (a.lim, b.lim) {
+            (Lim::At(a), Lim::At(b)) => !a.and(b).is_empty(),
+            (a, b) => a == b,
+        };
+        !self.p.q.known() && !o.p.q.known() && same(&self.here, &o.here) && self.sides.iter().zip(&o.sides).all(|(a, b)| same(a, b))
+    }
     /// Does surely nothing happen there?
     fn calm(&self) -> bool {
         self.joined() && self.sure() && !self.doubt
@@ -263,6 +271,12 @@ pub fn tears(t: &Tape, a: f64, b: f64, px: f64) -> Tears {
                 } else if s.firm() {
                     *p = s;
                 }
+            }
+            // The same jump in numbers side by side: in floor(acos(x − 1)), the place is only as exact as x − 1.
+            Some(p) if s.p.i.lo <= p.p.i.hi.next_up() && s.p.i.hi - p.p.i.lo <= NARROW * px && p.looks_like(&s) => {
+                p.p.i = p.p.i.or(s.p.i);
+                p.doubt |= s.doubt;
+                p.sides[1] = s.sides[1];
             }
             _ => list.push(s),
         }
@@ -918,6 +932,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_jump_is_there_only_once() {
+        // The numbers around 1 + cos(3) all look like the place of the jump.
+        for n in (500..1500).step_by(7) {
+            let w = 10.66273774400622 / f64::from(n);
+            let t = tears(&tape("floor(acos(x-1))"), -7.597755171868402, 3.064982572137815, w);
+            let near: Vec<_> = t.list.iter().filter(|s| (s.x() - 0.0100075033995546).abs() < 1e-9).collect();
+            assert!(near.len() == 1 && t.list.len() == 5 || !t.crowds.is_empty(), "{n}: {near:?} {:?}", t.crowds);
+        }
+        let p = draw("4*floor(acos(x-1))", -7.597755171868402, 3.064982572137815, -15.0, 15.0);
+        assert!(p.runs.iter().flatten().all(|p| p.1.fract() == 0.0) && p.runs.len() == 4, "{:?}", p.runs);
+    }
     #[test]
     fn nothing_is_joined_over_a_gap() {
         // A line across a pole, a jump, or an empty part would be a false graph.

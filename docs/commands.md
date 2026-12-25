@@ -22,7 +22,7 @@ A command with several results makes all of them, `Intersect(c, d)` for example 
 circles do not meet), it is shown as `?` and comes back later.
 
 Numbers: `+ - * / ^`, `2r` for `2*r`, `pi`, `e`, `°`, `sqrt`, `abs`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `ln`, `log`,
-`exp`, `floor`, `ceil`, `round`, `min(a, b)`, `max(a, b)`, `cbrt`, `root(n, x)`, `log(b, x)` or `log_2(x)` for another base, `cot`, `sec`,
+`exp`, `floor`, `ceil`, `round`, `min(a, b)`, `max(a, b)`, `cbrt`, `root(n, x)` (or `∛x`, `⁴√x`), `log(b, x)` or `log_2(x)` for another base, `cot`, `sec`,
 `csc`, `sinh`, `cosh`, `tanh`, `sign`, and `x(A)`, `y(A)`, `z(A)` for coordinates. Angles are in radians unless they carry `°`. Names of objects start with a letter; `A_1` is shown with a subscript. `xAxis`, `yAxis`, `zAxis` and
 `xOyPlane` exist in every drawing.
 
@@ -187,7 +187,7 @@ Results are exact: `√2` and not 1.41. Here `f` is a function, and `a` and `b` 
 | `Solve(a x^2 = b, x)`, `Solve(x^2 = a)` | Solutions for one letter, with the conditions for the others |
 | `Solve(x^2 > 4)`, `Solve(1 < x^2 < 9)`, `Solve(x^2 > 4 && x < 5)` | Solutions of inequalities, also of several at once |
 | `Solve({x + y = 3, x y = 2}, {x, y})`, `Solve(x + y = 3, x - y = 1)` | Solutions of a system of equations |
-| `Solve(sin(x) = 1/2)`, `Solve(sin(x) = 1/2, 0, 2pi)` | Endless many solutions are written with a letter k for all whole numbers. With a range, only those in it are given |
+| `Solve(sin(x) = 1/2)`, `Solve(sin(x) = 1/2, 0, 2pi)` | Endlessly many solutions are written with a letter k for all whole numbers. With a range, only those in it are given |
 
 If the result is a formula in x, it is a function with a graph. Other results, with letters or solutions, are only written in the list.
 
