@@ -77,6 +77,19 @@ pub fn spots(t: &Tape, d: usize, a: f64, b: f64) -> Spots {
             return r;
         }
     }
+    if d > 0
+        && let Some((c, below)) = cancelled(t).filter(|c| !c.0.is_empty())
+    {
+        // Only the places where there is a value count.
+        r = spots(&horner(&c), d, a, b);
+        let below = horner(&below);
+        r.list.retain_mut(|s| {
+            let gone = s.p.q.known() && below.exact(s.p.q).0.is_zero();
+            s.sure &= gone || !below.range(s.p.i).has(0.0);
+            !gone
+        });
+        return r;
+    }
     if d == 0
         && let Some(parts) = split(t)
     {
@@ -186,7 +199,7 @@ fn smooth_at(t: &Tape, p: Point) -> Option<bool> {
 
 /// How far from 0 zeros, extrema or inflection points can be, if there is a bound for that at all
 pub fn bound(t: &Tape, d: usize) -> Option<f64> {
-    if let Some(mut c) = polynomial(t) {
+    if let Some(mut c) = polynomial(t).or_else(|| Some(cancelled(t)?.0)) {
         for _ in 0..d {
             c = derived(&c);
         }
@@ -1290,6 +1303,15 @@ pub fn close_range(t: &Tape, x: I) -> Option<I> {
     v.is_finite().then_some(v)
 }
 
+/// The polynomial that a quotient like (x² − 1) / (x − 1) is equal to wherever it has a value, and what is below
+fn cancelled(t: &Tape) -> Option<(Vec<Q>, Vec<Q>)> {
+    let (Op::Div, rest) = t.ops.split_last()? else { return None };
+    let (a, b) = rest.split_at(t.operand()?);
+    let [a, b] = [a, b].map(|v| polynomial(&Tape::new(v.to_vec())));
+    let b = b?;
+    let (q, rest) = over(&a?, &b)?;
+    rest.is_empty().then_some((q, b))
+}
 /// The smallest and the largest value (or limit) between two neighbouring places. `Err(true)` if the function
 /// surely has gaps or no bounds, `Err(false)` if that is not known.
 pub fn steps(t: &Tape, ends: &[Point]) -> Result<(Vec<(I, I)>, bool), bool> {
@@ -1380,11 +1402,9 @@ pub fn steps(t: &Tape, ends: &[Point]) -> Result<(Vec<(I, I)>, bool), bool> {
                 break;
             }
             if l < r {
-                let v = t.range(I::at(I::new(l, r).mid()));
-                if !v.is_finite() {
-                    return Err(false);
-                }
-                bar.push(v);
+                // One of these can be a hole.
+                let v = [0.5, 0.41].map(|k| t.range(I::at(l + (r - l) * k))).into_iter().find(|v| v.is_finite());
+                bar.push(v.ok_or(false)?);
             }
         }
     }

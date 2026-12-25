@@ -67,12 +67,28 @@ def near_graph(g, c, sx, sy, px, py):
             if last is not None and abs(prev[1] - py) < min(abs(last[1] - py), abs(qy - py)) and tip(G, sy, Y1, py, last[0], qx): return True
             if prev is not None: most = max(most, (abs(qy - prev[1]), prev[0], qx))
             last, prev = prev, (qx, qy)
-    return most[0] > 4 * LIMIT and steep(G, sy, Y1, py, *map(arb, most[1:]))
+    if most[0] > 4 * LIMIT and steep(G, sy, Y1, py, *map(arb, most[1:])): return True
+    return spike(G, sy, Y1, py, arb(px - LIMIT), arb(px + LIMIT))
+
+def spike(G, sy, Y1, py, lo, hi):
+    """10^11 - 1/x crosses everything within 10^-11, right beside a pole that nothing shows from afar but its bend."""
+    for _ in range(40):
+        x = [arb((lo + (hi - lo) * i / 40).mid()) for i in range(41)]
+        y = [G(v) for v in x]
+        if None in y: return False
+        for i in range(40):
+            if ((Y1 - y[i]) * sy - py) * ((Y1 - y[i + 1]) * sy - py) < 0 and passes(G, sy, Y1, py, x[i], x[i + 1]): return True
+        d = y
+        for _ in range(4): d = [b - a for a, b in zip(d, d[1:])]
+        k = max(range(len(d)), key=lambda i: abs(d[i]))
+        lo, hi = x[k], x[k + 4]
+    return False
 
 def tip(G, sy, Y1, py, lo, hi):
     """Does the graph come close to the height py between two places, where it comes closer and goes away again?"""
-    far = lambda x: 1e300 if (y := G(arb(x))) is None else abs((Y1 - y) * sy - py)
-    for _ in range(60):
+    far = lambda x: 1e300 if (y := G(arb(x.mid()))) is None else abs((Y1 - y) * sy - py)
+    lo, hi = arb(lo), arb(hi)
+    for _ in range(160):
         p, q = lo + (hi - lo) / 3, hi - (hi - lo) / 3
         a, b = far(p), far(q)
         if min(a, b) <= LIMIT: return True
@@ -80,26 +96,29 @@ def tip(G, sy, Y1, py, lo, hi):
         else: lo = p
     return False
 
+def passes(G, sy, Y1, py, lo, hi):
+    """Does the graph pass the height py between two places, one above and one below it, and does not jump there?"""
+    a = (Y1 - G(lo)) * sy - py
+    for _ in range(200):
+        m = arb(((lo + hi) / 2).mid())
+        y = G(m)
+        if y is None: return False
+        y = (Y1 - y) * sy - py
+        if abs(y) <= LIMIT: return True
+        if a * y < 0: hi = m
+        else: lo, a = m, y
+    return False
+
 def steep(G, sy, Y1, py, lo, hi):
     """Beside a pole at a place like 2 pi, the graph climbs between two neighbours: does it pass the height py there?"""
     h = lambda x: None if (y := G(x)) is None else (Y1 - y) * sy - py
-    def passes(lo, hi):
-        a = h(lo)
-        for _ in range(200):
-            m = arb(((lo + hi) / 2).mid())
-            y = h(m)
-            if y is None: return False
-            if abs(y) <= LIMIT: return True
-            if a * y < 0: hi = m
-            else: lo, a = m, y
-        return False
     a, b = h(lo), h(hi)
     if a * b < 0: return False
     for _ in range(200):
         m = arb(((lo + hi) / 2).mid())
         y = h(m)
         if y is None: return False
-        if a * y < 0: return passes(lo, m) or passes(m, hi)
+        if a * y < 0: return passes(G, sy, Y1, py, lo, m) or passes(G, sy, Y1, py, m, hi)
         if abs(y - a) > abs(b - y): hi, b = m, y
         else: lo, a = m, y
     return False
@@ -139,12 +158,12 @@ def beside(g, q):
     out = []
     for s in (-1, 1):
         # Not simply powers of 10: a wave could be at the same height at both.
-        raw = [g(place(q) + s * arb(k).sqrt() * arb(10) ** -k) for k in (30, 41)]
+        raw = [g(place(q) + s * arb(k).sqrt() * arb(10) ** -k) for k in (30, 41, 67)]
         near = [value(y) for y in raw]
         if UNKNOWN in raw: out.append("?")
         elif None in near: out.append(None)
         elif abs(near[1]) > 1e15 and abs(near[1]) > abs(near[0]): out.append("pole")
-        elif abs(near[1] - near[0]) > 1e-9 * (1 + abs(near[1])): out.append("?")
+        elif max(near) - min(near) > 1e-9 * (1 + abs(near[1])): out.append("?")
         else: out.append(near[1])
     y = g(place(q))
     return "?" if y is UNKNOWN else value(y), out

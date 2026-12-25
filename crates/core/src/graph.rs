@@ -187,8 +187,10 @@ pub fn tears(t: &Tape, a: f64, b: f64, px: f64) -> Tears {
                 one.here.sure = false;
                 one.doubt = true;
             } else {
+                // Rounding makes 1 / cos(sinh(e^x)) unclear in many numbers around a single pole.
+                let one = Special::new(t, Point { i: hull, q: Q::NONE }, px);
                 r.list.truncate(old);
-                r.list.push(Special::guess(t, hull));
+                r.list.push(if one.sure() && !one.joined() { one } else { Special::guess(t, hull) });
             }
         } else if found.len() > 8 {
             // What was found in a crowd helps nobody.

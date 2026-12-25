@@ -30,7 +30,7 @@ class Truth:
     def sign(self, x, d):
         y = self.at(x, d)
         # Beside a corner the difference is not a derivative.
-        least = arb(0) if d == 0 else abs(self.raw(x + arb(2) ** -160)) * arb(2) ** -300 if y is not None else None
+        least = arb(0) if d == 0 else abs(self.raw(x + arb(2) ** -160)) * arb(2) ** (400 - ctx.prec) if y is not None else None
         return None if y is None else 1 if y > least else -1 if y < -least else 0
 
 def continuous(t, x, w, closer=arb(1e-6)):
@@ -66,6 +66,11 @@ def judge(c):
                         if l is not None and r is not None and l * r < 0 or float(e) < 3e-14 * abs(x): break
                         e /= 30
                         l, r = t.sign(X - e, d), t.sign(X + e, d)
+                    if 0 in (l, r):
+                        # tanh(-450) is -1 up to 390 digits.
+                        ctx.prec = 4000
+                        l, r = t.sign(X - e, d), t.sign(X + e, d)
+                        ctx.prec = 700
                     if l is None or r is None or l * r >= 0 or not continuous(t, X, e, arb(10) ** -60): bad.append(("wrong", NAME[d], x, l, r))
                     continue
                 y = t.raw(X)

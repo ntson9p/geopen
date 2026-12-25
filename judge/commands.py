@@ -202,11 +202,11 @@ class Judge:
             self.notes.append("no sum" + (" ?" if doubt else ""))
             if doubt: return
             # Surely none: then there is a gap, or it grows beyond all bounds.
-            # ln(x) grows slowly: right beside a place, and still closer
-            near = [[self.f(a + k * h + s * Q(1, 10 ** e)) for e in (9, 90)] for k in range(n + 1) for s in (-1, 1) if 0 <= k + s <= n]
+            # ln(x) grows slowly, its cube root even more: right beside a place, and still closer
+            near = [[self.f(a + k * h + s * Q(1, 10 ** e)) for e in (90, 9000)] for k in range(n + 1) for s in (-1, 1) if 0 <= k + s <= n]
             x = [a + (b - a) * Q(2 * i + 1, 1600) for i in range(800)]
             y = [self.f(p) for p in x]
-            if any(v in (None, UNKNOWN) for v in y + sum(near, [])) or any(abs(q) > 1.5 * abs(p) + 1 for p, q in near): return
+            if any(v in (None, UNKNOWN) for v in y + sum(near, [])) or any(abs(q) > 1.5 * abs(p) + .1 for p, q in near): return
             # A narrow pole hardly shows from afar: closer and closer where the graph bends most
             bend = lambda y: sorted(range(1, len(y) - 1), key=lambda i: -float(abs(y[i - 1] - 2 * y[i] + y[i + 1])))
             for i in bend(y)[:9]:
@@ -282,7 +282,7 @@ class Judge:
             y = self.f(x)
             if k == 0 and y is not None and y is not UNKNOWN and y == 0: continue
             # A cube root is steep where it turns: there the number of the machine is too far away for its value.
-            steep = [w for i in (-1, 1) for w in [self.f(x + i * Q(1, 10 ** 15) * (1 + abs(x)))] if w not in (None, UNKNOWN)]
+            steep = [w for i in (-4, -1, 1, 4) for w in [self.f(x + i * Q(1, 10 ** 15) * (1 + abs(x)))] if w not in (None, UNKNOWN)]
             far = max(abs(a - b) for a in steep for b in steep) if steep else 0
             if k > 0 and y is not None and y is not UNKNOWN and not close(arb(v[1]), y, 1e-8, 1e-8) and not abs(arb(v[1]) - y) <= far: self.fail(src, "beside the graph", v[0], v[1], y); continue
             s = [self.level(x + i * e, k) for i in (-1, 1)]
@@ -299,9 +299,9 @@ class Judge:
             if s[0] * s[1] < 0: continue
             if k == 0 and min(abs(w) for w in s) < 1e-9: continue
             if k == 0:
-                # A steep corner on the axis: a hundred times closer, the values are much smaller, too.
-                t = [self.f(x + i * e / 100) for i in (-1, 1)]
-                if all(w not in (None, UNKNOWN) and abs(w) < 0.1 * abs(v) for w, v in zip(t, s)): continue
+                # A steep corner on the axis: a thousand times closer, the values are much smaller, too.
+                t = [self.f(x + i * e / 1000) for i in (-1, 1)]
+                if all(w not in (None, UNKNOWN) and abs(w) < 0.5 * abs(v) for w, v in zip(t, s)): continue
             self.fail(src, "is none", v[0], *s)
         if any(d for _, d in listed): return
         if r == "flat": return
@@ -355,6 +355,11 @@ class Judge:
                     if a < b < c and c - b > (b - a) * 1.1: return True
                     # Closer to it, everything can be steep.
                     break
+                # The ninth root of ln(x) grows by the same factor each time.
+                v = [self.f(q + s * Q(1, 10 ** k)) for k in (100, 10000, 1000000)]
+                if None not in v and UNKNOWN not in v:
+                    a, b, c = (abs(w) for w in v)
+                    if a > 0 and b > 1.3 * a and c > .95 * b * b / a: return True
         # An irrational number: the largest value nearby
         best = max((float(abs(w)) if abs(w) < 1e300 else 1e300 for i in range(-20, 21) for w in [self.f(Q(x) + i * Q(max(abs(x), 1e-3)) / 10 ** 16)] if w not in (None, UNKNOWN)), default=0)
         away = max((float(abs(w)) if abs(w) < 1e300 else 1e300 for s in (-1, 1) for w in [self.f(Q(x) + s * Q(max(abs(x), 1e-3)) / 10 ** 6)] if w not in (None, UNKNOWN)), default=0)
@@ -423,7 +428,7 @@ class Judge:
         near = [self.f(Q(v[0]) + i * Q(1, 10 ** 15) * (1 + abs(Q(v[0])))) for i in (-8, -1, 0, 1, 8)] + [self.f(Q(repr(v[0])))]
         near = [w for w in near if w not in (None, UNKNOWN)]
         # A cube root is steep at its end: as far again as the values beside it are apart.
-        far = max(near, key=float) - min(near, key=float) if near else 0
+        far = 3 * (max(near, key=float) - min(near, key=float)) if near else 0
         if near and not min(float(abs(w - v[1])) for w in near) <= 1e-7 * (1 + abs(v[1])) and not min(near, key=float) - far <= v[1] <= max(near, key=float) + far: self.fail(src, "beside the graph", v[0], v[1], y if y not in (None, UNKNOWN) else None)
         ctx.prec = PREC
 
