@@ -1415,7 +1415,9 @@ pub fn steps(t: &Tape, ends: &[Point]) -> Result<(Vec<(I, I)>, bool), bool> {
         }
     }
     for (i, e) in ends.iter().enumerate().filter(|e| !torn[e.0]) {
-        let v = close_range(t, e.i).ok_or_else(|| t.jet(e.i, 1).is_none())?;
+        // A missing point alone does not matter. Beside endlessly many jumps nobody has looked for more than that.
+        let crowd = special.crowds.iter().any(|c| !c.and(e.i).is_empty());
+        let v = close_range(t, e.i).ok_or_else(|| !crowd && t.jet(e.i, 1).is_none())?;
         for k in [i.checked_sub(1), (i < bars.len()).then_some(i)].into_iter().flatten() {
             bars[k].push(v);
         }

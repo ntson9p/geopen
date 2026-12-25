@@ -333,11 +333,13 @@ test("another address", async (t) => {
     g.setAttribute("src", data("Q = (1,1); R = (2,2)"));
     await wait(300);
     const out = [names(), g.undo()];
+    // A busy computer can take a while to say that there is no such file.
+    const until = async (ok) => { for (let i = 0; i < 200 && !ok(); i++) await wait(25); };
     g.setAttribute("src", "missing.json");
-    await wait(150);
+    await until(() => errors.length);
     out.push(errors.length, !!g.shadowRoot.querySelector(".fail"));
     g.setAttribute("src", data("Z = (3,3)"));
-    await wait(150);
+    await until(() => names() === "Z");
     out.push(names(), !!g.shadowRoot.querySelector(".fail"));
     return out;
   });

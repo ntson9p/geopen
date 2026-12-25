@@ -999,6 +999,10 @@ mod tests {
             // Larger than any number of the machine: this did not end.
             ("ClosestPoint((0, 0), exp(7^4)+ceil(x))", "-?"),
             ("Extremum(floor(x), -1.7*10^308, 1.7*10^308)", "many Extremum(floor(x), -1.7*10^308, 1.7*10^308)"),
+            // Endlessly many jumps towards a missing point: there is a sum, but nobody can tell which.
+            ("UpperSum(sqrt(x*floor(1/x)), -1, 0, 1)", "-?"),
+            ("LowerSum(sqrt(round(4/x)*x), -3, 4, 7)", "-?"),
+            ("LowerSum(ln(x), 0, 1, 2)", "-"),
             // Constants of school are exact.
             ("Asymptote(1/(log(10)-exp(x)))", "x=0 y=0x+1 y=0x+0"),
             ("Asymptote(1/(ln(e^2)-2exp(x)))", "x=0 y=0x+0.5 y=0x+0"),

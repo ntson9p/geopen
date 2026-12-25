@@ -315,8 +315,8 @@ class Judge:
             e = min(e, Q(near) / 1000) if near else e
             y = self.f(x)
             if k == 0 and y is not None and y is not UNKNOWN and y == 0: continue
-            # A cube root is steep where it turns: there the number of the machine is too far away for its value.
-            steep = [w for i in (-4, -1, 1, 4) for w in [self.f(x + i * Q(1, 10 ** 15) * (1 + abs(x)))] if w not in (None, UNKNOWN)]
+            # A cube root is steep where it turns: there a place known to 11 decimals is too far away for its value.
+            steep = [w for i in (-5000, -4, -1, 1, 4, 5000) for w in [self.f(x + i * Q(1, 10 ** 15) * (1 + abs(x)))] if w not in (None, UNKNOWN)]
             far = max(abs(a - b) for a in steep for b in steep) if steep else 0
             if k > 0 and y is not None and y is not UNKNOWN and not close(arb(v[1]), y, 1e-8, 1e-8) and not abs(arb(v[1]) - y) <= far: self.fail(src, "beside the graph", v[0], v[1], y); continue
             s = [self.level(x + i * e, k) for i in (-1, 1)]
