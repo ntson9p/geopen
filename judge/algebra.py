@@ -54,19 +54,23 @@ def holds(t, x, k=None):
     rough = t[0] == "≈" or any(re.search(r"\d\.\d{9}", s) for s in t[1:])
     return compare(value(t[1], x, k), t[0], value(t[2], x, k), *([arb(10) ** -14] if rough else []))
 def steps(t, k, x):
-    """The whole numbers for which x could be in this part of the answer"""
+    """The whole numbers for which x could be in this part of the answer, and None if there can be others"""
     if isinstance(t, bool): return set()
     if t[0] in "∨∧": return steps(t[1], k, x) | steps(t[2], k, x)
     out = set()
     for s in t[1:]:
         if re.search(rf"\b{k}\b", s) and not re.search(r"\bx\b", s):
-            a, b = value(s, x, 0), value(s, x, 1)
+            a, b, c = (value(s, x, i) for i in range(3))
+            if any(v is None or v is UNKNOWN or not v.is_finite() for v in (a, b, c)) or not close(b - a, c - b) or (b - a).contains(0):
+                # 1/(kπ)
+                out |= {None, *range(-40, 41)}
+                continue
             n = float((x - a) / (b - a))
             out |= {int(n // 1) + i for i in (-1, 0, 1, 2)}
     return out
 def said(t, k, x):
     if k is None: return holds(t, x)
-    all_ = [holds(t, x, n) for n in steps(t, k, x)]
+    all_ = [None if n is None else holds(t, x, n) for n in steps(t, k, x)]
     return True if True in all_ else None if None in all_ else False
 def known(t, x):
     """Have all parts of a condition a value?"""
@@ -105,6 +109,7 @@ def solutions(c, t, k, op, right, lo, hi, xs):
     for s in leaves(t):
         for n in range(-6, 7) if k and re.search(rf"\b{k}\b", s[2]) else [None]:
             z = value(s[2], arb(0), n)
+            if n == 0 and (z is None or z is not UNKNOWN and not z.is_finite()): continue # 1/(kπ)
             if z is None or z is UNKNOWN or not z.is_finite(): return "wrong", "no number", s
             if lo is not None and not (z >= lo - 1e-9 and z <= hi + 1e-9): return "wrong", "outside", s
             if s[0] == "≡":

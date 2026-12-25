@@ -321,6 +321,7 @@ fn run(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
         return solutions(v);
     }
     let f = lift(v.first().ok_or(Fail::Hard)?, &mut LONGEST.clone())?;
+    let f = alone(|| Some(super::simplify::settled(&f))).ok_or(Fail::Hard)?.ok_or(Fail::Undefined)?;
     let nowhere = alone(|| {
         let mut r = super::read::Reader::default();
         r.read(&f).is_none() && r.nowhere

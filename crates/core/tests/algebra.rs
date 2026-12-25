@@ -127,13 +127,14 @@ fn exact_values() {
         "h(x) = x^3 - x", "E = Extremum(h, 1)", "W = InflectionPoint(h, 1)", "d(x) = f'(x) + 1", "a = 3", "da(x) = a f'(x)", "g(x) = x", "M = Intersect(f, g, 1)", "u = Integral(e^(-x^2), 0, 1)",
         "n = Simplify(sqrt(8))", "P = (1, 1)", "O = (0, 0)", "l = Distance(P, O)", "w = sin(pi/3)", "k(x) = sin(x) - 1/2", "Z = Root(k, 0, 1, 1)",
         "S = Area(f, g)", "T = Area(k, 0, pi)", "U = Area(f, 0, 2)", "v = Integral(k, 0, pi)", "y1 = sqrt(2)", "y2 = 2/3", "y3 = Integral(1/(1+x^2), 0, 1)", "y4 = Integral(ln(x), 0, 1)", "y5 = Integral(1/x^2, 1, 2)", "y6 = f(sqrt(3))", "y7=f(1/3)",
+        "j(x) = 1/sqrt(x)", "y8 = j'(1/3)",
     ]);
-    let all: Vec<String> = ["A", "B", "p", "q", "r", "s", "t", "E", "W", "M", "u", "n", "l", "w", "Z", "S", "T", "U", "v", "y1", "y2", "y3", "y4", "y5", "y6", "y7", "d", "da"].iter().map(|n| format!("{n} {} {}", value(&d, n), exact(&d, n))).collect();
+    let all: Vec<String> = ["A", "B", "p", "q", "r", "s", "t", "E", "W", "M", "u", "n", "l", "w", "Z", "S", "T", "U", "v", "y1", "y2", "y3", "y4", "y5", "y6", "y7", "y8", "d", "da"].iter().map(|n| format!("{n} {} {}", value(&d, n), exact(&d, n))).collect();
     assert_eq!(all, [
         "A (−1.41, 0) (−√2, 0)", "B (1.41, 0) (√2, 0)", "p 0.58 7/12", "q 3.46 2√3", "r 0.75 -", "s 0.33 1/3", "t 0.69 ln(2)",
         "E (−0.58, 0.38) (−√3/3, 2√3/9)", "W (0, 0) -", "M (−1, −1) -", "u 0.75 -", "n 2.83 2√2", "l 1.41 -", "w 0.87 √3/2", "Z (0.52, 0) (π/6, 0)",
         "S 4.5 -", "T 0.94 2√3 − π/6 − 2", "U 2.44 (8√2 − 4)/3", "v 0.43 2 − π/2", "y1 1.41 -", "y2 0.67 -", "y3 0.79 π/4", "y4 −1 -", "y5 0.5 -",
-        "y6 1 -", "y7 −1.89 −17/9", "d f′(x) + 1 2x + 1", "da 3f′(x) 6x",
+        "y6 1 -", "y7 −1.89 −17/9", "y8 −2.6 −3√3/2", "d f′(x) + 1 2x + 1", "da 3f′(x) 6x",
     ]);
 }
 

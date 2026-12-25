@@ -468,6 +468,70 @@ pub fn no_roots_below(u: &Frac) -> Option<Frac> {
     done.then_some(u)
 }
 
+/// Is a condition without letters true, like 1/3 > 0?
+fn decided(c: &Expr) -> Option<bool> {
+    match c {
+        Expr::Bool(b) => Some(*b),
+        Expr::Bin('∧', a, b) => match (decided(a), decided(b)) {
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (a, b) => Some(a? && b?),
+        },
+        Expr::Bin('∨', a, b) => match (decided(a), decided(b)) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (a, b) => Some(a? || b?),
+        },
+        Expr::Bin(o, a, b) if super::check::letters(c).is_empty() => {
+            let test = super::solve::test_of(*o)?;
+            let mut r = Reader::default();
+            let u = match (r.read(a), r.read(b)) {
+                (Some(a), Some(b)) => a.sub(&b)?,
+                // √(−1) > 0 is not true, and neither is √(−1) ≤ 0.
+                _ => return None,
+            };
+            if u.is_fixed() { Some(test.of(sign_of(&u)?)) } else { None }
+        }
+        _ => None,
+    }
+}
+/// What is left of a condition without the parts that are decided: x > 0 for 2 > 1 ∧ x > 0
+fn open(c: &Expr) -> Expr {
+    match c {
+        Expr::Bin(o @ ('∧' | '∨'), a, b) => {
+            let known = Some(*o == '∧');
+            if decided(a) == known {
+                open(b)
+            } else if decided(b) == known {
+                open(a)
+            } else {
+                bin(*o, open(a), open(b))
+            }
+        }
+        c => c.clone(),
+    }
+}
+/// Without the pieces that are never taken, and without everything behind one that always is. None if nothing is left.
+pub fn settled(e: &Expr) -> Option<Expr> {
+    let Expr::Cmd(Op::If, k, v) = e else { return Some(e.clone()) };
+    let mut left: Vec<Expr> = vec![];
+    for p in v.chunks(2) {
+        match p {
+            [c, a] => match decided(c) {
+                Some(false) => {}
+                Some(true) => {
+                    left.push(a.clone());
+                    break;
+                }
+                None => left.extend([open(c), a.clone()]),
+            },
+            _ => left.push(p[0].clone()),
+        }
+    }
+    match &left[..] {
+        [] => None,
+        [a] => settled(a),
+        _ => Some(Expr::Cmd(Op::If, *k, left)),
+    }
+}
 /// Applies something to every piece of a function with several.
 pub fn pieces(e: &Expr, f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Option<Expr> {
     let Expr::Cmd(Op::If, k, v) = e else { return f(e) };
