@@ -72,6 +72,26 @@ fn algebra(d: &Doc, src: &str) -> String {
     format!("[{src:?},{r},{:.1}]", start.elapsed().as_secs_f64() * 1000.0)
 }
 
+/// Commands whose numbers can have an exact value
+const EXACT: &[&str] = &[
+    "Integral(f, 0, 1)", "Integral(f, 1, 3)", "Integral(f, -2, -1)", "Root(f, -5, 5)", "Extremum(f, -5, 5)", "InflectionPoint(f, -5, 5)", "f(2/3)", "f'(1/3)", "f(pi/3)",
+];
+/// The numbers of each object, and the exact values of them as formulas
+fn exact(d: &mut Doc, src: &str) -> String {
+    let ids = d.define(src).unwrap_or_default();
+    let list: Vec<_> = ids.iter().filter_map(|&i| {
+        let text = d.exact_text(i)?;
+        let v = match d.value(i) {
+            Value::Point(p) => vec![p.x, p.y],
+            v => vec![v.number()?],
+        };
+        let Ok((_, Stmt::Expr(e))) = parse(&text, d) else { panic!("{src}: {text}") };
+        let e = if let Expr::Tuple(e) = e { e } else { vec![e] };
+        Some(format!("[{v:?},{:?}]", e.iter().map(|e| e.show(d)).collect::<Vec<_>>()))
+    }).collect();
+    format!("[{src:?},[{}]]", list.join(","))
+}
+
 fn main() {
     let mut src = String::new();
     std::io::stdin().read_to_string(&mut src).unwrap();
@@ -124,7 +144,10 @@ fn main() {
             }
             "algebra" => {
                 let all: Vec<_> = ALGEBRA.iter().map(|c| algebra(&d, c)).collect();
-                out.push(format!("{{\"f\":{:?},\"all\":[{}]}}", f.trim(), all.join(",")));
+                // A number without an exact value is written with many digits.
+                d.set_digits(12);
+                let exact: Vec<_> = EXACT.iter().map(|c| exact(&mut d, c)).collect();
+                out.push(format!("{{\"f\":{:?},\"all\":[{}],\"exact\":[{}]}}", f.trim(), all.join(","), exact.join(",")));
             }
             _ => panic!("{mode}?"),
         }

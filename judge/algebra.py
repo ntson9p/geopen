@@ -196,6 +196,21 @@ def judge(case):
                         continue
                 if not close(r, y, arb(10) ** -18): bad.append((src, "wrong", float(x), float(r), float(y))); break
         except Late: notes.append("late"); break
+    for src, found in case.get("exact", []):
+        for shown, said in found:
+            z = [value(s, arb(0)) for s in said]
+            notes.append("exact")
+            if any(v is None or v is UNKNOWN for v in z): bad.append((src, "wrong", "no number", said)); continue
+            if any(abs(v - w) > 1e-9 * (1e-3 + abs(w)) for v, w in zip(z, shown)): bad.append((src, "wrong", shown, said)); continue
+            # A decimal number is known to its last digit.
+            if len(z) < 2 or any(re.search(r"\d\.\d{9}", s) for s in said): continue
+            try:
+                y = c.at(z[0])
+                if y is None or y is not UNKNOWN and not close(y, z[1], arb(10) ** -100): bad.append((src, "wrong", "not on the graph", said)); continue
+                n = {"R": 0, "E": 1, "I": 2}[src[0]]
+                s = slope(c.at, z[0], n) if n else None
+                if s is not None and abs(s) > 1e-15 * (1 + abs(z[1])): bad.append((src, "wrong", "slope", float(s), said))
+            except Late: notes.append("late"); break
     return case, bad, notes
 
 if __name__ == "__main__":
@@ -204,7 +219,7 @@ if __name__ == "__main__":
     count = {}
     for c, bad, notes in results:
         for n in notes: count[n] = count.get(n, 0) + 1
-        for b in bad[:3]: print("WRONG ", c["f"], b, json.dumps(next((t for s, t, *_ in c["all"] if s == b[0]), None), ensure_ascii=False)[:300])
+        for b in bad[:3]: print("WRONG ", c["f"], b, json.dumps(next((t for s, t, *_ in c["all"] if s == b[0]), ""), ensure_ascii=False)[:300])
     ms = sorted((a[3], c["f"], a[0]) for c in cases for a in c["all"])
     wrong = sum(bool(b) for _, b, _ in results)
     print(f"{len(cases)} functions, {wrong} with something wrong; {dict(sorted(count.items()))}; median {ms[len(ms) // 2][0]} ms, slowest {ms[-1][0]} ms: {ms[-1][2]} of {ms[-1][1]}")

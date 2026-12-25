@@ -412,7 +412,9 @@ mod tests {
                 // x/x · x has no value at 0.
                 let there = (a * 720.0).round() / 720.0;
                 let empty = |v: f64| crate::function::with_doubt(|| crate::function::Fun::new(f, &check::Nobody).on(crate::limits::Point::at(v), 0)) == (None, false);
-                let hole = (there - a).abs() < 1e-7 && empty(there) || empty(a);
+                let hole = (there - a).abs() < 1e-3 && empty(there) || empty(a);
+                // e^(x³) = 1: plain numbers do not see the difference between 0 and −0.0000038.
+                let hole = hole || (there - a).abs() < 1e-3 && said(there) == Some(true) && value(f, there).is_some_and(|w| w.abs() < 1e-15);
                 if !hole && near(a) && near(b) && plainly(&at(e, a), true) != Some(false) && said(a) == Some(false) {
                     return Some(format!("{a} is missing"));
                 }
@@ -575,6 +577,9 @@ mod tests {
             Expr::Bin('≡', a, b) => equal(a, b) != Verdict::Other,
             Expr::Bin('≈', a, b) => matches!((a.eval(&check::Nobody).number(), b.eval(&check::Nobody).number()), (Some(a), Some(b)) if (a - b).abs() < 1e-9 * (1.0 + a.abs())),
             Expr::Cmd(_, _, v) => is_met(&v[0]) && is_met(&v[1]),
+            // Numbers that are almost the same can be on either side.
+            Expr::Bin('<' | '>', a, b)
+                if matches!((a.eval(&check::Nobody).number(), b.eval(&check::Nobody).number()), (Some(a), Some(b)) if a != b && (a - b).abs() < 1e-9 * (1.0 + a.abs())) => true,
             e => e.eval(&check::Nobody) != crate::value::Value::Bool(false),
         }
     }

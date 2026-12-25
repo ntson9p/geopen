@@ -411,6 +411,9 @@ fn equation(l: &Expr, r: &Expr, x: &Expr, v: K, k: &Expr) -> Result<Solved, Why>
     let to = |e: &Expr| super::check::with(e, x, &Expr::Var(0));
     let f = Fun::new(&bin('-', to(l), to(r)), &Nobody);
     let far = with_doubt(|| bound(&f.tape, 0)).0;
+    if !whole && far.is_none() {
+        return Err(Why::Range);
+    }
     let steps = found.iter().any(|z| z.step.is_some());
     let edge = far.unwrap_or_else(|| found.iter().filter_map(|z| Some(3.0 * z.step.as_ref()?.interval()?.mag())).fold(30.0, f64::max));
     let s = if edge < 1e9 { with_doubt(|| spots(&f.tape, 0, -edge, edge)).0 } else { Spots::default() };
@@ -438,8 +441,8 @@ fn equation(l: &Expr, r: &Expr, x: &Expr, v: K, k: &Expr) -> Result<Solved, Why>
         }
         return Ok(Solved { e: list(x, &found, Some(k)).ok_or(Why::Hard)?, k: steps.then(|| k.clone()) });
     }
-    if far.is_none() || s.flat || s.crowd || !s.all || s.list.len() > 64 {
-        return Err(if far.is_none() { Why::Range } else { Why::Hard });
+    if s.flat || s.crowd || !s.all || s.list.len() > 64 {
+        return Err(Why::Hard);
     }
     // Decimal numbers, but exact ones where they are known
     let mut parts = vec![];

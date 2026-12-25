@@ -293,7 +293,8 @@ impl I {
                 return I::at(v);
             }
             // For exponents in the billions, the `pow` of WebAssembly is less exact. Measured: 655 units
-            let w = if e.abs() < 1e9 { wide(v, v, ULP) } else { I { lo: v * (1.0 - 1e-12), hi: v * (1.0 + 1e-12) } };
+            let w = wide(v, v, ULP);
+            let w = if e.abs() < 1e9 { w } else { w.or(I { lo: v * (1.0 - 1e-12), hi: v * (1.0 + 1e-12) }) };
             I { lo: w.lo.clamp(0.0, f64::MAX), hi: w.hi }
         };
         // It rises or falls in both numbers, so the corners are enough.
@@ -565,6 +566,9 @@ mod tests {
         assert!(I::at(PI).sin().has(PI.sin()) && I::at(PI).cos().lo == -1.0);
         assert!(I::new(4.0, 9.0).powf(I::at(0.5)).has(2.0) && I::new(4.0, 9.0).powf(I::at(-0.5)).has(1.0 / 3.0));
         assert!(I::new(0.25, 4.0).powf(I::new(-1.0, 1.0)).has(4.0));
+        // Too small for the machine, but not 0
+        assert!([-2000.0, -1e10, -1e300].iter().all(|e| I::at(2.0).powf(I::at(*e)).hi > 0.0 && I::at(0.5).powf(I::at(-e)).hi > 0.0));
+        assert!([2000.0, 1e10, 1e300].iter().map(|e| I::at(2.0).powf(I::at(*e))).all(|v| v.lo > 1e308 && v.hi == f64::INFINITY));
         assert_eq!(I::new(0.0, 4.0).powf(I::at(-1.0)).hi, f64::INFINITY);
     }
 

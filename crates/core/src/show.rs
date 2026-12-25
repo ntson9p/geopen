@@ -287,7 +287,8 @@ fn write(e: &Expr, s: &dyn Scope) -> Part {
             if r.v == Some(1.0) && r.slider {
                 return l;
             }
-            let digit = |t: &str| t.starts_with(|c: char| c.is_ascii_digit() || c == '.');
+            // 3⁴√5 is 3⁴ · √5.
+            let digit = |t: &str| t.starts_with(|c: char| c.is_ascii_digit() || c == '.' || UP.contains(&c));
             let minus = l.minus;
             let number = l.v.is_some();
             let l = if l.k < 3 { format!("({})", l.t) } else { l.t };
@@ -326,7 +327,7 @@ fn write(e: &Expr, s: &dyn Scope) -> Part {
             }
             let up = match r.v {
                 Some(n) if n.fract() == 0.0 && n.abs() < 1000.0 => {
-                    show_num(n).chars().map(|c| if c == '-' { '⁻' } else { ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'][c.to_digit(10).unwrap_or(0) as usize] }).collect()
+                    show_num(n).chars().map(|c| if c == '-' { '⁻' } else { UP[c.to_digit(10).unwrap_or(0) as usize] }).collect()
                 }
                 _ => format!("^{}", r.at(6)),
             };
@@ -359,12 +360,19 @@ fn write(e: &Expr, s: &dyn Scope) -> Part {
         Expr::Bool(b) => Part::new(b.to_string(), 6),
         Expr::Not(a) => Part::new(format!("¬{}", at(a, 6)), 5),
         Expr::Fn(Func::Abs, v) if v.len() == 1 => Part::new(format!("|{}|", all(&v[0])), 6),
-        Expr::Fn(f @ (Func::Sqrt | Func::Cbrt), v) if v.len() == 1 => {
-            let a = write(&v[0], s);
+        Expr::Fn(f @ (Func::Sqrt | Func::Cbrt | Func::Root), v)
+            if v.len() == 1 || matches!(v[..], [Expr::Num(n), _] if n.fract() == 0.0 && (4.0..100.0).contains(&n)) =>
+        {
+            let a = write(&v[v.len() - 1], s);
             let one = !a.minus && a.k == 6 && (a.t.chars().count() == 1 || a.v.is_some());
             let t = a.whole();
             // (√x)², because √x² can mean something else
-            Part::new(format!("{}{}", if *f == Func::Sqrt { '√' } else { '∛' }, if one { t } else { format!("({t})") }), 5)
+            let sign = match (f, &v[0]) {
+                (Func::Root, Expr::Num(n)) => show_num(*n).chars().filter_map(|c| c.to_digit(10)).map(|d| UP[d as usize]).chain(['√']).collect(),
+                (Func::Cbrt, _) => "∛".to_string(),
+                _ => "√".to_string(),
+            };
+            Part::new(format!("{sign}{}", if one { t } else { format!("({t})") }), 5)
         }
         Expr::Call(i, d, a) => Part::new(format!("{}{}({})", s.name(*i), "′".repeat(*d as usize), all(a)), 6),
         Expr::Lambda(a) => write(a, s),
@@ -385,6 +393,8 @@ fn write(e: &Expr, s: &dyn Scope) -> Part {
         Expr::Fn(f, v) => Part::new(format!("{}({})", word(*f), v.iter().map(all).collect::<Vec<_>>().join(", ")), 6),
     }
 }
+
+const UP: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
 
 /// The last factor of a product
 fn last(e: &Expr) -> &Expr {

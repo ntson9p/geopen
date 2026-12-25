@@ -8,7 +8,7 @@ use crate::expr::{Expr, Id, Scope};
 use crate::function::{Fun, with_doubt};
 use crate::interval::I;
 use crate::limits::Point;
-use crate::ops::Kind;
+use crate::ops::{Kind, Op};
 use crate::rational::Q;
 use crate::value::Value;
 
@@ -134,6 +134,14 @@ fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool
                 Some(Expr::Big(Arc::new(Rat::of(v[i])?)))
             })
         };
+        // xᵃ⁺¹/(a + 1) says that it is not for a = −1.
+        if more
+            && let Expr::Cmd(Op::If, _, p) = &put(a)
+            && !letters(&p[0]).contains(&Expr::Var(0))
+            && p[0].eval(&Nobody) == Value::Bool(false)
+        {
+            continue;
+        }
         let (f, g) = (Fun::new(&put(a), &Nobody), Fun::new(&put(b), &Nobody));
         let mut places: Vec<Point> = [0, 1, -1, 2, -2, 3, 10, -10].iter().map(|n| Point::frac(Q::int(*n))).collect();
         places.extend([(1, 2), (-1, 2), (1, 3), (7, 5), (-9, 4), (101, 100), (999, 1000), (1, 1000), (-1, 1000)].map(|(n, d)| Point::frac(Q::frac(n, d))));

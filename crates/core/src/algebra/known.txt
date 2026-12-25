@@ -75,7 +75,7 @@ sqrt(x+1)*sqrt(x+1)             →  x + 1, x ≥ −1
 (x-1)/(sqrt(x)-1)               →  √x + 1, x ≠ 1
 x^sqrt(2)                       →  x^(√2)
 root(4,x^2)                     →  √(|x|)
-root(5,x)                       →  root(5, x)
+root(5,x)                       →  ⁵√x
 1/x+1/x^2                       →  (x + 1)/x²
 1/(x+1)-1/(x-1)                 →  −2/(x² − 1)
 floor(2.7)+round(-2.5)          →  −1
@@ -157,7 +157,7 @@ sqrt(x+1)*sqrt(x+1)             →  x + 1, x ≥ −1
 (x-1)/(sqrt(x)-1)               →  (x − 1)/(√x − 1)
 x^sqrt(2)                       →  x^(√2)
 root(4,x^2)                     →  √(|x|)
-root(5,x)                       →  root(5, x)
+root(5,x)                       →  ⁵√x
 1/x+1/x^2                       →  (x + 1)/x²
 1/(x+1)-1/(x-1)                 →  −2/(x² − 1)
 floor(2.7)+round(-2.5)          →  −1
@@ -239,7 +239,7 @@ sqrt(x+1)*sqrt(x+1)             →  x + 1, x ≥ −1
 (x-1)/(sqrt(x)-1)               →  (x − 1)/(√x − 1)
 x^sqrt(2)                       →  x^(√2)
 root(4,x^2)                     →  √(|x|)
-root(5,x)                       →  root(5, x)
+root(5,x)                       →  ⁵√x
 1/x+1/x^2                       →  (x + 1)/x²
 1/(x+1)-1/(x-1)                 →  −2/((x − 1)(x + 1))
 floor(2.7)+round(-2.5)          →  −1
@@ -321,7 +321,7 @@ sqrt(x+1)*sqrt(x+1)             →  1, x > −1
 (x-1)/(sqrt(x)-1)               →  1/(2√x), x ≠ 1
 x^sqrt(2)                       →  √2·x^(√2 − 1), x ≠ 0
 root(4,x^2)                     →  √(|x|)/(2x)
-root(5,x)                       →  root(5, x)/(5x)
+root(5,x)                       →  ⁵√x/(5x)
 1/x+1/x^2                       →  −(x + 2)/x³
 1/(x+1)-1/(x-1)                 →  4x/(x² − 1)²
 floor(2.7)+round(-2.5)          →  0
@@ -815,6 +815,14 @@ Derivative(sqrt(x^2), 2)        →  0, x ≠ 0
 Derivative(cbrt(x), 2)          →  −2/(9x(∛x)²)
 Derivative(1/x, 3)              →  −6/x⁴
 Derivative(ln(x), 4)            →  −6/x⁴, x > 0
+Solve({abs(y x) + x = 0, 1 = 1}, {x, y})  →  x = 0 ∨ y = −1 ∧ x < 0 ∨ y = 1 ∧ x < 0
+Solve({exp(x y) + y = 1}, {x, y})  →  y = 0 ∨ x = ln(1 − y)/y ∧ y < 1 ∧ y ≠ 0
+Solve({x^2 y^2 = x^2}, {x, y})  →  x = 0 ∨ y = −1 ∨ y = 1
+Solve({x y^2 = x + 1}, {x, y})  →  x = 1/(y² − 1), y ≠ −1 ∧ y ≠ 1
+Solve({x^2 + y^2 = 25}, {x, y})  →  y = −√(25 − x²) ∨ y = √(25 − x²), −5 ≤ x ≤ 5
+Solve({x y = 1}, {x, y})        →  y = 1/x, x ≠ 0
+Solve({x y = 0}, {x, y})        →  x = 0 ∨ y = 0
+Solve({x^y = 1}, {x, y})        →  Hard
 Solve(e^(1/x) sin(x) = 0, -5, 5)  →  x = −π ∨ x = π
 Solve(e^(1/x) sin(x) = 0)       →  Range
 Solve(e^(sin(x)/x) = 1, -5, 5)  →  x = −π ∨ x = π

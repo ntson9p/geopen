@@ -1783,6 +1783,8 @@ mod tests {
             ("g(x) = 2|x||x+1|", "2 * abs(x) * abs(x + 1)", "2|x|·|x + 1|"),
             ("g(x) = |x(1-|x|)|", "abs(x * (1 - abs(x)))", "|x(1 − |x|)|"),
             ("g(x) = √x + √(x+1) + 2√3", "sqrt(x) + sqrt(x + 1) + 2 * sqrt(3)", "√x + √(x + 1) + 2√3"),
+            ("g(x) = ⁴√x + 2⁵√(x+1) + x^2 root(12, x)", "root(4, x) + 2^5 * sqrt(x + 1) + x^2 * root(12, x)", "⁴√x + 2⁵·√(x + 1) + x²·¹²√x"),
+            ("g(x) = 3 root(4, 5) x⁴√x (⁴√x)^2", "3 * root(4, 5) * x^4 * sqrt(x) * root(4, x)^2", "3·⁴√5·x⁴·√x·(⁴√x)²"),
             ("g(x) = x³ − 3x² + x⁻¹", "x^3 - 3 * x^2 + x^(-1)", "x³ − 3x² + x⁻¹"),
             ("g(x) = sin x", "sin(x)", "sin(x)"),
             ("g(x) = sin 2x cos x + 1", "sin(2 * x) * cos(x) + 1", "sin(2x)·cos(x) + 1"),

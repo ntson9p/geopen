@@ -160,6 +160,9 @@ fn through(mut list: Vec<Sum>, vs: &[K]) -> Option<Found> {
                 list.into_iter().map(|z| z.step.is_none().then_some((z.at, vec![]))).collect::<Option<_>>()?
             } else {
                 let list = super::solve::formulas(&f, v, None, 0)?;
+                if list.iter().flat_map(|w| &w.conds).any(|c| matches!(c, Cond::NonZero(q) if vs.iter().any(|v| depends(&Frac::sum(q.clone()), *v)))) {
+                    return None;
+                }
                 list.iter().try_for_each(|w| generic(&w.conds, vs, &mut out))?;
                 list.into_iter().map(|w| (w.at, w.conds)).collect()
             };
@@ -444,6 +447,16 @@ fn go(mut s: State, vs: &[K], out: &mut Found, depth: u32) -> Option<()> {
     if let [p] = &eqs[..] {
         for &v in free.iter().rev() {
             let Some(list) = super::solve::formulas(p, v, None, 0) else { continue };
+            // |x y| = −x is y = ±1 only where x is not 0. This is for x = 0:
+            let mut zero: Vec<&Sum> = vec![];
+            for c in list.iter().flat_map(|w| &w.conds) {
+                if let Cond::NonZero(q) = c && !among(q).is_empty() && !zero.contains(&q) {
+                    zero.push(q);
+                }
+            }
+            for q in zero {
+                go(State { eqs: vec![p.clone(), q.clone()], ..s.clone() }, vs, out, depth + 1)?;
+            }
             for super::solve::Way { at: by, conds: more, .. } in list {
                 let mut conds = s.conds.clone();
                 generic(&more, vs, out)?;

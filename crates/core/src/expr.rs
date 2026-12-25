@@ -1435,6 +1435,14 @@ impl Parser<'_> {
                 self.grow(0)?;
                 Ok(Expr::Fn(if c == '√' { Func::Sqrt } else { Func::Cbrt }, vec![e]))
             }
+            // ⁴√5
+            Tok::Sym('^') if let (Tok::Num(n), Some(Tok::Sym('√'))) = (self.peek().clone(), self.t.get(self.i + 1)) && n.fract() == 0.0 && (2.0..100.0).contains(&n) => {
+                self.i += 1;
+                Ok(match self.atom()? {
+                    Expr::Fn(_, mut v) => Expr::Fn(Func::Root, vec![Expr::Num(n), v.remove(0)]),
+                    e => e,
+                })
+            }
             Tok::Sym('!') => {
                 self.depth += 1;
                 if self.depth > 60 {

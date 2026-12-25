@@ -396,7 +396,25 @@ impl Code<'_> {
                 let f = Op::Call(f.tape.clone(), *d);
                 self.one(a, f);
             }
-            Expr::Cmd(ops::Op::If, _, v) if e.has_vars() || v.len() > 3 => {
+            Expr::Cmd(ops::Op::If, _, v) => {
+                if !e.has_vars() {
+                    // Without letters it is one of the pieces.
+                    let mut piece = None;
+                    for p in v.chunks(2) {
+                        match p {
+                            [c, a] => match self.decided(c) {
+                                Some(true) => piece = Some(a),
+                                Some(false) => continue,
+                                None => break,
+                            },
+                            _ => piece = p.first(),
+                        }
+                        break;
+                    }
+                    if let Some(a) = piece {
+                        return self.num(a);
+                    }
+                }
                 for p in v.chunks(2) {
                     if let [c, a] = p {
                         self.test(c);
@@ -581,6 +599,14 @@ impl Code<'_> {
         self.num(u);
         self.ops.push(Op::If(1, false));
         true
+    }
+    /// Is a condition without letters surely true, or surely false?
+    fn decided(&mut self, c: &Expr) -> Option<bool> {
+        let from = self.ops.len();
+        self.test(c);
+        self.ops.extend([Op::num(1.0), Op::num(0.0), Op::If(1, true)]);
+        let q = Tape::new(self.ops.split_off(from)).exact(Q::ZERO).0;
+        q.known().then(|| q == Q::ONE)
     }
     fn test(&mut self, e: &Expr) {
         // A condition that is always true or always false. Its numbers differ, so it is not mistaken
