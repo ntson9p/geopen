@@ -37,7 +37,8 @@ def sign(x): return ONE if less(ZERO, x) else neg(ONE) if less(x, ZERO) else ZER
 def whole(up):
     def f(x):
         if x.q is not None: return N(Q(-(-x.q.numerator // x.q.denominator) if up else x.q.numerator // x.q.denominator))
-        return N(Q(int(truth.whole(x.b, up).unique_fmpz())))
+        n = truth.whole(x.b, up)
+        return N(Q(int(n.unique_fmpz()))) if n.is_exact() else N(None, n)
     return f
 def nearest(x):
     r = whole(False)(plus(absolute(x), N(Q(1, 2))))
@@ -230,7 +231,10 @@ class Judge:
             if any(v in (None, UNKNOWN) for v in y + sum(near, [])) or any(abs(q) > 1.5 * abs(p) + .1 for p, q in near): return
             # A narrow pole hardly shows from afar: closer and closer where the graph bends most
             bend = lambda y: sorted(range(1, len(y) - 1), key=lambda i: -float(abs(y[i - 1] - 2 * y[i] + y[i + 1])))
-            for i in bend(y)[:9]:
+            # x^12 bends more than the pole of tan(x) beside it, but not more than around it.
+            c = [float(abs(y[max(i - 1, 0)] - 2 * y[i] + y[min(i + 1, 799)])) for i in range(800)]
+            alone = sorted(range(1, 799), key=lambda i: -c[i] / (c[max(i - 6, 1)] + c[min(i + 6, 798)] + 1e-9))
+            for i in bend(y)[:9] + alone[:9]:
                 u, w = x[i - 1], x[i + 1]
                 for _ in range(40):
                     p = [(u + (w - u) * Q(j, 12)).limit_denominator(10 ** 60) for j in range(13)]
@@ -241,36 +245,43 @@ class Judge:
             self.fail(src, "has a sum")
             return
         ctx.prec = 500
-        out, open_end, dark = arb(0), False, False
-        for k in range(n):
-            l = a + k * h
-            m = 40
-            x = [l] + [l + h * Q(i, m) + s * h for i in range(m + 1) for s in (-Q(1, 2 ** 40), -Q(1, 2 ** 150), 0, Q(1, 2 ** 150), Q(1, 2 ** 40)) if 0 < i < m or (s > 0 if i == 0 else s < 0)] + [l + h]
-            y = [self.f(p) for p in x]
-            open_end |= y[0] is None or y[-1] is None
-            dark |= UNKNOWN in y
-            # Single missing points do not count.
-            if any(p is None and q is None for p, q in zip(y, y[5:])): ctx.prec = PREC; return self.fail(src, "gap", v[0]) if not doubt else None
-            ok = [(float(side * w), i) for i, w in enumerate(y) if w not in (None, UNKNOWN) and w.rad() < 1e-15 * (1 + abs(w))]
-            if not ok: ctx.prec = PREC; self.notes.append("open"); return
-            best, i = max(ok)
-            u, w = x[max(i - 5, 0)], x[min(i + 5, len(x) - 1)]
-            for _ in range(60):
-                p, q = u + (w - u) / 3, w - (w - u) / 3
-                p, q = p.limit_denominator(10 ** 30), q.limit_denominator(10 ** 30)
-                fp, fq = self.f(p), self.f(q)
-                if fp in (None, UNKNOWN) or fq in (None, UNKNOWN): break
-                fp, fq = float(side * fp), float(side * fq)
-                best = max(best, fp, fq)
-                if fp < fq: u = p
-                else: w = q
-            out += side * best
+        # A few samples, and many more of a wild curve
+        for m, tops in ((40, 1), (240, 8)):
+            out, open_end, dark = arb(0), False, False
+            for k in range(n):
+                l = a + k * h
+                x = [l] + [l + h * Q(i, m) + s * h for i in range(m + 1) for s in (-Q(1, 2 ** 40), -Q(1, 2 ** 150), 0, Q(1, 2 ** 150), Q(1, 2 ** 40)) if 0 < i < m or (s > 0 if i == 0 else s < 0)] + [l + h]
+                y = [self.f(p) for p in x]
+                open_end |= y[0] is None or y[-1] is None
+                dark |= UNKNOWN in y
+                # Single missing points do not count.
+                if any(p is None and q is None for p, q in zip(y, y[5:])): ctx.prec = PREC; return self.fail(src, "gap", v[0]) if not doubt else None
+                ok = {i: float(side * w) for i, w in enumerate(y) if w not in (None, UNKNOWN) and w.rad() < 1e-15 * (1 + abs(w))}
+                if not ok: ctx.prec = PREC; self.notes.append("open"); return
+                best = max(ok.values())
+                hills = [i for i in ok if ok[i] >= max(ok.get(i + d, ok[i]) for d in range(-5, 6))]
+                for i in sorted(hills, key=lambda i: -ok[i])[:tops]:
+                    u, w = x[max(i - 5, 0)], x[min(i + 5, len(x) - 1)]
+                    for _ in range(60):
+                        p, q = u + (w - u) / 3, w - (w - u) / 3
+                        p, q = p.limit_denominator(10 ** 30), q.limit_denominator(10 ** 30)
+                        fp, fq = self.f(p), self.f(q)
+                        if fp in (None, UNKNOWN) or fq in (None, UNKNOWN): break
+                        fp, fq = float(side * fp), float(side * fq)
+                        best = max(best, fp, fq)
+                        if fp < fq: u = p
+                        else: w = q
+                out += side * best
+            t = out * arb(h.numerator) / arb(h.denominator)
+            if not doubt and close(arb(v[0]), t, 1e-8, 1e-8): ctx.prec = PREC; return
+            if doubt: break
         ctx.prec = PREC
-        t = out * arb(h.numerator) / arb(h.denominator)
         # Samples miss a little of a wild curve, but never find too much.
         # Even less of one that goes to its limit as slowly as atan(ln(x)) at 0.
         rough = (1e-1 if open_end else 2e-2) if doubt or side * (arb(v[0]) - t) > 0 else 1e-8
-        if close(arb(v[0]), t, rough, rough): return
+        if close(arb(v[0]), t, rough, rough):
+            if not doubt: self.notes.append("sum: about")
+            return
         # sign(sin(x^2))^2 is 0 at the root of pi, and no sample is that number.
         # Neither is ceil(sqrt(x) x^0.5) known at 1.
         if ("sign" in self.c["f"] or dark) and side * (arb(v[0]) - t) > 0: self.notes.append("open"); return

@@ -20,6 +20,8 @@ def pick(a, b, first):
     except Unsure: return a.union(b)
 def whole(v, up):
     """The whole number below or above, if it is known"""
+    # Steps of numbers with thousands of digits, like round(exp(x^3)), are steps of nothing.
+    if abs(v) > arb(10) ** 40: return v + arb(0, 1)
     n = v.floor() if not up else -((-v).floor())
     if not n.is_exact(): raise Unsure
     return n
