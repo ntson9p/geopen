@@ -25,6 +25,8 @@ def whole(v, up):
     """The whole number below or above, if it is known"""
     # Steps of numbers with thousands of digits, like round(exp(x^3)), are steps of nothing.
     if abs(v) > arb(10) ** 40: return v + arb(0, 1)
+    # cos(cos(pi/2)) is 1, and not a ball around it.
+    if ALIKE and v.is_finite() and abs(v - (w := v.mid().floor() if v.mid() - v.mid().floor() < 0.5 else v.mid().ceil())) < arb(10) ** -50: return arb(w)
     n = v.floor() if not up else -((-v).floor())
     if not n.is_exact(): raise Unsure
     return n

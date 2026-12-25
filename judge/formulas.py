@@ -1,4 +1,4 @@
-"""Random formulas and views: formulas.py seed count [mix|any|steps|logs|school|algebra|far] > cases"""
+"""Random formulas and views: formulas.py seed count [mix|any|steps|logs|school|algebra|far|bare] > cases"""
 import random, sys
 r = random.Random(int(sys.argv[1]))
 kind = sys.argv[3] if len(sys.argv) > 3 else "mix"
@@ -83,10 +83,17 @@ def far():
     a = pick([power, power, slow])()
     return pick([f"{a}{s()}{q()}", f"{a}{s()}{q()}", f"{a}{s()}{power()}", f"{a}{s()}{slow()}", f"{slow()}*{a}{s()}{q()}", f"{a}/{slow()}{s()}{q()}", f"abs({a}{s()}{q()})", f"ln({a}){s()}{q()}", f"1/({a}{s()}{q()})"])
 
+# Values almost nowhere, or nowhere at all
+def bare():
+    a = lambda: pick(["x", "2*x", "3*x-4", "x/2", "x+1", "x^2", "5*x-1"])
+    w = lambda: pick(["sin(%s)", "cos(%s)", "sin(%s)^2", "cos(%s)^2", "tanh(%s)", "exp(-(%s)^2)", "sin(%s)^4", "1/(1+(%s)^2)"]) % a()
+    s = f"({w()}+{w()}-{pick(['2', '2', '2.01', '1.9', '1.99', '1.5', '2.2'])})"
+    return pick("sqrt(%);ln(%);%^0.5;x*sqrt(%);sqrt(%)+1;abs(x)+sqrt(%);1/sqrt(%);acos(%+2);asin(%-1.02);sqrt(%)/x;floor(sqrt(%));min(sqrt(%), x);sqrt(sqrt(%));sqrt(%)*sin(x);If(%>0, x);sqrt(%)*0".split(";")).replace("%", s)
+
 n = 0
 while n < int(sys.argv[2]):
-    way = kind if kind != "mix" else pick(["any"] * 6 + ["steps", "logs", "school", "school", "algebra", "algebra", "far"])
-    f = {"any": lambda: e(pick([2, 3, 3, 4])), "steps": steps, "logs": logs, "school": school, "algebra": algebra, "far": far}[way]()
+    way = kind if kind != "mix" else pick(["any"] * 6 + ["steps", "logs", "school", "school", "algebra", "algebra", "far", "bare"])
+    f = {"any": lambda: e(pick([2, 3, 3, 4])), "steps": steps, "logs": logs, "school": school, "algebra": algebra, "far": far, "bare": bare}[way]()
     if "x" not in f.replace("exp", "").replace("max", ""): continue
     c, w = pick([0, 0, 0, 1, -2, 0.3]), pick([10, 10, 10, 4, 1, 40, 0.01])
     d, h = pick([0, 0, 1]), pick([8, 8, 4, 2, 30])

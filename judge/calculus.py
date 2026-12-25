@@ -81,8 +81,16 @@ def judge(c):
                 if y is not None and y == 0: continue
                 # No calculation with 16 digits tells more about where ln(x^2 + 1) is 1e-11. But it has to be in there.
                 if hi - lo <= 1e-11:
-                    l, r = (arb(v) * (1 + s * arb(2) ** -50) for v, s in ((lo, -1 if lo > 0 else 1), (hi, 1 if hi > 0 else -1)))
-                    if (t.sign(l, 0) or 0) * (t.sign(r, 0) or 0) < 0 and continuous(t, (l + r) / 2, (r - l) / 2, arb(10) ** -60): continue
+                    p, q = (arb(v) * (1 + s * arb(2) ** -50) for v, s in ((lo, -1 if lo > 0 else 1), (hi, 1 if hi > 0 else -1)))
+                    if (t.sign(p, 0) or 0) * (t.sign(q, 0) or 0) < 0 and continuous(t, (p + q) / 2, (q - p) / 2, arb(10) ** -60): continue
+                    # The end of a root: values on one side only, and 0 at the end itself
+                    if (t.f(p) is None) != (t.f(q) is None):
+                        if t.f(p) is not None: p, q = q, p
+                        for _ in range(400):
+                            m = arb(((p + q) / 2).mid())
+                            if t.f(m) is None: p = m
+                            else: q = m
+                        if (v := t.raw(q)) is not None and abs(v) < 1e-20: continue
                 # sign(cos(x)) is 0 at pi/2, but that cannot be seen from a number nearby. sqrt(cos(x) - 1) has values only at
                 # 2 pi, 4 pi, ... No number is one of them.
                 if t.f(arb(x, 1e-13 * abs(x))) is UNKNOWN and (any(w in c["f"] for w in ("sign", "ceil", "floor", "round")) or l is None and r is None): continue

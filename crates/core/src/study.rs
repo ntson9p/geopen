@@ -1003,6 +1003,14 @@ mod tests {
             // 0 divided by something that could be 0
             ("f(x) = (x^2-2)/(x-sqrt(2)); f(sqrt(2))", "-"),
             ("f(x) = sin(x)/(x-pi); f(pi)", "-"),
+            ("f(x) = sin(x)/(x-pi); f'(pi)", "-"),
+            // No value anywhere
+            ("Integral(sqrt(cos(x)-2+sin(3x-4)^2), -5, 5)", "-"),
+            ("Integral(x sqrt(cos(x)-2+sin(3x-4)^2), 0, 1)", "-"),
+            ("f(x) = floor(x/pi); f'(pi)", "-"),
+            ("f(x) = acos(cos(x)); f'(pi)", "-"),
+            // The first factor is 0, and so is the slope. But that cannot be seen from numbers.
+            ("f(x) = cos(asin(1)) asin(cos(x)) sinh(x-e); f'(pi)", "-?"),
             ("f(x) = (x-x)/(sqrt(3)^2-3); f(3)", "-"),
             // Narrow hills in a wide range, and large numbers with all their digits
             ("Integral(e^(-x^2), -1000, 1000)", "1.772454"),

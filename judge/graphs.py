@@ -6,10 +6,11 @@ broken:  drawn points that are not numbers
 marks:   circles and dots that are wrong although they were called certain, and places with a simple coordinate where one is missing
 Only what was drawn as certain counts as wrong.
 usage: cargo run --release --example judge -- graphs < judge/cases.txt | python judge/graphs.py"""
-import json, multiprocessing, random, sys, time
+import json, math, multiprocessing, random, sys, time
 from fractions import Fraction
 import numpy as np
 from flint import arb, ctx
+import truth
 from truth import ev, ex, UNKNOWN
 W, H, LIMIT = 1000, 800, 1.0
 
@@ -80,7 +81,7 @@ def slow(g, c, sx, sy, px, py):
             if abs(float(q) - X0 - px / sx) * sx > LIMIT: continue
             for s in (-1, 1):
                 v = [value(g(place(q) + s * arb(10) ** -k)) for k in (40, 400, 4000)]
-                if None in v or abs(v[1] - v[0]) < 1e-2 or (v[2] - v[1]) / (v[1] - v[0]) < .5: continue
+                if None in v or abs(v[1] - v[0]) < 1e-20 * (1 + abs(v[0])) or (v[2] - v[1]) / (v[1] - v[0]) < .5: continue
                 # It goes on like that, so it passes everything beyond the first value.
                 if ((Y1 - v[0]) * sy - py) * (v[2] - v[1]) > 0: return True
         return False
@@ -222,6 +223,13 @@ def check_marks(c, sx, sy):
             # The same for sign(x^2 - 2)^2: whether the sign is 0 there cannot be seen from nearby.
             # Or for ceil((ln(x) - 1)^2) at e, and for a single point like that of (sqrt(sin(x)) x)^(1/3) at -pi.
             if not open_ and (any(w in c["f"] for w in ("sign", "ceil", "floor", "round")) or v == [[None] * 3] * 2) and g(arb(x, 1e-15 * (1 + abs(x)))) is UNKNOWN: continue
+            # floor(cos(cos(x))) is 1 at pi/2 alone, but nobody can tell from 16 digits up to 1e-8.
+            w = arb.pi() * round(x * 12 / math.pi) / 12
+            if not open_ and abs(w - x) < 1e-8 * (1 + abs(x)):
+                truth.ALIKE = True
+                try: alone = close(value(g(w)), y, 2)
+                finally: truth.ALIKE = False
+                if alone: continue
             if not (any(map(on, v)) or creeps(g, x, y) or not open_ and (close(value(g(arb(x))), y, 2) or "sign" in c["f"] and step())): bad.append(("wrong", x, y, open_))
             continue
         here, lim = sides(g, q)

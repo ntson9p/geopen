@@ -1293,9 +1293,19 @@ fn area(t: &Tape, a: f64, b: f64, f: &Tears, tol: f64, enough: usize, n: usize) 
     if from < b {
         parts.push((from, b));
     }
+    // Between the places there are no gaps, unless there is no value at all: √(cos(x) − 2 + sin²(3x − 4)) begins and ends
+    // nowhere, because it is nowhere.
+    let mut whole = f.crowds.is_empty() && !f.list.iter().any(|s| s.doubt);
+    for (l, r) in &parts {
+        let mut looks = [0.5, 0.41, 0.77, 0.13].iter().map(|k| t.jet(I::at(l + (r - l) * k), 1));
+        if whole && !looks.clone().any(|j| j.def) {
+            if looks.any(|j| j.is_none()) {
+                return Err(Stop::Nothing);
+            }
+            whole = false;
+        }
+    }
     let mut todo: Vec<(f64, f64)> = parts.into_iter().rev().collect();
-    // Between the places there are no gaps.
-    let whole = f.crowds.is_empty() && !f.list.iter().any(|s| s.doubt);
     // This much may be lost at places that are too wild.
     let mut spare = tol * 0.5;
     while let Some((l, r)) = todo.pop() {

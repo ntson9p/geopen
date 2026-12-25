@@ -144,7 +144,7 @@ fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool
     let all: Vec<_> = own.iter().chain(&theirs).filter(|c| c.0.len() + c.1.len() > 0).collect();
     let mut unseen = false;
     change(b, &mut |e| {
-        large |= matches!(e, Expr::Bin('^', _, n) if matches!(**n, Expr::Num(n) if n.abs() > 100.0));
+        large |= matches!(e, Expr::Bin('^', _, n) if !n.has_vars() && letters(n).is_empty() && n.eval(&Nobody).number().is_some_and(|n| n.abs() > 100.0));
         None
     });
     for r in 0..rounds + 2 * all.len() {

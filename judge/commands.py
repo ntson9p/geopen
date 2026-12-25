@@ -233,7 +233,7 @@ class Judge:
             near = [[self.f(a + k * h + s * Q(1, 10 ** e)) for e in (90, 900, 9000)] for k in range(n + 1) for s in (-1, 1) if 0 <= k + s <= n]
             x = [a + (b - a) * Q(2 * i + 1, 1600) for i in range(800)]
             y = [self.f(p) for p in x]
-            if any(v in (None, UNKNOWN) for v in y + sum(near, [])) or any(abs(r) > 1.5 * abs(p) + .1 or abs(q - p) > 1e-30 and abs(r - q) > 1.5 * abs(q - p) for p, q, r in near): return
+            if any(v in (None, UNKNOWN) or v.rad() > 1e-9 * (1 + abs(v)) for v in y + sum(near, [])) or any(abs(r) > 1.5 * abs(p) + .1 or abs(q - p) > 1e-30 and abs(r - q) > 1.5 * abs(q - p) for p, q, r in near): return
             # A narrow pole hardly shows from afar: closer and closer where the graph bends most
             bend = lambda y: sorted(range(1, len(y) - 1), key=lambda i: -float(abs(y[i - 1] - 2 * y[i] + y[i + 1])))
             # x^12 bends more than the pole of tan(x) beside it, but not more than around it.
@@ -264,6 +264,12 @@ class Judge:
                 ok = {i: float(side * w) for i, w in enumerate(y) if w not in (None, UNKNOWN) and w.rad() < 1e-15 * (1 + abs(w))}
                 if not ok: ctx.prec = PREC; self.notes.append("open"); return
                 best = max(ok.values())
+                # floor(cos(cos(x))) is 1 at pi/2 alone.
+                for j in range(math.ceil(float(l) * 12 / math.pi - 1e-9), math.floor(float(l + h) * 12 / math.pi + 1e-9) + 1):
+                    truth.ALIKE = True
+                    w = self.f(arb.pi() * j / 12) if j else None
+                    truth.ALIKE = False
+                    if w not in (None, UNKNOWN): best = max(best, float(side * w))
                 hills = [i for i in ok if ok[i] >= max(ok.get(i + d, ok[i]) for d in range(-5, 6))]
                 for i in sorted(hills, key=lambda i: -ok[i])[:tops]:
                     u, w = x[max(i - 5, 0)], x[min(i + 5, len(x) - 1)]

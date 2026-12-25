@@ -8,7 +8,7 @@ use crate::algebra::command::{Fail, answer};
 use crate::expr::{Error, Expr, Func, Scope, err};
 use crate::calculus::close_range;
 use crate::formula::{MAX, Op, Tape};
-use crate::graph::{Frame, Plot, plot, tears};
+use crate::graph::{Frame, Plot, Special, plot, tears};
 use crate::interval::*;
 use crate::limits::{Lim, Place, Point, look};
 use crate::ops;
@@ -110,7 +110,12 @@ impl Fun {
                         // to be nothing on one side, it can be rounding: tanh(23) is so close to 1 that asin(tanh(x))
                         // seems to end there.
                         let end = s.sides.iter().any(|s| s.lim == Lim::Undefined && !s.sure);
-                        doubt(l == Lim::Undefined && (s.here.sure || !end));
+                        // And cos(arcsin(1)) · acos(cos(x)) has no corner at all, because the first factor is 0. But
+                        // floor(x/π) has the same slope on both sides of a jump, and sin(x)/(x − π) of a gap.
+                        let same = |s: &Special| matches!((s.sides[0].lim, s.sides[1].lim), (Lim::At(a), Lim::At(b)) if !a.and(b).is_empty());
+                        let own = || tears(&self.tape, i.lo, i.hi, 0.0).list.first().is_some_and(|s| !same(s) || s.here.lim == Lim::Undefined);
+                        let sure = || s.here.sure || !end && (d == 0 || !same(s) || own());
+                        doubt(l == Lim::Undefined && sure());
                         None
                     }
                 };
