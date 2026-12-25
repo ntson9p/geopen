@@ -50,9 +50,12 @@ def holds(t, x, k=None):
             if c is None: return None
             if c: return holds(a, x, k)
         return holds(t[-1], x, k) if len(t) % 2 == 0 else False
-    # A decimal number is known to its last digit.
-    rough = t[0] == "≈" or any(re.search(r"\d\.\d{9}", s) for s in t[1:])
-    return compare(value(t[1], x, k), t[0], value(t[2], x, k), *([arb(10) ** -14] if rough else []))
+    # A decimal number is known to its last digit, but no number has more than 14 of them.
+    places = [len(d) for s in t[1:] for d in re.findall(r"\d\.(\d+)(?![\de])", s) if t[0] == "≈" or len(d) > 8]
+    if t[0] != "≈" and not places: return compare(value(t[1], x, k), t[0], value(t[2], x, k))
+    tiny = arb(10) ** -14
+    if places and re.fullmatch(r"-?\d+\.\d+", t[2]): tiny = max(tiny, arb(10) ** -places[-1] * 0.501)
+    return compare(value(t[1], x, k), t[0], value(t[2], x, k), tiny)
 def steps(t, k, x):
     """The whole numbers for which x could be in this part of the answer, and None if there can be others"""
     if isinstance(t, bool): return set()

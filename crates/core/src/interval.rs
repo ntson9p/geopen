@@ -403,6 +403,26 @@ impl I {
         let q = Q::within(self);
         if q.known() && self.has(q.interval().mid()) { q.interval().mid() } else { self.mid() }
     }
+    /// The number with those digits that are known: everything in the interval is rounded to it. sin(e⁷) has only 13 digits,
+    /// because e⁷ has no more behind the point.
+    pub fn known(self) -> f64 {
+        let (v, w) = (self.best(), self.width());
+        if !w.is_finite() || v == 0.0 || w <= 1e-14 * v.abs() {
+            return v;
+        }
+        let most = -w.log10().floor() as i32;
+        for d in (0..=most.min(300)).rev().take(4) {
+            let half = 0.5 * 10f64.powi(-d);
+            if let Ok(r) = format!("{:.*}", d as usize, self.mid()).parse::<f64>()
+                && r != 0.0
+                && self.hi - r <= half
+                && r - self.lo <= half
+            {
+                return r;
+            }
+        }
+        v
+    }
     /// The number with the fewest decimals in the interval
     pub fn simplest(self) -> f64 {
         if self.has(0.0) {
@@ -442,6 +462,20 @@ fn exact(v: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No digit is written that is not known.
+    #[test]
+    fn known_digits() {
+        let i = |lo, hi| I { lo, hi }.known();
+        assert_eq!(i(0.4428065662618364, 0.4428065662643192), 0.44280656626);
+        assert_eq!(i(1.8984850322105467, 1.8984850322171478), 1.8984850322);
+        assert_eq!(i(-1234.56784, -1234.56782), -1234.5678);
+        assert_eq!(i(0.5 - 1e-16, 0.5 + 1e-16), 0.5);
+        assert_eq!(i(1.5, 1.5), 1.5);
+        assert_eq!(i(2.9e-20, 3.1e-20), 3e-20);
+        // 0.12345 and 0.12346 are as good as each other here.
+        assert!((i(0.12345499999, 0.12345500001) - 0.123455).abs() < 1e-9);
+    }
 
     /// A number as `m · 2^e`
     fn parts(v: f64) -> (i128, i32) {

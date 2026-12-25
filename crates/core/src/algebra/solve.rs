@@ -460,7 +460,7 @@ fn equation(l: &Expr, r: &Expr, x: &Expr, v: K, k: &Expr) -> Result<Solved, Why>
             Some(z) if z.step.is_none() => written(x, &z.at),
             _ if p.p.q.known() && p.sure => bin('≡', x.clone(), super::write::rat(&Rat::of(p.p.q).ok_or(Why::Hard)?)),
             _ if let Some(u) = &u && let Some(c) = recognized(&u.n, v, &rd.conds, p.p.i) && (p.sure || is_single(&u.n, v, &c, p.p.i)) => written(x, &c),
-            _ => bin('≈', x.clone(), Expr::Near(p.p.i.best())),
+            _ => bin('≈', x.clone(), Expr::Near(p.p.i.known())),
         });
     }
     Ok(Solved { e: all('∨', parts).unwrap_or(Expr::Bool(false)), k: None })

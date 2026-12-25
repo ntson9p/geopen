@@ -199,7 +199,8 @@ If the result is a formula in x, it is a function with a graph. Other results, w
 A letter with a value, such as a slider, stands for its value. The others stay letters, and a slider that is made later does not change that.
 
 If there is no formula, the command says so and makes nothing: `Integral(e^(x^2))` has none, but `Integral(e^(x^2), 0, 1)` has a value.
-Where an equation has no exact solution, like `cos(x) = x`, the solutions are decimal numbers with `≈` in front.
+Where an equation has no exact solution, like `cos(x) = x`, the solutions are decimal numbers with `≈` in front. They have only
+digits that are proven, also with 12 decimals.
 Every result is compared with the numbers that the calculation of graphs gives before it is shown.
 
 A condition such as `x ≠ 1` or `a ≠ 0` belongs to the result. Outside of it, the result says nothing: `Solve(a x = 1, x)` gives

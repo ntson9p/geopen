@@ -278,7 +278,7 @@ impl Writer<'_> {
             Kernel::Letter(c) => up(Expr::Letter((**c).into())),
             Kernel::Pi => up(Expr::Pi),
             Kernel::Real(b) => up(Expr::Near(f64::from_bits(*b))),
-            Kernel::Zero(..) => up(Expr::Near(value(k, Power::ONE).map_or(0.0, |v| v.best()))),
+            Kernel::Zero(..) => up(Expr::Near(value(k, Power::ONE).map_or(0.0, |v| v.known()))),
             Kernel::Base(b) => self.root(e.d, &Sum::rat(Rat::whole(b.pow(e.n as u32))), 1),
             Kernel::Exp(u) => self.power(&u.scale(&e.rat())),
             Kernel::Root(n, u) if e.d == 1 => self.root(i64::from(*n), u, e.n),

@@ -144,7 +144,7 @@ pub fn neat(p: &Frac) -> Expr {
     if (super::zeros::is_rough(p) || is_measured(p))
         && let Some(i) = p.interval()
     {
-        return Expr::Near(i.best());
+        return Expr::Near(i.known());
     }
     forms(p, &[]).into_iter().min_by_key(cost).unwrap_or(Expr::Num(0.0))
 }
