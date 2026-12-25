@@ -36,8 +36,14 @@ impl Func {
 
 /// Other names that are understood
 const SAME: &[(&str, &str)] = &[
-    ("arcsin", "asin"), ("arccos", "acos"), ("arctan", "atan"), ("lg", "log"), ("tg", "tan"), ("cotg", "cot"), ("cosec", "csc"), ("sgn", "sign"), ("sh", "sinh"),
+    ("arcsin", "asin"), ("arccos", "acos"), ("arctan", "atan"), ("lg", "log"), ("tg", "tan"), ("arctg", "atan"), ("cotg", "cot"), ("ctg", "cot"), ("cosec", "csc"), ("sgn", "sign"), ("sh", "sinh"),
     ("ch", "cosh"), ("th", "tanh"),
+];
+
+/// Functions that other programs know. asinh(x) is not a·sinh(x), not even with a number a.
+pub const FOREIGN: &[&str] = &[
+    "asinh", "acosh", "atanh", "arsinh", "arcosh", "artanh", "arcsinh", "arccosh", "arctanh", "acot", "asec", "acsc", "arccot", "arcsec", "arccsc", "arcctg", "arccotg",
+    "coth", "sech", "csch", "cosech", "acoth", "asech", "acsch", "arcoth", "arsech", "arcsch", "cth", "arsh", "arch", "arth", "arcth", "versin", "ld", "lb",
 ];
 
 /// Would `name(x)` be something else than the function with this name?
@@ -1570,7 +1576,7 @@ impl Parser<'_> {
     /// Only together with the variable, so that a wrong name stays an error.
     fn letters(&self, n: &str, call: bool) -> Option<Vec<String>> {
         let c: Vec<char> = n.chars().collect();
-        if !(2..=10).contains(&c.len()) || !c.iter().all(|c| c.is_alphabetic()) {
+        if !(2..=10).contains(&c.len()) || !c.iter().all(|c| c.is_alphabetic()) || FOREIGN.contains(&n) {
             return None;
         }
         let var = |c: char| self.var.as_ref().map_or(('x'..='z').contains(&c), |v| v.chars().eq([c]));

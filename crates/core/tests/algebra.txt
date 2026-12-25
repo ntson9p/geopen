@@ -1398,7 +1398,7 @@ Solve(sqrt(x^2-1) = a - x, x)
     result1: Solve(sqrt(x^2 - 1) = a - x, x)   →  x = a/2 + 1/(2a), −1 ≤ a < 0 ∨ a ≥ 1
 
 Solve(y = arsinh(x), x)
-    error unsolved Solve(y = arsinh(x), x)
+    error command arsinh
 
 Solve(a x^2 + b^2 + 1 = 0, x)
     result1: Solve(a * x^2 + b^2 + 1 = 0, x)   →  x = −√(−(b² + 1)/a) ∨ x = √(−(b² + 1)/a), a < 0
@@ -1525,3 +1525,90 @@ Solve(x^2+y^2=r^2, (x-a)^2+(y-b)^2=s^2, x, y)
 
 Solve(a = (b x + c)/(d x + k), x)
     result1: Solve(a = (b * x + c) / (d * x + k), x)   →  x = (c − ak)/(ad − b), ad ≠ b ∧ bk ≠ cd
+
+Solve(y = sinh(x), x)
+    result1: Solve(y = sinh(x), x)   →  x = ln(y + √(y² + 1))
+
+Solve(y = tanh(x), x)
+    result1: Solve(y = tanh(x), x)   →  x = ln(−(y + 1)/(y − 1))/2, −1 < y < 1
+
+Solve(y = arctan(x), x)
+    result1: Solve(y = atan(x), x)   →  x = tan(y), −π/2 < y < π/2
+
+Solve(y = arcsin(x), x)
+    result1: Solve(y = asin(x), x)   →  x = sin(y), −π/2 ≤ y ≤ π/2
+
+Solve(y = ln(x), x)
+    result1: Solve(y = ln(x), x)   →  x = e^y
+
+Solve(y = log(x), x)
+    result1: Solve(y = log(x), x)   →  x = 10^y
+
+Solve(y = 2^x, x)
+    result1: Solve(y = 2^x, x)   →  x = log(2, y), y > 0
+
+Solve(y = a^x, x)
+    result1: Solve(y = a^x, x)   →  x = ln(y)/ln(a), a > 0 ∧ a ≠ 1 ∧ y > 0
+
+Solve(y = log(2,x), x)
+    result1: Solve(y = log(2, x), x)   →  x = 2^y
+
+Solve(y = x^3+1, x)
+    result1: Solve(y = x^3 + 1, x)   →  x = ∛(y − 1)
+
+Solve(y = sqrt(x-2), x)
+    result1: Solve(y = sqrt(x - 2), x)   →  x = y² + 2, y ≥ 0
+
+Solve(y = x^2, x)
+    result1: Solve(y = x^2, x)   →  x = −√y ∨ x = √y, y ≥ 0
+
+Solve(y = abs(x), x)
+    result1: Solve(y = abs(x), x)   →  x = −y ∨ x = y, y ≥ 0
+
+Solve(y = 1/(1+e^(-x)), x)
+    result1: Solve(y = 1 / (1 + e^(-x)), x)   →  x = ln(−y/(y − 1)), 0 < y < 1
+
+Solve(y = e^(-x^2), x)
+    result1: Solve(y = e^(-x^2), x)   →  x = −√(−ln(y)) ∨ x = √(−ln(y)), 0 < y ≤ 1
+
+Solve(y = tan(x), x)
+    result1: Solve(y = tan(x), x)   →  x = arctan(y) + kπ, k ∈ ℤ
+
+Solve(y = 2 arctan(x+1), x)
+    result1: Solve(y = 2 * atan(x + 1), x)   →  x = tan(y/2) − 1, −π < y < π
+
+Solve(y = arccos(2x), x)
+    result1: Solve(y = acos(2 * x), x)   →  x = cos(y)/2, 0 ≤ y ≤ π
+
+Solve(y = arcsin(x)+a, x)
+    result1: Solve(y = asin(x) + a, x)   →  x = sin(y − a), 2y ≤ 2a + π ∧ 2y ≥ 2a − π
+
+Solve(y = cosh(x), x)
+    result1: Solve(y = cosh(x), x)   →  x = ln(y − √(y² − 1)) ∨ x = ln(y + √(y² − 1)), y ≥ 1
+
+Solve(y = a sinh(x/a), x)
+    result1: Solve(y = a * sinh(x / a), x)   →  x = a·ln(y/a + |a|·√(y² + a²)/a²), a ≠ 0
+
+Solve(y = a cosh(x/a), x)
+    result1: Solve(y = a * cosh(x / a), x)   →  x = a·ln(y/a − |a|·√(y² − a²)/a²) ∨ x = a·ln(y/a + |a|·√(y² − a²)/a²), a ≠ 0 ∧ ay ≥ a²
+
+Solve(y = arcsin(x^2), x)
+    result1: Solve(y = asin(x^2), x)   →  x = −√(sin(y)) ∨ x = √(sin(y)), 0 ≤ y ≤ π/2
+
+Solve(h = d tan(w), w)
+    result1: Solve(h = d * tan(w), w)   →  w = arctan(h/d) + kπ, d ≠ 0, k ∈ ℤ
+
+Solve(w = arctan(a/b), b)
+    result1: Solve(w = atan(a / b), b)   →  b = a·cot(w), −π/2 < w < π/2 ∧ w ≠ 0 ∧ a ≠ 0
+
+Solve(w = arctan(a/b), a)
+    result1: Solve(w = atan(a / b), a)   →  a = b·tan(w), −π/2 < w < π/2 ∧ b ≠ 0
+
+Solve(n1 sin(a) = n2 sin(b), b)
+    result1: Solve(n1 * sin(a) = n2 * sin(b), b)   →  b = arcsin(n1·sin(a)/n2) + 2kπ ∨ b = π − arcsin(n1·sin(a)/n2) + 2kπ, n2 ≠ 0 ∧ n1²·sin²(a) ≤ n2², k ∈ ℤ
+
+Solve(a/sin(u) = b/sin(v), v)
+    result1: Solve(a / sin(u) = b / sin(v), v)   →  v = arcsin(b·sin(u)/a) + 2kπ ∨ v = π − arcsin(b·sin(u)/a) + 2kπ, a ≠ 0 ∧ a² ≥ b²·sin²(u) ∧ sin(u) ≠ 0 ∧ b ≠ 0, k ∈ ℤ
+
+Solve(R = v^2 sin(2a)/g, a)
+    result1: Solve(R = v^2 * sin(2 * a) / g, a)   →  a = arcsin(Rg/v²)/2 + kπ ∨ a = (π − arcsin(Rg/v²))/2 + kπ, v ≠ 0 ∧ R²g² ≤ v⁴ ∧ g ≠ 0, k ∈ ℤ

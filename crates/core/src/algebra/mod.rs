@@ -231,6 +231,68 @@ mod tests {
         assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
     }
 
+    /// Roots of waves: quadratic formulas of sin and cos, many of them squares
+    #[test]
+    fn random_waves() {
+        use check::{Verdict, compare};
+        use simplify::{Way, rewrite};
+        let d = Doc::new();
+        let show = |e: &Expr| crate::show::formula(e, &d);
+        let (mut bad, mut open, mut all, mut without) = (vec![], 0, 0, 0);
+        for i in seeds(120) {
+            let c = &mut check::Chance(i.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+            let x = ["x", "x", "2x", "x/2", "3x", "(x+1)"][c.next(6) as usize];
+            let n = |c: &mut check::Chance| [0, 1, 1, -1, 2, -1, 3, 4, -2][c.next(9) as usize];
+            let (a, b, k) = (n(c), n(c), 1 + c.next(4));
+            let inside = match c.next(8) {
+                0 => format!("{a} sin({x})^2 + {b} cos({x})^2 + {k}"),
+                1 => format!("({a} sin({x}) + {b} cos({x}))^2 + {} + {} sin({x})^2 + {} cos({x})^2", -b, b, b),
+                2 => format!("{k} + {a} cos({x})"),
+                3 => format!("{k} + {a} sin(2{x})"),
+                4 => format!("{k} + {b} tan({x})^2"),
+                5 => format!("{} + {} sin({x}) cos({x})", a * a + b * b, 2 * a * b),
+                6 => format!("(1 + {a} sin({x}))^2 - {b} cos({x})^2"),
+                _ => format!("{k} cosh({x})^2 + {a} sinh({x})^2 + {b}"),
+            };
+            let part = |c: &mut check::Chance| ["sin(x)", "1+cos(x)", "1-cos(x)", "sin(2x)", "1+cos(2x)", "1-cos(2x)", "sin(x)+sin(2x)", "1+cos(x)+cos(2x)", "sin(x)^2", "cos(x)-sin(x)", "1+sin(2x)", "tan(x)+1",
+                "1+tan(x)^2", "cos(2x)", "1-sin(2x)", "1-2sin(x)^2", "sin(3x)", "cos(x)+cos(3x)", "1-cos(2x)+sin(2x)", "sin(x)-cos(x)+1", "e^(sin(x)^2)", "sin(x/2)"][c.next(22) as usize];
+            let s = match c.next(9) {
+                0 => format!("sqrt({inside})"),
+                1 => format!("cos({x})/sqrt({inside})"),
+                2 => format!("cbrt({inside}) + sin(x)"),
+                3 => format!("sqrt({inside}) - cos(x/2)"),
+                4 => format!("ln(({})/({}))", part(c), part(c)),
+                5 => format!("({})/({}) + ({})/({})", part(c), part(c), part(c), part(c)),
+                6 => format!("({}) ({})/({})", part(c), part(c), part(c)),
+                _ => format!("({})/({})", part(c), part(c)),
+            };
+            let Ok((_, Stmt::Expr(Expr::Cmd(_, _, v)) | Stmt::Function(_, Expr::Cmd(_, _, v)))) = parse(&format!("Simplify({s})"), &d) else { panic!("{s}") };
+            let e = &v[0];
+            for way in 0..4 {
+                all += 1;
+                let r = alone(|| match way {
+                    0 => rewrite(e, Way::Simple),
+                    1 => rewrite(e, Way::Expand),
+                    2 => rewrite(e, Way::Factor),
+                    _ => derive::derivative(e, &Expr::Var(0), 1),
+                });
+                let Some(r) = r else { continue };
+                without += u32::from(way == 0 && !show(&r).contains(['√', '∛']));
+                if std::env::var("NONE").is_ok() {
+                    println!("{i} {way}: {}   →   {}", show(e), show(&r));
+                }
+                match compare(e, u8::from(way == 3), &r, &Expr::Var(0), &[]) {
+                    Verdict::Same => {}
+                    Verdict::Unknown => open += 1,
+                    Verdict::Gap if way == 3 => {}
+                    v => bad.push(format!("{i} {way} {v:?}: {}   →   {}", show(e), show(&r))),
+                }
+            }
+        }
+        println!("{all} answers, {open} not compared, {without} simplified without a root");
+        assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+    }
+
     /// Antiderivatives of formulas, and of derivatives, which surely have one
     #[test]
     fn random_integrals() {

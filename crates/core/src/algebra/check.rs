@@ -124,6 +124,12 @@ fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool
     let rounds = if others.is_empty() { 1 } else { 6 };
     let mut bare = 0;
     let mut gap = false;
+    // 3⁸⁶⁴ is too large for the numbers of the engine, so that x⁸⁶⁴/x⁸⁶⁴ is not known there. That is no gap.
+    let mut large = false;
+    change(b, &mut |e| {
+        large |= matches!(e, Expr::Bin('^', _, n) if matches!(**n, Expr::Num(n) if n.abs() > 100.0));
+        None
+    });
     for r in 0..rounds {
         // 0 is something special for most letters, and whole numbers are in an exponent: (−2)ⁿ has no value for others.
         let v: Vec<Q> = others.iter().map(|_| {
@@ -205,7 +211,7 @@ fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool
                 (Some(_), None) if !dw => gap = true,
                 // Perhaps 0/0, which nobody can see from numbers. At a single place, or close to 0 and far away, it can be
                 // that the numbers are not fine enough or too large: e^(1/x) for x = 1/1000.
-                (Some(_), None) if (0.2..12.0).contains(&p.i.mag()) => dim += 1,
+                (Some(_), None) if (0.2..12.0).contains(&p.i.mag()) && !large => dim += 1,
                 _ => {}
             }
         }

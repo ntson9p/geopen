@@ -328,7 +328,7 @@ fn write(e: &Expr, s: &dyn Scope) -> Part {
                 v.into_iter().collect()
             };
             let short = short && !crate::expr::has_name_inside(&run);
-            let joined = number && !digit(&r) || r.starts_with('(') && !l.contains(['/', '√', '∛', '^']) || short;
+            let joined = number && !digit(&r) || r.starts_with('(') && !l.contains(['/', '√', '∛', '^']) && !crate::expr::FOREIGN.contains(&&run[..]) || short;
             Part { minus, ..Part::new(format!("{l}{}{r}", if joined { "" } else { "·" }), 3) }
         }
         Expr::Bin('/', a, b) => {

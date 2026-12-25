@@ -135,13 +135,32 @@ pub fn surely(s: &Sum, conds: &[Cond]) -> Sign {
             _ => Sign::NonNeg,
         }
     };
-    let all = s.0.iter().fold(Sign::Zero, |a, (m, c)| {
-        let t = m.iter().fold(if c.sign() > 0 { Sign::Pos } else { Sign::Neg }, |t, p| t.times(factor(p.0, p.1)));
+    let term = |(m, c): &(Mono, Rat)| m.iter().fold(if c.sign() > 0 { Sign::Pos } else { Sign::Neg }, |t, p| t.times(factor(p.0, p.1)));
+    let all = s.0.iter().fold(Sign::Zero, |a, t| {
+        let t = term(t);
         // What is unknown once stays unknown.
         if t == Sign::Unknown || a == Sign::Unknown { Sign::Unknown } else { a.plus(t) }
     });
     if all != Sign::Unknown {
         return all;
+    }
+    // 1 − sin²(x): a sine is between −1 and 1.
+    let is_wave = |p: &(K, Power)| matches!(&*kernel(p.0), Kernel::Fn(Func::Sin | Func::Cos, _)) && p.1.d == 1 && p.1.n > 0;
+    if s.0.iter().any(|t| t.0.iter().any(is_wave)) {
+        // It is not below this number.
+        let least = |s: &Sum| s.0.iter().try_fold(Rat::int(0), |a, t| match t {
+            (m, c) if m.is_empty() => Some(a.add(c)),
+            t if term(t).at_least_0() => Some(a),
+            (m, c) if m.iter().all(is_wave) => Some(a.sub(&c.abs())),
+            _ => None,
+        }).filter(|a| a.sign() >= 0).map(|a| a.sign());
+        match (least(s), least(&s.neg())) {
+            (Some(1), _) => return Sign::Pos,
+            (Some(_), _) => return Sign::NonNeg,
+            (_, Some(1)) => return Sign::Neg,
+            (_, Some(_)) => return Sign::NonPos,
+            _ => {}
+        }
     }
     // A polynomial without zeros, like x² + x + 1
     if let Some((_, p, c, _)) = s.in_one()
@@ -924,7 +943,9 @@ impl Reader {
         let odd = |f: Func, u: &Frac| if minus_first(u) { func(f, u.neg()).neg() } else { func(f, u.clone()) };
         Some(match f {
             Func::Sqrt => {
-                self.not_negative(u)?;
+                if !super::deep::is_square_of_waves(u) {
+                    self.not_negative(u)?;
+                }
                 root(2, u, &self.conds)?
             }
             Func::Cbrt => root(3, u, &self.conds)?,

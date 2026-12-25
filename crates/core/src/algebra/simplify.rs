@@ -1,7 +1,7 @@
 //! The commands that write a formula in another way. What they give has a value for the same numbers as before, or says
 //! where it has none: `(x² − 1)/(x − 1)` is `x + 1, x ≠ 1`.
 
-use super::deep::{deep, pythagoras};
+use super::deep::{deep, divides_waves, pythagoras, root_of_waves};
 use super::form::*;
 use super::int::{Int, Rat};
 use super::read::*;
@@ -283,7 +283,7 @@ pub fn follows(c: &Cond, d: &Cond) -> bool {
     let product = |u: &Frac| u.n.mul(&u.d);
     match (c, d) {
         // x − √a is not 0 where x² − a is not.
-        (Cond::NonZero(a), Cond::NonZero(b) | Cond::Pos(b)) => a.primitive() == b.primitive() || without_root(a).is_some_and(|a| a.primitive() == b.primitive()),
+        (Cond::NonZero(a), Cond::NonZero(b) | Cond::Pos(b)) => a.primitive() == b.primitive() || without_root(a).is_some_and(|a| a.primitive() == b.primitive()) || divides_waves(a, b) || b.mul(b).is_some_and(|b| divides_waves(a, &b)),
         (Cond::NonNeg(a), Cond::Pos(b)) => a == b,
         // |ax + b| > 0
         (Cond::Pos(a), Cond::NonZero(b)) => match &a.primitive().0[..] {
@@ -315,12 +315,14 @@ pub fn missing(e: &Expr, wanted: &[Cond], inner: Option<K>) -> Option<Option<Exp
     if let Some(v) = letter(&both)
         && let (Some(a), Some(b)) = (region(v, wanted, None), region(v, &have, None))
         && let Some(a) = if inner.is_some() { a.interior().with(&b, |a, b| a && b) } else { Some(a) }
+        // With sin(2x) ≠ 0 and cos(x) ≠ 0, both repeat after another length.
+        && let (Some(same), Some(more)) = (a.same(&b), a.with(&b, |a, b| a && !b))
     {
-        if a.same(&b)? {
+        if same {
             return Some(None);
         }
         // The formula must have a value wherever there was one before.
-        if inner.is_none() && !a.with(&b, |a, b| a && !b)?.is_empty() {
+        if inner.is_none() && !more.is_empty() {
             return None;
         }
         if a.is_exact() && a.step.is_none() {
@@ -491,6 +493,15 @@ pub fn forms(u: &Frac, conds: &[Cond]) -> Vec<Expr> {
             push(Some(d));
         }
         push(attempt(MOST, || one_log(u)));
+        if has_waves(u) {
+            push(attempt(MOST, || inside(u, conds, 0, false)));
+            push(attempt(MOST, || inside(u, conds, 0, true)));
+            if let Some(h) = attempt(MOST, || halved(u)) {
+                for (f, g) in [(Func::Cos, Func::Cos), (Func::Sin, Func::Sin), (Func::Cos, Func::Sin), (Func::Sin, Func::Cos)] {
+                    push(attempt(MOST, || pythagoras(&Frac::sum(h.n.clone()), f)?.div(&pythagoras(&Frac::sum(h.d.clone()), g)?)));
+                }
+            }
+        }
     }
     for u in us.clone() {
         if let Some(v) = attempt(MOST, || no_roots_below(&u).filter(|v| no_new_gap(v, &u, conds))) && !us.contains(&v) {
@@ -505,6 +516,83 @@ pub fn forms(u: &Frac, conds: &[Cond]) -> Vec<Expr> {
         out.extend(attempt(MOST, || w.grouped(u)));
     }
     out
+}
+/// Is there a sine or something like that in it, at any depth?
+fn has_waves(u: &Frac) -> bool {
+    let sum = |s: &Sum| has_waves(&Frac::sum(s.clone()));
+    u.kernels().iter().any(|k| match &*kernel(*k) {
+        Kernel::Fn(Func::Sin | Func::Cos | Func::Sinh | Func::Cosh, _) => true,
+        Kernel::Fn(_, v) => v.iter().any(has_waves),
+        Kernel::Exp(v) => has_waves(v),
+        Kernel::Root(_, s) | Kernel::Abs(s) => sum(s),
+        _ => false,
+    })
+}
+/// e^(sin²(x) + cos²(x)) = e: what is inside of functions and roots has a simplest form, too. Without `new`, only roots change.
+fn inside(u: &Frac, conds: &[Cond], depth: u32, new: bool) -> Option<Frac> {
+    let w = Writer(conds);
+    let long = |u: &Frac| w.expanded(u).iter().map(cost).min();
+    let best = |u: &Frac| -> Option<Frac> {
+        if !new || depth > 3 || !has_waves(u) {
+            return Some(u.clone());
+        }
+        let first = inside(u, conds, depth + 1, new)?;
+        let d = deep(&first, conds)?;
+        let list = [pythagoras(&first, Func::Cos), pythagoras(&first, Func::Sin), multiples(&d), Some(first), Some(u.clone())];
+        list.into_iter().flatten().min_by_key(long)
+    };
+    let one = |k: K, e: Power| {
+        let x = kernel(k);
+        if e.d != 1 {
+            return Frac::power_of(k, e);
+        }
+        match &*x {
+            Kernel::Abs(s) => abs(&best(&Frac::sum(s.clone()))?, conds, false)?,
+            Kernel::Root(n, s) => root_of_waves(*n, &best(&Frac::sum(s.clone()))?, conds, true)?,
+            Kernel::Fn(f, v) if v.iter().any(has_waves) => Reader { conds: conds.to_vec(), nowhere: false }.apply(*f, &v.iter().map(best).collect::<Option<Vec<_>>>()?)?,
+            _ => return Frac::power_of(k, e),
+        }.pow(e.n.try_into().ok()?)
+    };
+    // e^(sin²) · e^(cos²) is kept as a product.
+    let sum = |s: &Sum| s.0.iter().try_fold(Frac::int(0), |a, (m, c)| {
+        let (mut up, mut t) = (Frac::int(0), Frac::rat(c.clone()));
+        for (k, e) in m {
+            match &*kernel(*k) {
+                Kernel::Exp(v) => up = up.add(&v.scale(&e.rat()))?,
+                _ => t = t.mul(&one(*k, *e)?)?,
+            }
+        }
+        a.add(&t.mul(&exp(&best(&up)?, conds)?)?)
+    });
+    // √a/a is what 1/√a is kept as.
+    let (mut d, mut roots) = (u.d.clone(), Frac::int(1));
+    for k in u.n.kernels() {
+        if let Kernel::Root(n, s) = &*kernel(k)
+            && let Some(rest) = d.div_exact(s)
+        {
+            let r = one(k, Power::ONE)?;
+            if r != Frac::of(Kernel::Root(*n, s.clone())) {
+                (d, roots) = (rest, roots.mul(&r.pow(*n as i32)?)?);
+            }
+        }
+    }
+    sum(&u.n)?.div(&sum(&d)?.mul(&roots)?)
+}
+/// With half of the angle: (1 − cos(x))/sin(x) = tan(x/2)
+fn halved(u: &Frac) -> Option<Frac> {
+    let mut angle: Option<Frac> = None;
+    let r = u.map(&mut |k, e| {
+        let x = kernel(k);
+        let Kernel::Fn(f @ (Func::Sin | Func::Cos), v) = &*x else { return Frac::power_of(k, e) };
+        if e.d != 1 || v[0].is_fixed() || angle.as_ref().is_some_and(|a| *a != v[0]) {
+            return None;
+        }
+        angle = Some(v[0].clone());
+        let y = v[0].scale(&Rat::frac(1, 2));
+        let (s, c) = (sine(&y, false)?, sine(&y, true)?);
+        if *f == Func::Sin { s.mul(&c)?.scale(&Rat::int(2)) } else { c.pow(2)?.sub(&s.pow(2)?)? }.pow(e.n.try_into().ok()?)
+    })?;
+    angle.map(|_| r)
 }
 /// |x + 1| = x + 1 where only numbers above −1 are allowed
 pub fn no_sizes(u: &Frac, conds: &[Cond]) -> Frac {

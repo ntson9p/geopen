@@ -145,6 +145,20 @@ pub fn deep(u: &Frac, conds: &[Cond]) -> Option<Frac> {
     // A logarithm can bring new angles out, but one more time is enough.
     Some(r)
 }
+/// Is a formula with waves a multiple of another one? 1 + cos(2x) = 2 cos²(x) is one of cos(x).
+pub fn divides_waves(a: &Sum, b: &Sum) -> bool {
+    let has = |s: &Sum| s.kernels().iter().any(|k| matches!(&*kernel(*k), Kernel::Fn(Func::Sin | Func::Cos, _)));
+    let is = || {
+        let (a, b) = (Frac::sum(a.clone()), Frac::sum(b.clone()));
+        let mut angles = Angles::default();
+        angles.collect(&a, 0);
+        angles.collect(&b, 0);
+        let (a, b) = (change(&a, &[], &angles, 0)?, change(&b, &[], &angles, 0)?);
+        let one = |f: Func| Some(pythagoras(&b, f)?.n.div_exact(&pythagoras(&a, f)?.n)?.0.len());
+        one(Func::Cos).or_else(|| one(Func::Sin)).or_else(|| Some(squares(&b, false)?.n.div_exact(&squares(&a, false).unwrap_or(a).n)?.0.len()))
+    };
+    has(a) && has(b) && super::attempt(20_000, is).is_some()
+}
 fn change(u: &Frac, conds: &[Cond], angles: &Angles, depth: u32) -> Option<Frac> {
     spend(20)?;
     if depth > 6 {
@@ -158,7 +172,7 @@ fn change(u: &Frac, conds: &[Cond], angles: &Angles, depth: u32) -> Option<Frac>
             Kernel::Abs(s) => whole(abs(&inner(&Frac::sum(s.clone()))?, conds, true)?),
             Kernel::Root(n, s) => {
                 let v = inner(&Frac::sum(s.clone()))?;
-                whole(split_root(*n, &v, conds)?)
+                whole(root_of_waves(*n, &v, conds, false)?)
             }
             Kernel::Fn(f, v) => {
                 let v: Vec<Frac> = v.iter().map(inner).collect::<Option<_>>()?;
@@ -180,6 +194,55 @@ fn change(u: &Frac, conds: &[Cond], angles: &Angles, depth: u32) -> Option<Frac>
             _ => Frac::power_of(k, e),
         }
     })
+}
+fn roots(u: &Frac) -> usize {
+    u.kernels().iter().filter(|k| matches!(&*kernel(**k), Kernel::Root(..))).count()
+}
+/// 1 − sin²(x) = cos²(x) is never negative.
+pub fn is_square_of_waves(u: &Frac) -> bool {
+    let has = u.kernels().iter().any(|k| matches!(&*kernel(*k), Kernel::Fn(Func::Sin | Func::Cos, _)));
+    has && super::attempt(20_000, || root_of_waves(2, u, &[], true)).is_some_and(|r| roots(&r) == 0)
+}
+/// √(1 − sin²(x)) = |cos(x)|, and √(1 + 2 sin(x) cos(x)) = |sin(x) + cos(x)|: with sin² + cos² = 1, there is a square below.
+/// With `half`, also √(1 + cos(x)) = √2·|cos(x/2)|.
+pub fn root_of_waves(n: u32, u: &Frac, conds: &[Cond], half: bool) -> Option<Frac> {
+    let plain = split_root(n, u, conds)?;
+    let is_wave = |k: &K| matches!(&*kernel(*k), Kernel::Fn(Func::Sin | Func::Cos | Func::Sinh | Func::Cosh, _));
+    if roots(&plain) == 0 || !u.kernels().iter().any(is_wave) {
+        return Some(plain);
+    }
+    let mut best = plain;
+    for w in [pythagoras(u, Func::Cos), pythagoras(u, Func::Sin), squares(u, false), if half { squares(u, true) } else { None }].into_iter().flatten() {
+        if let Some(r) = split_root(n, &w, conds).filter(|r| roots(r) < roots(&best)) {
+            best = r;
+        }
+    }
+    Some(best)
+}
+/// All terms with two waves: 1 as sin² + cos², and with `half`, sin(x) as 2 sin(x/2) cos(x/2)
+fn squares(u: &Frac, half: bool) -> Option<Frac> {
+    let is_wave = |k: K| matches!(&*kernel(k), Kernel::Fn(Func::Sin | Func::Cos, _));
+    let mut angles = u.kernels().into_iter().filter_map(|k| if let Kernel::Fn(Func::Sin | Func::Cos, v) = &*kernel(k) { Some(v[0].clone()) } else { None });
+    let x = angles.next()?;
+    if angles.any(|a| a != x) {
+        return None;
+    }
+    let y = if half { x.scale(&Rat::frac(1, 2)) } else { x };
+    let wave = |f: Func| Frac::of(Kernel::Fn(f, vec![y.clone()]));
+    let (sin, cos) = (wave(Func::Sin), wave(Func::Cos));
+    let (s2, c2) = (sin.pow(2)?, cos.pow(2)?);
+    let s = u.n.0.iter().try_fold(Frac::int(0), |a, (m, c)| {
+        let (w, rest): (Mono, Mono) = m.iter().partition(|p| is_wave(p.0));
+        let n: i64 = w.iter().map(|p| if p.1.d == 1 { p.1.n } else { 9 }).sum();
+        let by = match (n, &w[..]) {
+            (0, _) => s2.add(&c2)?,
+            (1, [(k, _)]) if half => if matches!(&*kernel(*k), Kernel::Fn(Func::Sin, _)) { sin.mul(&cos)?.scale(&Rat::int(2)) } else { c2.sub(&s2)? },
+            (2, _) if !half => Frac::sum(Sum(vec![(w, Rat::ONE)])),
+            _ => return None,
+        };
+        a.add(&Frac::sum(Sum(vec![(rest, c.clone())])).mul(&by)?)
+    })?;
+    s.div(&Frac::sum(u.d.clone()))
 }
 /// A root as the product of the roots of all factors that cannot be negative
 fn split_root(n: u32, u: &Frac, conds: &[Cond]) -> Option<Frac> {

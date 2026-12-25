@@ -135,6 +135,29 @@ fn constructions() {
     assert!(bad.is_empty() && out.lines().count() == old.lines().count(), "{} lines are different:\n{}", bad.len(), bad.iter().take(20).cloned().collect::<Vec<_>>().join("\n"));
 }
 
+/// asinh(x) is not a·sinh(x), and nobody sees that it was read in this way.
+#[test]
+fn functions_of_other_programs() {
+    let first = |t: &str| {
+        let mut d = Doc::new();
+        d.define_with_sliders(t, None).map(|_| list(&d).pop().unwrap()).map_err(|e| format!("{} {}", e.key, e.detail))
+    };
+    for f in geopen_core::expr::FOREIGN {
+        for t in [format!("Simplify({f}(x))"), format!("Solve(y = {f}(x), x)"), format!("f(x) = {f}(x)")] {
+            assert_eq!(first(&t), Err(format!("command {f}")), "{t}");
+        }
+    }
+    let ends = |t: &str, end: &str| assert!(first(t).is_ok_and(|a| a.ends_with(end)), "{t}: {:?}", first(t));
+    ends("Simplify(arctg(x))", "arctan(x)");
+    ends("Simplify(ctg(x))", "cot(x)");
+    ends("Simplify(bsinh(x))", "b·sinh(x)");
+    ends("Simplify(xsinh(x))", "x·sinh(x)");
+    // What is shown can be typed again.
+    ends("Simplify(l d (x + 1))", "dl(x + 1)");
+    ends("Solve(d x = l^2 d + l d a, x)", "x = al + l², d ≠ 0");
+    ends("Expand(l d (x + a^2))", "a²dl + dlx");
+}
+
 #[test]
 fn it_is_said_why_there_is_no_answer() {
     let mut d = Doc::new();

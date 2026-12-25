@@ -427,6 +427,31 @@ fn peel(e: &Expr, c: Frac, x: &Expr, conds: Vec<Cond>, out: &mut Vec<Way>) -> Op
                         rd.positive(&c)?;
                         ln(&c)?
                     }
+                    Func::Asin | Func::Atan => {
+                        let half = pi().scale(&Rat::frac(1, 2));
+                        for u in [half.sub(&c)?, half.add(&c)?] {
+                            if *f == Func::Asin { rd.not_negative(&u)? } else { rd.positive(&u)? }
+                        }
+                        let s = sine(&c, false)?;
+                        if *f == Func::Asin { s } else { s.div(&sine(&c, true)?)? }
+                    }
+                    Func::Acos => {
+                        rd.not_negative(&c)?;
+                        rd.not_negative(&pi().sub(&c)?)?;
+                        sine(&c, true)?
+                    }
+                    Func::Sinh => ln(&c.add(&root(2, &c.pow(2)?.add(&Frac::int(1))?, &rd.conds)?)?)?,
+                    Func::Cosh => {
+                        rd.not_negative(&c.sub(&Frac::int(1))?)?;
+                        let r = root(2, &c.pow(2)?.sub(&Frac::int(1))?, &rd.conds)?;
+                        return Some(vec![(a.clone(), ln(&c.sub(&r)?)?), (a, ln(&c.add(&r)?)?)]);
+                    }
+                    Func::Tanh => {
+                        let (more, less) = (Frac::int(1).add(&c)?, Frac::int(1).sub(&c)?);
+                        rd.positive(&more)?;
+                        rd.positive(&less)?;
+                        ln(&more.div(&less)?)?.scale(&Rat::frac(1, 2))
+                    }
                     _ => return None,
                 };
                 vec![(a, by)]

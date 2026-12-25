@@ -179,6 +179,7 @@ Results are exact: `√2` and not 1.41. Here `f` is a function, and `a` and `b` 
 | Command | Result |
 |---|---|
 | `Simplify((x^2 - 1)/(x - 1))`, `Simplify(sqrt(8) + sqrt(2))`, `Simplify(f)` | The shortest way to write it: x + 1 for x ≠ 1, and 3√2 |
+| `Simplify(sin(x)^2 + cos(x)^2)`, `Simplify(sqrt(1 - sin(x)^2))`, `Simplify(sin(x)/(1 + cos(x)))` | Also with the rules for sines and cosines: 1, \|cos(x)\| and tan(x/2) |
 | `Expand((x + 1)^3)`, `Expand(f)` | Products and powers of sums multiplied out |
 | `Factor(x^2 - 5x + 6)`, `Factor(f)` | A product of factors: (x − 3)(x − 2) |
 | `Derivative(f)`, `Derivative(f, 2)`, `Derivative(a t^2, t)` | Derivative as a formula, the second one, the one for the letter t |
@@ -186,6 +187,7 @@ Results are exact: `√2` and not 1.41. Here `f` is a function, and `a` and `b` 
 | `Solve(x^2 = 2)`, `Solve(f(x) = 1)`, `Solve(x^2 - 2)` | Solutions of an equation. Without a sign, the formula has to be 0 |
 | `Solve(a x^2 = b, x)`, `Solve(x^2 = a)` | Solutions for one letter, with the conditions for the others |
 | `Solve(T = 2pi sqrt(L/g), g)` | A formula rearranged for another letter: g = 4π²·L/T² for T > 0 and L ≠ 0 |
+| `Solve(y = arctan(x), x)` | The inverse of a function: x = tan(y) for −π/2 < y < π/2 |
 | `Solve(a x > 6, x)` | An inequality with letters, case by case: {x > 6/a, a > 0; x < 6/a, a < 0} |
 | `Solve(x^2 > 4)`, `Solve(1 < x^2 < 9)`, `Solve(x^2 > 4 && x < 5)` | Solutions of inequalities, also of several at once |
 | `Solve({x + y = 3, x y = 2}, {x, y})`, `Solve(x + y = 3, x - y = 1)`, `Solve({a x + y = 1, x + b y = 2}, {x, y})` | Solutions of a system of equations |

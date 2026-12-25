@@ -686,6 +686,8 @@ fn stronger(mut conds: Vec<Cond>, others: &[Cond]) -> Vec<Cond> {
 }
 fn stronger_once(mut conds: Vec<Cond>, others: &[Cond]) -> Vec<Cond> {
     without_roots(&mut conds);
+    let all: Vec<Cond> = conds.iter().chain(others).cloned().collect();
+    conds = conds.into_iter().flat_map(|c| without_waves(&c, &all).unwrap_or_else(|| vec![c])).collect();
     let mut i = 0;
     while i < conds.len() {
         let c = conds.remove(i);
@@ -724,6 +726,30 @@ fn stronger_once(mut conds: Vec<Cond>, others: &[Cond]) -> Vec<Cond> {
     let above: Vec<Sum> = conds.iter().filter_map(|c| if let Cond::Pos(p) = c { Some(factors(p)?.1) } else { None }).flatten().map(|f| f.0).collect();
     conds.retain(|c| !matches!(c, Cond::NonZero(q) if above.iter().any(|f| alike(f, q))));
     conds
+}
+/// Between −π/2 and π/2, sin(u) has the sign of u, and cos(u) is not negative.
+fn without_waves(c: &Cond, conds: &[Cond]) -> Option<Vec<Cond>> {
+    let (Cond::NonZero(p) | Cond::NonNeg(p) | Cond::Pos(p)) = c else { return None };
+    let [(m, r)] = &p.0[..] else { return None };
+    let (&[(k, Power::ONE)], 1) = (&m[..], r.sign()) else { return None };
+    let k = kernel(k);
+    let Kernel::Fn(f @ (Func::Sin | Func::Cos), a) = &*k else { return None };
+    let (u, half) = (&a[0], pi().scale(&Rat::frac(1, 2)));
+    let side = |s: &Frac| Some(surely(&s.n.mul(&s.d)?, conds));
+    let (a, b) = (side(&half.sub(u)?)?, side(&half.add(u)?)?);
+    if !a.at_least_0() || !b.at_least_0() {
+        return None;
+    }
+    if *f == Func::Cos {
+        return (matches!(c, Cond::NonNeg(_)) || (a, b) == (Sign::Pos, Sign::Pos)).then(Vec::new);
+    }
+    let mut rd = Reader::default();
+    match c {
+        Cond::NonZero(_) => rd.nonzero(u)?,
+        Cond::NonNeg(_) => rd.not_negative(u)?,
+        _ => rd.positive(u)?,
+    }
+    Some(rd.conds)
 }
 /// Conditions for one letter as its range: −1 ≤ a ≤ 1 for a² ≤ 1. The others hold as well: without a > 0, nothing can
 /// be said about ln(a) ≠ 0.

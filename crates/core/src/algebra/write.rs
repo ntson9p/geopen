@@ -130,7 +130,7 @@ pub fn cost(e: &Expr) -> usize {
         Expr::Fn(Func::Sqrt | Func::Cbrt, v) if factor_comes_out(&v[0], if matches!(e, Expr::Fn(Func::Sqrt, _)) { 2 } else { 3 }) => 8 + inner(&v[0]),
         Expr::Fn(Func::Sqrt | Func::Cbrt | Func::Abs, v) => 1 + v.iter().map(inner).sum::<usize>(),
         // cos(π/12) has a value with roots.
-        Expr::Fn(Func::Sin | Func::Cos | Func::Tan, v) if !v[0].has_vars() && !has_letters(&v[0]) => 12 + cost(&v[0]),
+        Expr::Fn(Func::Sin | Func::Cos | Func::Tan, v) if !v[0].has_vars() && !has_letters(&v[0]) && has_pi(&v[0]) => 12 + cost(&v[0]),
         // cos(arctan(x)) = 1/√(x² + 1)
         Expr::Fn(Func::Sin | Func::Cos | Func::Tan, v) if matches!(&v[0], Expr::Fn(Func::Asin | Func::Acos | Func::Atan, _)) => 12 + cost(&v[0]),
         Expr::Fn(_, v) | Expr::Tuple(v) | Expr::Cmd(_, _, v) => 2 + v.iter().map(cost).sum::<usize>(),
@@ -139,6 +139,14 @@ pub fn cost(e: &Expr) -> usize {
     }
 }
 
+fn has_pi(e: &Expr) -> bool {
+    let mut found = false;
+    super::check::change(e, &mut |e| {
+        found |= matches!(e, Expr::Pi | Expr::Deg(_));
+        None
+    });
+    found
+}
 /// Is there an n-th power in this product?
 fn factor_comes_out(e: &Expr, n: i64) -> bool {
     match e {
