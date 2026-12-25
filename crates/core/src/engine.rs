@@ -1237,7 +1237,7 @@ impl Engine {
                     paint(&mut self.doc, &ids);
                     made.extend(ids);
                 }
-                Err(e) if e.key == "empty" => {
+                Err(e) if e.key == "empty" || e.key == "none" => {
                     // Nothing in common right now: no step to undo, but a word about it.
                     self.cancel();
                     self.notice = Some(e);
@@ -1738,8 +1738,9 @@ impl Engine {
             }
         };
         let (a, b, d) = (num(from)?, num(to)?, num(step)?);
-        if !(a <= b && d > 0.0) {
-            return err("syntax", format!("{from} … {to}, {step}"));
+        let (a, b) = (a.min(b), a.max(b));
+        if d <= 0.0 {
+            return err("syntax", step);
         }
         let n = ((b - a) / d * (1.0 + 1e-12)).floor();
         if n >= 1000.0 {
@@ -1807,7 +1808,7 @@ impl Engine {
             if n.kind == Kind::Function {
                 // A formula without sliders is shown once only.
                 let plain = n.deps().iter().all(|&d| self.doc.kind(d) == Kind::Function);
-                o.str("var", n.var()).bool("plain", plain);
+                o.str("var", n.var()).bool("plain", plain).str("formula", &self.doc.formula(n));
             }
             if AREAS.contains(&n.op) {
                 o.bool("area", true);

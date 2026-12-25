@@ -1,8 +1,8 @@
 //! Human-readable values.
 
-use crate::expr::{Expr, Func, Scope, show_num};
+use crate::expr::{Expr, Func, Id, Scope, show_num};
 use crate::math::*;
-use crate::ops::Op;
+use crate::ops::{Kind, Op};
 use crate::value::*;
 
 /// Rounds to `d` decimals without trailing zeros and without "-0".
@@ -129,6 +129,35 @@ pub fn formula(e: &Expr, s: &dyn Scope) -> String {
     write(e, s).0
 }
 
+/// The same with the names of the sliders: `ax² − 1`
+pub fn formula_with_names(e: &Expr, s: &dyn Scope) -> String {
+    write(e, &Named(s)).0
+}
+
+/// A scope in which every number stands for its name
+struct Named<'a>(&'a dyn Scope);
+
+impl Scope for Named<'_> {
+    fn lookup(&self, name: &str) -> Option<Id> {
+        self.0.lookup(name)
+    }
+    fn kind(&self, id: Id) -> Kind {
+        self.0.kind(id)
+    }
+    fn value(&self, _: Id) -> &Value {
+        &Value::Undef
+    }
+    fn name(&self, id: Id) -> &str {
+        self.0.name(id)
+    }
+    fn var(&self) -> &str {
+        self.0.var()
+    }
+    fn digits(&self) -> usize {
+        self.0.digits()
+    }
+}
+
 /// Slider values are rounded, unless they are short.
 pub fn short(v: f64, d: usize) -> String {
     let n = (d..=6).find(|&n| number(v, n).replace('−', "-").parse() == Ok(v)).unwrap_or(d);
@@ -184,7 +213,14 @@ fn write(e: &Expr, s: &dyn Scope) -> (String, u8) {
             let minus = i == 2 && l.starts_with('−') && !l.contains(' ');
             let l = if i < 3 && !minus { format!("({l})") } else { l };
             let r = if j < 3 { format!("({r})") } else { r };
-            let joined = l.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | '−')) && !digit(&r) || r.starts_with('(');
+            // `ax²`, but `a·sin(x)`
+            let short = matches!(last(a), Expr::Ref(i) if l.ends_with(s.name(*i)) && s.name(*i).chars().count() == 1)
+                && match &**b {
+                    Expr::Var(_) => true,
+                    Expr::Bin('^', x, _) => matches!(**x, Expr::Var(_)),
+                    _ => false,
+                };
+            let joined = l.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | '−')) && !digit(&r) || r.starts_with('(') || short;
             (format!("{l}{}{r}", if joined { "" } else { "·" }), if minus { 2 } else { 3 })
         }
         Expr::Bin('/', a, b) => (format!("{}/{}", at(a, 3), at(b, 5)), 3),
@@ -240,6 +276,11 @@ fn write(e: &Expr, s: &dyn Scope) -> (String, u8) {
         },
         Expr::Fn(f, v) => (format!("{}({})", word(*f), v.iter().map(|e| write(e, s).0).collect::<Vec<_>>().join(", ")), 6),
     }
+}
+
+/// The last factor of a product
+fn last(e: &Expr) -> &Expr {
+    if let Expr::Bin('*', _, b) | Expr::Neg(b) = e { last(b) } else { e }
 }
 
 fn word(f: Func) -> &'static str {

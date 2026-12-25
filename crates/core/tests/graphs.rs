@@ -395,7 +395,8 @@ fn a_table_of_values() {
     assert!(t.contains("[\"0\",\"0.5\",\"0\",\"−0.5\",\"0\"]"), "{t}");
     let t = f.0.table(&[f.id("f")], "0", "1", "0.1").unwrap();
     assert!(t.contains("\"0.3\",\"0.4\"") && t.contains("\"1\"]"), "{t}");
-    for (a, b, c) in [("1", "0", "1"), ("0", "1", "0"), ("0", "1", "-1"), ("0", "1", "0.0001"), ("0", "1", "x"), ("", "1", "1"), ("0", "1/0", "1")] {
+    assert_eq!(f.0.table(&ids, "1", "-1", "0.5"), f.0.table(&ids, "-1", "1", "0.5"));
+    for (a, b, c) in [("0", "1", "0"), ("0", "1", "-1"), ("0", "1", "0.0001"), ("0", "1", "x"), ("", "1", "1"), ("0", "1/0", "1")] {
         assert!(f.0.table(&ids, a, b, c).is_err(), "{a} {b} {c}");
     }
     assert_eq!((f.0.at(f.id("f"), 4.0), f.0.at(f.id("f"), 0.0), f.0.at(f.id("a"), 0.0)), (Some(0.25), None, None));
@@ -415,5 +416,27 @@ fn texts_tell_what_is_not_certain() {
     let w = f.id("w");
     if f.0.doc.in_doubt(w) && f.0.doc.value(w).is_defined() {
         assert!(f.0.values().contains("≈ ") && f.0.svg(0).contains("w ≈ "));
+    }
+}
+
+#[test]
+fn formulas_like_in_a_book() {
+    let f = Fig::new(&["a = 2", "b = -1", "c_1 = 3", "A = (1, 2)"]);
+    let mut f = f;
+    for (src, want) in [
+        ("a x^2 + b x + c_1", "ax² + bx + c_1"),
+        ("2a x - b", "2ax − b"),
+        ("-a x^3", "−ax³"),
+        ("a sin(b x)", "a·sin(bx)"),
+        ("c_1 x + 3x", "c_1·x + 3x"),
+        ("x(A) x / a", "x(A)·x/a"),
+        ("a^2 x e^(b x)", "a²·x·e^(bx)"),
+        ("a x b", "ax·b"),
+        ("(x - a)(x - b)", "(x − a)(x − b)"),
+    ] {
+        let ids = f.0.command(&format!("q(x) = {src}")).unwrap();
+        assert_eq!(f.0.doc.formula(f.0.doc.get(ids[0]).unwrap()), want);
+        assert!(f.0.objects().contains(&format!("\"formula\":\"{want}\"")));
+        f.0.undo();
     }
 }

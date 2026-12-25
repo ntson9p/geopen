@@ -713,7 +713,7 @@ impl Doc {
                             // A point that always lies on the curve has one tangent.
                             let k = if matches!(op, Op::Tangent | Op::TangentF) && self.lies_on(&args[0], &args[1]) { 1 } else { slots(op, &a, self.can_change(&args)) };
                             if k == 0 {
-                                return err("empty", src);
+                                return err(if crate::study::is_for(op) { "none" } else { "empty" }, src);
                             }
                             let defs = (1..=k)
                                 .map(|i| {
@@ -845,7 +845,8 @@ impl Doc {
                 Some(n) => sliders.push(self.add(Some(n), Def::free(Kind::Num, [1.0, 0.0, 0.0]))),
                 None => {
                     self.delete(&sliders);
-                    return Err(first.unwrap_or(e));
+                    // Of a formula that ends too early, the letters are not what is wrong.
+                    return Err(first.filter(|_| e.key != "syntax").unwrap_or(e));
                 }
             }
             first.get_or_insert(e);
@@ -1009,6 +1010,10 @@ impl Doc {
         true
     }
 
+    /// The formula of a function as it is written by hand, with the names of its sliders
+    pub fn formula(&self, n: &Node) -> String {
+        n.args.first().map_or(String::new(), |e| crate::show::formula_with_names(e, &Within(self, n.var())))
+    }
     /// Definition text that [`Doc::read`] understands.
     pub fn show_def(&self, n: &Node) -> String {
         match (n.op, n.kind) {

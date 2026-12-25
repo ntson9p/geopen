@@ -22,7 +22,7 @@ test("the fields of the menu keep their keys, and the menu follows the language"
   await digits.focus();
   await t.p.keyboard.press("ArrowUp");
   eq([await digits.inputValue(), await focus(t)], ["3", "input"]);
-  await t.el(".menu select").selectOption("vi");
+  await t.el(".menu .lang").selectOption("vi");
   eq([await item(t, "Tạo mới").count(), await item(t, "New").count(), await focus(t)], [1, 0, "select"]);
   await t.p.keyboard.press("Escape");
   eq([await t.el(".menu").count(), await focus(t)], [0, "button"]);

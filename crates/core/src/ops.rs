@@ -1014,7 +1014,9 @@ pub fn trouble(op: Op, a: &[Value]) -> Option<&'static str> {
     if a.iter().any(|v| !v.is_defined()) {
         return None;
     }
-    study::find(op, a).map_or(Some("graph"), |r| r.why)
+    // Nothing found is no answer if something could be missing.
+    let lost = |r: &study::Found| r.list.len() > MAX_SLOTS || r.list.is_empty() && !r.all;
+    study::find(op, a).map_or(Some("graph"), |r| r.why.or(lost(&r).then_some("many")))
 }
 
 /// Common points of two objects as [`Op::Intersect`] numbers them, and the range of x that has to

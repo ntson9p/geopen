@@ -293,7 +293,7 @@ test("menu: new, save, open, export, settings", async (t) => {
   await pick("Dark");
   eq(await t.g((g) => g.classList.contains("dark")), true);
   await t.el("[data-key=menu]").click();
-  await t.el(".pop select").selectOption("vi");
+  await t.el(".pop .lang").selectOption("vi");
   eq(await t.el("[data-key=undo]").getAttribute("aria-label"), "Hoàn tác");
 });
 
