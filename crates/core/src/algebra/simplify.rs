@@ -469,7 +469,8 @@ fn one_log(u: &Frac) -> Option<Frac> {
         r = r.mul(&b.pow(k as i32)?)?;
     }
     // ln(1/2) = −ln(2), but ln(2/3) stays
-    let (c, r) = if r.n.is_one() { (c.neg(), Frac::int(1).div(&r)?) } else { (c, r) };
+    let below = r.as_rat().map_or(r.n.is_one(), |r| r.n.is_one() && !r.d.is_one());
+    let (c, r) = if below { (c.neg(), Frac::int(1).div(&r)?) } else { (c, r) };
     if r.n.0.iter().any(|t| t.1.bits() > 60) {
         return None;
     }

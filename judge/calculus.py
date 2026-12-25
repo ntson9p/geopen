@@ -52,9 +52,9 @@ def judge(c):
     try:
         xs = sorted(a + (b - a) * (i + rnd.random()) / 800 for i in range(800))
         for d, (spots, all_, flat) in enumerate(c["spots"]):
-            for x, sure in spots:
+            for x, sure, lo, hi in spots:
                 if not sure: notes.append("unsure"); continue
-                near = min((abs(x - y) for y, _ in spots if y != x), default=1)
+                near = min((abs(x - y) for y, *_ in spots if y != x), default=1)
                 # Places are known to about 1e-10. Of several that are closer together none can be told from the others: cos(ln(x))
                 if near < 1e-10: notes.append("close together"); continue
                 e = arb(max(min(1e-9 * (1e-3 * (b - a) + abs(x)), 1e-3 * near, 1e-3 * abs(x) or 1), 1e-15 * abs(x)))
@@ -79,6 +79,10 @@ def judge(c):
                     continue
                 y = t.raw(X)
                 if y is not None and y == 0: continue
+                # No calculation with 16 digits tells more about where ln(x^2 + 1) is 1e-11. But it has to be in there.
+                if hi - lo <= 1e-11:
+                    l, r = (arb(v) * (1 + s * arb(2) ** -50) for v, s in ((lo, -1 if lo > 0 else 1), (hi, 1 if hi > 0 else -1)))
+                    if (t.sign(l, 0) or 0) * (t.sign(r, 0) or 0) < 0 and continuous(t, (l + r) / 2, (r - l) / 2, arb(10) ** -60): continue
                 # sign(cos(x)) is 0 at pi/2, but that cannot be seen from a number nearby. sqrt(cos(x) - 1) has values only at
                 # 2 pi, 4 pi, ... No number is one of them.
                 if t.f(arb(x, 1e-13 * abs(x))) is UNKNOWN and (any(w in c["f"] for w in ("sign", "ceil", "floor", "round")) or l is None and r is None): continue
@@ -96,7 +100,7 @@ def judge(c):
                 continue
             if not all_: notes.append("incomplete"); continue
             s = [t.sign(arb(x), d) for x in xs]
-            known = [x for x, _ in spots]
+            known = [x for x, *_ in spots]
             def seek(l, r):
                 """The place between l and r where the sign changes"""
                 p = t.sign(l, d)

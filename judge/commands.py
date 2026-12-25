@@ -92,7 +92,7 @@ def within(x):
 ENV = dict(Q=Q, N=N, within=within, plus=plus, minus=minus, mul=mul, divide=divide, power=power, neg=neg, less=less, abs=absolute, sign=sign, floor=whole(False), ceil=whole(True), round=nearest,
     sqrt=lambda x: root(x, 2), cbrt=lambda x: root(x, 3), sin=at(0, 0, arb.sin), cos=at(0, 1, arb.cos), tan=at(0, 0, arb.tan), exp=at(0, 1, arb.exp), ln=at(1, 0, arb.log, lambda x: less(ZERO, x)),
     log=at(1, 0, lambda b: b.log() / arb(10).log(), lambda x: less(ZERO, x)), asin=at(0, 0, arb.asin, inside), acos=at(1, 0, arb.acos, inside), atan=at(0, 0, arb.atan),
-    sinh=at(0, 0, arb.sinh), cosh=at(0, 1, arb.cosh), tanh=at(0, 0, arb.tanh), pi=lambda: N(None, arb.pi()),
+    sinh=at(0, 0, arb.sinh), cosh=at(0, 1, arb.cosh), tanh=at(0, 0, arb.tanh), pi=lambda: N(None, arb.pi()), e=lambda: N(None, arb(1).exp()),
     min=lambda a, b: a if less(a, b, True) else b, max=lambda a, b: b if less(a, b, True) else a)
 
 class Rewrite(ast.NodeTransformer):
@@ -102,7 +102,7 @@ class Rewrite(ast.NodeTransformer):
         # Numbers like log(1000), that are fractions in the end
         if isinstance(n, (ast.Call, ast.BinOp)) and (q := rational(n)) is not None: return self.call("N", self.call("Q", ast.Constant(str(q))))
         return super().visit(n)
-    def visit_Name(self, n): return self.call("pi") if n.id == "pi" else n
+    def visit_Name(self, n): return self.call(n.id) if n.id in ("pi", "e") else n
     def visit_UnaryOp(self, n): return self.call("neg", self.visit(n.operand))
     def visit_BinOp(self, n):
         a, b = self.visit(n.left), self.visit(n.right)
@@ -230,10 +230,10 @@ class Judge:
             if doubt: return
             # Surely none: then there is a gap, or it grows beyond all bounds.
             # ln(x) grows slowly, its cube root even more: right beside a place, and still closer
-            near = [[self.f(a + k * h + s * Q(1, 10 ** e)) for e in (90, 9000)] for k in range(n + 1) for s in (-1, 1) if 0 <= k + s <= n]
+            near = [[self.f(a + k * h + s * Q(1, 10 ** e)) for e in (90, 900, 9000)] for k in range(n + 1) for s in (-1, 1) if 0 <= k + s <= n]
             x = [a + (b - a) * Q(2 * i + 1, 1600) for i in range(800)]
             y = [self.f(p) for p in x]
-            if any(v in (None, UNKNOWN) for v in y + sum(near, [])) or any(abs(q) > 1.5 * abs(p) + .1 for p, q in near): return
+            if any(v in (None, UNKNOWN) for v in y + sum(near, [])) or any(abs(r) > 1.5 * abs(p) + .1 or abs(q - p) > 1e-30 and abs(r - q) > 1.5 * abs(q - p) for p, q, r in near): return
             # A narrow pole hardly shows from afar: closer and closer where the graph bends most
             bend = lambda y: sorted(range(1, len(y) - 1), key=lambda i: -float(abs(y[i - 1] - 2 * y[i] + y[i + 1])))
             # x^12 bends more than the pole of tan(x) beside it, but not more than around it.
@@ -392,6 +392,8 @@ class Judge:
                     if None in v or UNKNOWN in v or any(w.rad() > abs(w.mid()) / 10 for w in v if not w == 0): continue
                     a, b, c = (abs(w) for w in v)
                     if a < b < c and c - b > (b - a) * 1.1: return True
+                    # Next to 3^16, ln(x + 4) is small, but it goes on and on.
+                    if abs(v[1] - v[0]) > 1e-3 and (v[2] - v[1]) / (v[1] - v[0]) > 1.3: return True
                     # Closer to it, everything can be steep.
                     break
                 # The ninth root of ln(x) grows by the same factor each time.

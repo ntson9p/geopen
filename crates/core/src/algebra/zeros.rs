@@ -875,7 +875,29 @@ impl Table {
         }
         let z = if moving(s, self.v).is_empty() { vec![] } else { zeros(s, self.v)? };
         self.atoms.push((s.clone(), z));
-        Some(())
+        moving(s, self.v).into_iter().try_for_each(|k| self.inside(k))
+    }
+    /// Places where something inside begins or ends: ln(tan(x)) is not only of one sign on both sides of π/4, it has no value
+    /// at all between π/2 and π.
+    fn inside(&mut self, k: K) -> Option<()> {
+        let mut all: Vec<Sum> = vec![];
+        let mut inner: Vec<Frac> = vec![];
+        match &*kernel(k) {
+            Kernel::Root(n, s) if n % 2 == 0 => all.push(s.clone()),
+            Kernel::Root(_, s) | Kernel::Abs(s) => inner.push(Frac::sum(s.clone())),
+            Kernel::Exp(u) => inner.push(u.clone()),
+            Kernel::Fn(Func::Ln | Func::Log | Func::LogB, a) => all.extend(a.iter().flat_map(|u| [u.n.clone(), u.d.clone()])),
+            Kernel::Fn(Func::Asin | Func::Acos, a) => all.extend([a[0].d.sub(&a[0].n), a[0].d.add(&a[0].n)]),
+            Kernel::Fn(Func::Tan, a) => all.push(Sum::kernel(number_of(Kernel::Fn(Func::Cos, a.clone())))),
+            Kernel::Fn(_, a) => inner.extend(a.iter().cloned()),
+            _ => {}
+        }
+        for u in inner {
+            all.push(u.d.clone());
+            moving(&u.n, self.v).into_iter().try_for_each(|k| self.inside(k))?;
+        }
+        let v = self.v;
+        all.iter().filter(|s| !moving(s, v).is_empty()).try_for_each(|s| self.atom(s))
     }
     /// The sign at a place. `Err(true)` if there is no value
     fn sign(&self, s: &Sum, p: &Frac) -> Result<i32, bool> {
@@ -920,8 +942,7 @@ pub fn continuous(k: K, v: K) -> bool {
     }
 }
 
-/// Where do all conditions hold, and the formula has this sign? Every root, logarithm and denominator in the formula
-/// must have its condition in the list.
+/// Where do all conditions hold, and the formula has this sign?
 pub fn region(v: K, conds: &[Cond], test: Option<(&Frac, Test)>) -> Option<Set> {
     region_in(v, conds, test, None)
 }

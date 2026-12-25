@@ -163,7 +163,10 @@ def solutions(c, t, k, op, right, lo, hi, xs):
             w = arb.pi() * round(float(z) * 24 / math.pi) / 24
             if abs(z - w) < 1e-30 and g(w) is None: continue
             if g(z + arb(0, 1e-60)) in (None, UNKNOWN): continue
-            if inside(z) and op in "≡≤≥" and said(t, k, z) is False: return "lost", "solution", float(z)
+            # An end that is shown as 1.020205491951 is right to half a unit of its last digit.
+            digits = [len(d) for d in re.findall(r"\.(\d+)", json.dumps(t))]
+            about = [z] + [z + s * arb(10) ** -min(digits) for s in (-1, 1) if digits]
+            if inside(z) and op in "≡≤≥" and all(said(t, k, w) is False for w in about): return "lost", "solution", float(z)
     return None
 
 def judge(case):

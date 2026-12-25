@@ -97,6 +97,8 @@ ENV = dict(arb=arb, times=times, inverse=inverse, over=over, same=same, within=w
     min=lambda a, b: pick(a, b, lambda: less(a, b, True)), max=lambda a, b: pick(b, a, lambda: less(a, b, True)))
 
 class Rewrite(ast.NodeTransformer):
+    # With as many digits as everything else has at that moment
+    def visit_Name(self, n): return ast.parse({"pi": "arb.pi()", "e": "arb(1).exp()"}[n.id], mode="eval").body if n.id in ("pi", "e") else n
     def visit_Constant(self, n): return ast.parse(f"arb('{n.value}')" if isinstance(n.value, float) else f"arb({n.value})", mode="eval").body
     def visit_BinOp(self, n):
         # The same twice: a ball minus itself would be a ball around 0.

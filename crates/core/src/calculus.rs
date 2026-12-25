@@ -1845,6 +1845,8 @@ mod tests {
             ("(x^2 - 4)/(x - 2)", ""),
             ("sin(x)/x", "0,0"),
             ("x + 1/x", "x=0 1,0"),
+            // Close to 0, x has far more digits than x − 4.
+            ("1/(pi^(x - 4) - 0.01)", "x=-0.022931735176121938 0,-100 0,0"),
         ] {
             if show(f) != want {
                 wrong += &format!("{f}: {}, not {want}\n", show(f));
@@ -1858,6 +1860,10 @@ mod tests {
             assert_eq!(r.is_some(), want, "{f}: {r:?}");
         }
         assert!(bound(&tape("ln(x) - 5"), 0).is_some_and(|r| r > 149.0));
+        // It grows beyond all bounds, but at first it is below 0.
+        for (f, zero) in [("6^(x - 5) - 1/3", 4.3868), ("10^(x - 9) - 1/2", 8.6989), ("e^(2x - 10) - 1/3", 4.4506), ("e^(0.5x - 30) - 0.01", 50.789)] {
+            assert!(bound(&tape(f), 0).is_some_and(|r| r > zero), "{f}");
+        }
     }
 
     fn ends(a: f64, b: f64, n: usize) -> Vec<Point> {

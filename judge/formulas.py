@@ -1,4 +1,4 @@
-"""Random formulas and views: formulas.py seed count [mix|any|steps|logs|school|algebra] > cases"""
+"""Random formulas and views: formulas.py seed count [mix|any|steps|logs|school|algebra|far] > cases"""
 import random, sys
 r = random.Random(int(sys.argv[1]))
 kind = sys.argv[3] if len(sys.argv) > 3 else "mix"
@@ -72,10 +72,21 @@ def algebra():
     return pick([f"({w()})/({w()})", f"({w()})/({w()})", f"({w()})*({w()})/({w()})", f"({w()})/({w()})+({w()})/({w()})", f"ln(({w()})/({w()}))", f"sqrt({w()})", f"sqrt({pick('123')}{s()}{pick('123')}*({w()}))",
         f"{root()}*{root()}/{root()}", f"{root()}*{root()}/{v}", f"{sum()}/{sum()}", f"{sum()}/{root()}", f"({root()}/{root()})^(1/{pick('234')})", f"{sum()}*{root()}"])
 
+# Zeros far from 0: one part wins against all others in the end, but not yet close to 0
+def far():
+    s = lambda: pick(["+", "-", "-"])
+    n = lambda: pick(["1", "2", "4", "5", "9", "12", "30"])
+    q = lambda: pick(["1/3", "1/2", "3", "7", "20", "0.01", "100"])
+    base = lambda: pick(["2", "3", "6", "10", "e", "0.5", "(1/3)", "pi", "(sqrt(2)+1)", "x"])
+    power = lambda: f"{base()}^({pick(['', '', '2*', '3*', '-', '0.5*'])}x{s()}{n()})"
+    slow = lambda: pick([f"ln(x{s()}{n()})", f"sqrt(x{s()}{n()})", f"log(x)", f"ln(x^2+{n()})", f"cbrt(x{s()}{n()})", f"atan(x{s()}{n()})", f"(x{s()}{n()})", f"x*ln(x)"])
+    a = pick([power, power, slow])()
+    return pick([f"{a}{s()}{q()}", f"{a}{s()}{q()}", f"{a}{s()}{power()}", f"{a}{s()}{slow()}", f"{slow()}*{a}{s()}{q()}", f"{a}/{slow()}{s()}{q()}", f"abs({a}{s()}{q()})", f"ln({a}){s()}{q()}", f"1/({a}{s()}{q()})"])
+
 n = 0
 while n < int(sys.argv[2]):
-    way = kind if kind != "mix" else pick(["any"] * 6 + ["steps", "logs", "school", "school", "algebra", "algebra"])
-    f = {"any": lambda: e(pick([2, 3, 3, 4])), "steps": steps, "logs": logs, "school": school, "algebra": algebra}[way]()
+    way = kind if kind != "mix" else pick(["any"] * 6 + ["steps", "logs", "school", "school", "algebra", "algebra", "far"])
+    f = {"any": lambda: e(pick([2, 3, 3, 4])), "steps": steps, "logs": logs, "school": school, "algebra": algebra, "far": far}[way]()
     if "x" not in f.replace("exp", "").replace("max", ""): continue
     c, w = pick([0, 0, 0, 1, -2, 0.3]), pick([10, 10, 10, 4, 1, 40, 0.01])
     d, h = pick([0, 0, 1]), pick([8, 8, 4, 2, 30])

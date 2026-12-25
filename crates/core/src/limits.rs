@@ -772,7 +772,8 @@ impl Walk {
             // Only the limit is known, and that everything is above 0.
             let all = I::new(0.0, f64::INFINITY);
             return match self.limit(v) {
-                Lim::Pole(1) => Ok(Near { least: I::at(v.least).exp().lo, ..Near::wild(all, Lim::Pole(1)) }),
+                // 6^(x − 5) can still be below 1 here, if nothing is known about how large x − 5 is.
+                Lim::Pole(1) => Ok(Near { least: if v.least > 0.0 { I::at(v.least).exp().lo } else { 0.0 }, ..Near::wild(all, Lim::Pole(1)) }),
                 Lim::Pole(_) => Ok(Near::wild(all, Lim::At(ZERO))),
                 Lim::At(x) => Ok(Near::wild(all, Lim::At(x.exp()))),
                 _ => Err(Fail::Unknown),

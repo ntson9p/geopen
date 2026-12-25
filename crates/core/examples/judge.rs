@@ -133,7 +133,7 @@ fn main() {
                 }
                 let v = calculus::integral(&fun.tape, n[0], n[1], (n[0], n[1])).ok();
                 let ms = time();
-                let list = |s: &calculus::Spots| s.list.iter().map(|s| format!("[{:?},{}]", s.x(), u8::from(s.sure))).collect::<Vec<_>>().join(",");
+                let list = |s: &calculus::Spots| s.list.iter().map(|s| format!("[{:?},{},{:?},{:?}]", s.x(), u8::from(s.sure), s.p.i.lo, s.p.i.hi)).collect::<Vec<_>>().join(",");
                 let spots: Vec<_> = spots.iter().map(|s| format!("[[{}],{},{}]", list(s), s.all, s.flat)).collect();
                 let v = v.map_or("null".into(), |v| format!("[{:?},{:?}]", v.lo, v.hi));
                 out.push(format!("{{\"f\":{:?},\"view\":{n:?},\"ms\":{ms:.3},\"each\":{each:?},\"spots\":[{}],\"integral\":{v}}}", f.trim(), spots.join(",")));

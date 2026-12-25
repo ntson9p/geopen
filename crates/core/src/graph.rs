@@ -227,7 +227,10 @@ pub fn tears(t: &Tape, a: f64, b: f64, px: f64) -> Tears {
                 // Rounding makes 1 / cos(sinh(e^x)) unclear in many numbers around a single pole. But where there
                 // is more room than that, there can be two places, like 0 and 10^-7 in sign(log(x) + 7).
                 let tight = hull.width() <= 64.0 * f64::EPSILON * hull.mig();
-                let one = tight.then(|| Special::new(t, Point { i: hull, q: Q::NONE }, px));
+                let one = Special::new(t, Point { i: hull, q: Q::NONE }, px);
+                // If both sides of a place in there are proven for a longer way than that, there is no other one. The pole of
+                // 1/(π^(x − 4) − 0.01) is close to 0, where x has far more digits than x − 4.
+                let one = (tight || one.sides.iter().all(|s| s.whole && s.reach > hull.width())).then_some(one);
                 r.list.truncate(old);
                 if !tight && wild(t, hull) {
                     r.crowds.push(hull);

@@ -181,6 +181,82 @@ mod tests {
         first..first + env("SEEDS").unwrap_or(n)
     }
 
+    /// Everything the engine says about a side of a place is compared with proven values there: the sign, all values,
+    /// above or below the limit, and that there is no value. It uses these claims to say that nothing was missed.
+    #[test]
+    fn random_sides() {
+        use crate::formula::Tape;
+        use crate::function::Fun;
+        use crate::interval::I;
+        use crate::limits::{Lim, Place, Point, Side, look_in};
+        use crate::rational::Q;
+        let d = Doc::new();
+        let (mut bad, mut all, mut points) = (vec![], 0, 0);
+        for i in seeds(400) {
+            let mut c = check::Chance(i.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+            let depth = 1 + c.next(3) as u32;
+            let mut e = formula(&mut c, depth, false);
+            if i % 2 == 0 {
+                // Like 6^(x − 5) − 1/3: far out, one part wins against all others, but not yet close to 0
+                let bx = Box::new;
+                let base = [Expr::Num(2.0 + c.next(9) as f64), Expr::E, Expr::Var(0)][c.next(3) as usize].clone();
+                let k = Expr::Bin('-', bx(Expr::Bin('*', bx(Expr::Num(c.next(7) as f64 - 3.0)), bx(Expr::Var(0)))), bx(Expr::Num(c.next(10) as f64)));
+                e = Expr::Bin(['-', '+', '*', '/'][c.next(4) as usize], bx(Expr::Bin('^', bx(base), bx(k))), bx(e));
+            }
+            let f = Fun::new(&e, &check::Nobody);
+            let t: &Tape = &f.tape;
+            let mut look = |at: Place, size: f64, tol: f64, to: &dyn Fn(f64) -> I| {
+                let s: Side = look_in(t, at, size, tol);
+                all += 1;
+                if !s.sure || !(s.reach > 0.0 && s.reach.is_finite()) {
+                    return;
+                }
+                for j in 0..24 {
+                    // Close to the end of what is proven, and then closer and closer to the place
+                    let step: f64 = if matches!(at, Place::Far(_)) { 1.7 } else { 0.6 };
+                    let p = to(s.reach * step.powi(j) * if j == 0 { 1.0 } else { 0.9 + 0.05 * c.next(5) as f64 });
+                    let j = t.jet(p, 1);
+                    points += 1;
+                    let mut wrong = |why: &str| bad.push(format!("{i} {}: {why} at {}, {:?}, {at:?}, {s:?}", crate::show::formula(&e, &d), p.mid(), j.c[0]));
+                    if j.is_none() {
+                        if s.sign != 0 || s.whole {
+                            wrong("no value");
+                            return;
+                        }
+                        continue;
+                    }
+                    if !j.def {
+                        continue;
+                    }
+                    let v = j.c[0];
+                    if s.lim == Lim::Undefined {
+                        wrong("a value");
+                    } else if s.sign != 0 && (v.sign() == -s.sign || v.lo == 0.0 && v.hi == 0.0) {
+                        wrong("sign");
+                    } else if s.whole && v.and(s.all).is_empty() {
+                        wrong("not in the range");
+                    } else if let Lim::At(l) = s.lim && s.whole && (s.rise != 0 && v.sub(l).sign() == -s.rise || s.flat && v.and(l).is_empty()) {
+                        wrong("the other side of the limit");
+                    } else {
+                        continue;
+                    }
+                    return;
+                }
+            };
+            for k in 0..4 {
+                for tol in [f64::INFINITY, 1e-3] {
+                    for dir in [-1, 1] {
+                        let size = 0.5 * 0.0625f64.powi(k);
+                        look(Place::Far(dir), size, tol, &|r| I::at(r * f64::from(dir)));
+                        let q = Q::int(i128::from(k) - 1);
+                        look(Place::Beside(Point::frac(q), dir), size, tol, &|r| q.interval().add(I::at(r * f64::from(dir))));
+                    }
+                }
+            }
+        }
+        println!("{all} sides, {points} points");
+        assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+    }
     #[test]
     fn random_formulas() {
         use check::{Verdict, compare};
