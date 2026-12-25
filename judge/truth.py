@@ -41,6 +41,13 @@ def rational(node):
 def power(b, e):
     """With an exponent that is not a whole number, or not a fixed one: only for b > 0, and 0^e = 0 for e > 0"""
     return (e * b.log()).exp() if less(arb(0), b) else arb(0) if b == 0 and less(arb(0), e) else NAN
+def times(a, n):
+    """a^n. The power of Arb is no number for a tiny ball around 0."""
+    r = arb(1)
+    while n:
+        if n & 1: r *= a
+        a, n = a * a, n >> 1
+    return r
 HUGE = False
 def over(a, b):
     global HUGE
@@ -50,7 +57,7 @@ def inverse(v): return NAN if v == 0 else over(arb(1), v)
 def same(v): return v / v if v == 0 or not v.is_finite() else arb(1)
 def positive(v, f, eq=False):
     return f(v) if less(arb(0), v, eq) else NAN
-ENV = dict(arb=arb, inverse=inverse, over=over, same=same, NAN=NAN, less=less, power=power, root=root, sign=sign,
+ENV = dict(arb=arb, times=times, inverse=inverse, over=over, same=same, NAN=NAN, less=less, power=power, root=root, sign=sign,
     sin=arb.sin, cos=arb.cos, tan=arb.tan, exp=arb.exp, sinh=arb.sinh, cosh=arb.cosh, tanh=arb.tanh, atan=arb.atan, abs=abs,
     ln=lambda v: positive(v, arb.log), log=lambda v: positive(v, lambda v: v.log() / arb(10).log()), sqrt=lambda v: positive(v, arb.sqrt, True),
     asin=lambda v: v.asin() if less(abs(v), arb(1), True) else NAN, acos=lambda v: v.acos() if less(abs(v), arb(1), True) else NAN,
@@ -68,7 +75,7 @@ class Rewrite(ast.NodeTransformer):
         if isinstance(n.op, ast.Pow):
             q, a = rational(n.right), self.visit(n.left)
             if q is not None and q.denominator == 1:
-                p = ast.BinOp(a, ast.Pow(), ast.Constant(abs(int(q))))
+                p = ast.Call(ast.Name("times", ast.Load()), [a, ast.Constant(abs(int(q)))], [])
                 return p if q >= 0 else ast.Call(ast.Name("inverse", ast.Load()), [p], [])
             if q == Fraction(1, 2): return ast.Call(ast.Name("sqrt", ast.Load()), [a], [])
             return ast.Call(ast.Name("power", ast.Load()), [a, self.visit(n.right)], [])

@@ -45,12 +45,12 @@ def near_graph(g, c, sx, sy, px, py):
                 last = y
     G = lambda q: value(g(arb(X0) + q / arb(sx)))
     for N in (6, 80, 900):
-        prev, most = None, (0, 0, 0)
+        prev, most, last = None, (0, 0, 0), None
         for i in range(N + 1):
             qx = px + 2.0 * LIMIT * (i / N - 0.5)
             y = G(arb(qx))
             if (y is None) != (prev is None) and i and edge(G, c, sx, sy, py, *map(arb, (qx, prev[0]) if y is None else (qx - 2 * LIMIT / N, qx))): return True
-            if y is None: prev = None; continue
+            if y is None: prev = last = None; continue
             qy = (Y1 - y) * sy
             if abs(qy - py) <= LIMIT: return True
             # The graph passes between two neighbours, unless it jumps there
@@ -63,9 +63,22 @@ def near_graph(g, c, sx, sy, px, py):
                     if abs(my - py) <= LIMIT: return True
                     if (my - py) * (prev[1] - py) < 0: hi = mx
                     else: lo = mx
+            # A tip between two neighbours, like that of |ln(x) + 9|
+            if last is not None and abs(prev[1] - py) < min(abs(last[1] - py), abs(qy - py)) and tip(G, sy, Y1, py, last[0], qx): return True
             if prev is not None: most = max(most, (abs(qy - prev[1]), prev[0], qx))
-            prev = (qx, qy)
+            last, prev = prev, (qx, qy)
     return most[0] > 4 * LIMIT and steep(G, sy, Y1, py, *map(arb, most[1:]))
+
+def tip(G, sy, Y1, py, lo, hi):
+    """Does the graph come close to the height py between two places, where it comes closer and goes away again?"""
+    far = lambda x: 1e300 if (y := G(arb(x))) is None else abs((Y1 - y) * sy - py)
+    for _ in range(60):
+        p, q = lo + (hi - lo) / 3, hi - (hi - lo) / 3
+        a, b = far(p), far(q)
+        if min(a, b) <= LIMIT: return True
+        if a < b: hi = q
+        else: lo = p
+    return False
 
 def steep(G, sy, Y1, py, lo, hi):
     """Beside a pole at a place like 2 pi, the graph climbs between two neighbours: does it pass the height py there?"""

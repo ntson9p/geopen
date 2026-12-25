@@ -59,11 +59,10 @@ def judge(c):
                     continue
                 y = t.raw(X)
                 if y is not None and y == 0: continue
-                # sign(cos(x)) is 0 at pi/2, but that cannot be seen from a number nearby.
-                if "sign" in c["f"] and l is not None and r is not None and l * r < 0: continue
+                # sign(cos(x)) is 0 at pi/2, but that cannot be seen from a number nearby. sqrt(cos(x) - 1) has values only at
+                # 2 pi, 4 pi, ... No number is one of them.
+                if t.f(arb(x, 1e-15 * abs(x))) is UNKNOWN and ("sign" in c["f"] or l is None and r is None): continue
                 # At an end of the domain perhaps only one side has values.
-                # sqrt(cos(x) - 1) has values only at 2 pi, 4 pi, ... No number is one of them.
-                if t.f(arb(x, 1e-15 * abs(x))) is UNKNOWN and l is None and r is None: continue
                 near = [v for v in (t.raw(X + s * min(abs(X) * arb(2) ** -49, e / 1000)) for s in (-1, 0, 1)) if v is not None]
                 far = [v for v in (t.raw(X - e), t.raw(X + e)) if v is not None]
                 if not near or not any(v == 0 for v in near) and (not far or min(abs(float(v)) for v in near) > .5 * max(abs(float(v)) for v in far)): bad.append(("wrong", NAME[d], x, near and float(near[0]), far and float(far[0])))
@@ -87,7 +86,9 @@ def judge(c):
             def missing(z):
                 """1/tan(x) is no zero where tan(x) has no value, and a missing point is no extremum."""
                 truth.HUGE = False
-                return t.raw(z) is None or truth.HUGE or t.raw(arb(str(round(float(z), 9)))) is None
+                if (y := t.raw(z)) is None or truth.HUGE or (r := t.raw(arb(str(round(float(z), 9))))) is None: return True
+                # Or one that lies somewhere else, like 0 for sign(x^2) + x^4
+                return abs(float(z) - round(float(z), 9)) < 1e-15 and abs(float(y - r)) > 1e-6
             for i in range(len(xs) - 1):
                 if s[i] is None or s[i + 1] is None or s[i] * s[i + 1] >= 0: continue
                 z = seek(arb(xs[i]), arb(xs[i + 1]))

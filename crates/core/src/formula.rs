@@ -782,7 +782,12 @@ impl Tape {
             let v = if step { Q::exact(j.c[0].lo) } else { v };
             st.push(v);
             js.push(if v.known() { Jet::num(v.interval(), 1) } else { j });
-            is.push(if v.known() { if v.is_zero() { 1 } else { 2 } } else { some });
+            is.push(match v.known() {
+                true => if v.is_zero() { 1 } else { 2 },
+                // Limits can tell it as well: arccos 0 is π/2.
+                false if j.def && !j.c[0].has(0.0) => 2,
+                false => some.max(u8::from(j.def)),
+            });
         }
         (st.pop().unwrap_or(Q::NONE), torn)
     }

@@ -208,6 +208,22 @@ impl Code<'_> {
     fn one(&mut self, a: &Expr, op: Op) {
         let from = self.ops.len();
         self.num(a);
+        // √(u²) = |u|, ∛(u³) = u: without rounding, and with exact corners
+        if let (Op::Root(m), Some(Op::Pow(n))) = (&op, self.ops.last())
+            && n % m == 0
+            && *n > 0
+            && self.ops.len() > from + 1
+        {
+            let k = n / m;
+            self.ops.pop();
+            if m % 2 == 0 && k % 2 == 1 {
+                self.step(from, Op::Abs);
+            }
+            if k > 1 {
+                self.step(from, Op::Pow(k));
+            }
+            return;
+        }
         self.step(from, op);
     }
     /// The number that stands alone since `from`

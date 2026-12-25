@@ -1303,6 +1303,8 @@ mod tests {
             ("abs(x^2 - 2)", vec![-SQRT_2, 0.0, SQRT_2]),
             ("asin(cos(x))", vec![-PI, 0.0, PI]),
             ("2 acos(cos(4 - x))/3 + 1", vec![4.0 - 2.0 * PI, 4.0 - PI, 4.0]),
+            ("sqrt((x - 1/3)^2) + x/2", vec![1.0 / 3.0]),
+            ("cbrt((x^2 - 2)^3)", vec![0.0]),
             ("sqrt(sin(x)^2)", vec![-1.5 * PI, -PI, -PI / 2.0, 0.0, PI / 2.0, PI, 1.5 * PI]),
             ("sqrt(x^2 - 4x + 5)", vec![2.0]),
             ("1/(x^2 - 4x)", vec![2.0]),
