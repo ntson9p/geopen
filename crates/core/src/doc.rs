@@ -280,6 +280,7 @@ impl Doc {
         }
     }
     fn set(&mut self, i: usize) {
+        crate::function::set_digits(self.digits);
         let (v, doubt) = with_doubt(|| self.compute(i));
         self.vals[i] = v;
         self.doubts[i] = doubt || self.nodes[i].deps.iter().any(|&d| self.index(d).is_some_and(|i| self.doubts[i]));
@@ -380,6 +381,7 @@ impl Doc {
 
     fn text(&self, n: &Node) -> String {
         let mut s = String::new();
+        crate::function::set_digits(self.digits);
         for (i, l) in n.lits.iter().enumerate() {
             s.push_str(l);
             if let Some(e) = n.args.get(i) {

@@ -5,6 +5,8 @@
 //! is searched with intervals: a part of the axis is only left out if the function is surely not 0
 //! there, and a zero only counts if the function surely changes its sign and is rising or falling.
 
+use std::cmp::Ordering;
+
 use crate::formula::{Jet, Op, Tape};
 use crate::graph::{Special, Tears, tears};
 use crate::interval::*;
@@ -27,6 +29,10 @@ pub struct Spots {
     pub all: bool,
     /// The function is 0 on whole parts of the axis.
     pub flat: bool,
+    /// Those parts
+    pub flats: Vec<I>,
+    /// There are more than could be looked at.
+    pub crowd: bool,
 }
 
 impl Spot {
@@ -56,6 +62,7 @@ pub fn spots(t: &Tape, d: usize, a: f64, b: f64) -> Spots {
         }
         if c.is_empty() {
             r.flat = d == 0;
+            r.flats.push(I::new(a, b));
             return r;
         }
         if let Some(parts) = squarefree(&c) {
@@ -78,9 +85,9 @@ pub fn spots(t: &Tape, d: usize, a: f64, b: f64) -> Spots {
             s.list = s.list.iter().filter_map(|s| others.iter().try_fold(*s, |s, (o, zero)| there(t, o, *zero, s))).collect();
             if s.flat && !others.is_empty() {
                 // Is it still 0 there with the other parts?
-                let j = (0..512).map(|i| t.jet(I::at(a + (b - a) * (f64::from(i) + 0.137) / 512.0), 1)).filter(|j| !j.is_none());
-                let (some, zero) = j.fold((false, false), |s, j| (true, s.1 || j.def && j.c[0].has(0.0) && j.c[0].mag() < 1e-6));
-                (s.flat, s.all) = (zero, s.all && (zero || !some));
+                let (flats, sure) = both_there(&s.flats, &others);
+                (s.flat, s.all) = (!flats.is_empty(), s.all && sure);
+                s.flats = flats;
             }
             r.join(s);
         }
@@ -97,6 +104,34 @@ pub fn spots(t: &Tape, d: usize, a: f64, b: f64) -> Spots {
     r = h.out;
     r.tidy(t, d);
     r
+}
+
+/// The parts of the axis where the other formulas have values, too (other than 0, if asked for), as
+/// far as a quick look shows. And is that all?
+fn both_there(flats: &[I], others: &[(Tape, bool)]) -> (Vec<I>, bool) {
+    let (mut out, mut sure, mut left) = (vec![], true, 2000);
+    let mut todo: std::collections::VecDeque<I> = flats.iter().copied().collect();
+    while let Some(x) = todo.pop_front() {
+        let j: Vec<(Jet, bool)> = others.iter().map(|(o, nonzero)| (o.jet(x, 1), *nonzero)).collect();
+        if j.iter().any(|(j, nonzero)| j.is_none() || *nonzero && j.def && j.c[0] == ZERO) {
+            continue;
+        }
+        if j.iter().all(|(j, nonzero)| j.def && !(*nonzero && j.c[0].has(0.0))) {
+            out.push(x);
+            // One is enough to know it. The rest can be coarser.
+            left = left.min(200);
+            continue;
+        }
+        let m = x.mid();
+        if left == 0 || m <= x.lo || m >= x.hi {
+            sure &= !out.is_empty();
+            continue;
+        }
+        left -= 1;
+        todo.push_back(I::new(x.lo, m));
+        todo.push_back(I::new(m, x.hi));
+    }
+    (out, sure)
 }
 
 /// arcsin u, √u, e^u, −u and u + 3 are highest or lowest where u is, |u| and u² also where u is 0.
@@ -167,6 +202,7 @@ pub fn bound(t: &Tape, d: usize) -> Option<f64> {
         // ln x − 5 needs a look from further away than x − 5.
         let s = (0..12).map(|k| look_in(g, Place::Far(dir), 0.5 * 0.0625f64.powi(k), f64::INFINITY)).find(|s| {
             let quiet = s.sign != 0 || s.lim == Lim::Undefined || d > 0 && s.flat && matches!(s.lim, Lim::At(v) if v == ZERO);
+            // Jumps do not matter: only where the graph is in one piece, there can be an extremum.
             s.sure && quiet && s.reach.is_finite() && s.reach > 0.0
         })?;
         r = r.max(s.reach);
@@ -179,6 +215,8 @@ impl Spots {
         self.list.extend(o.list);
         self.all &= o.all;
         self.flat |= o.flat;
+        self.flats.extend(o.flats);
+        self.crowd |= o.crowd;
     }
     /// Sorted, each place once, and as fractions where they are some
     fn tidy(&mut self, t: &Tape, d: usize) {
@@ -211,7 +249,7 @@ impl Spots {
 // ---- Polynomials ----
 
 /// The coefficients of a polynomial, from the constant on, if all are fractions
-fn polynomial(t: &Tape) -> Option<Vec<Q>> {
+pub fn polynomial(t: &Tape) -> Option<Vec<Q>> {
     fn run(t: &Tape, x: &[Q]) -> Option<Vec<Q>> {
         let mut st: Vec<Vec<Q>> = vec![];
         for op in &t.ops {
@@ -584,11 +622,13 @@ impl<'a> Hunt<'a> {
         let zero = |j: &Jet| usize::from(j.smooth) > self.d && j.der(self.d).has(0.0) && j.der(self.d).mag() < 1e-6;
         if v.len() > 2 && v.iter().all(zero) && v.iter().any(|j| j.der(self.d) != ZERO) {
             self.out.flat = self.d == 0;
+            self.out.flats.push(I::new(self.a, self.b));
             self.out.all = false;
             return;
         }
         let f = tears(self.t, self.a, self.b, (self.b - self.a) / 4096.0);
-        self.out.all &= f.crowds.is_empty() && !f.list.iter().any(|s| s.doubt);
+        self.out.crowd = !f.crowds.is_empty();
+        self.out.all &= !self.out.crowd && !f.list.iter().any(|s| s.doubt);
         self.holes = f.list.iter().map(|s| s.p.i).collect();
         let g = Tape::new(vec![Op::X, Op::Call(std::sync::Arc::new(self.t.clone()), self.d as u8)]);
         let t = self.t;
@@ -598,7 +638,7 @@ impl<'a> Hunt<'a> {
         let mut work = 0;
         for (i, s) in f.list.iter().enumerate() {
             if work > WORK / g.cost || self.out.list.len() > MANY {
-                self.out.all = false;
+                (self.out.all, self.out.crowd) = (false, true);
                 return;
             }
             // The function is surely not 0 beside many of these places.
@@ -608,11 +648,9 @@ impl<'a> Hunt<'a> {
                 if size <= 0.0 {
                     return 0.0;
                 }
-                let s = look_in(g, Place::Beside(s.p, dir), size, f64::INFINITY);
-                work += s.tries;
-                if s.sign == 0 && !(s.sure && s.lim == Lim::Undefined) {
-                    return 0.0;
-                }
+                // Closer to the place if the next zero is just as far away
+                let near = [1.0, 0.1, 0.01].iter().map(|k| look_in(g, Place::Beside(s.p, dir), size * k, f64::INFINITY));
+                let Some(s) = near.inspect(|s| work += s.tries).find(|s| s.sign != 0 || s.sure && s.lim == Lim::Undefined) else { return 0.0 };
                 // Rounding can hide whether two poles cancel. Then a closer look shows nothing either.
                 sure &= s.sure;
                 s.reach.min(size)
@@ -628,6 +666,11 @@ impl<'a> Hunt<'a> {
         if a < self.b || f.list.is_empty() {
             self.search(a, self.b);
         }
+        // Where only the limit at a jump is 0, or at the place itself, rounding shows a zero right beside it.
+        let old = self.out.list.len();
+        let beside = |x: I| f.list.iter().any(|s| (s.p.i.mid() - x.mid()).abs() <= 1e-9 * (1.0 + x.mag()) && s.p.i != x && s.p.q.known());
+        self.out.list.retain(|s| s.sure || self.d > 0 || !beside(s.p.i));
+        self.out.all &= self.out.list.len() == old;
     }
 
     /// A place where the function has a gap, a jump or changes its formula
@@ -684,7 +727,7 @@ impl<'a> Hunt<'a> {
         let enough = (self.evals + ENOUGH).min(3 * ENOUGH);
         while let Some((l, r)) = todo.pop() {
             if self.evals > enough || self.out.list.len() > MANY {
-                self.out.all = false;
+                (self.out.all, self.out.crowd) = (false, true);
                 break;
             }
             let x = I::new(l, r);
@@ -696,6 +739,11 @@ impl<'a> Hunt<'a> {
             }
             if g == ZERO && j.def && l < r {
                 self.out.flat |= d == 0;
+                self.out.flats.push(x);
+                continue;
+            }
+            if d > 0 && !corner && (g.lo >= 0.0 || g.hi <= 0.0) {
+                // 1 + cos x can be 0, but does not change its sign.
                 continue;
             }
             if j.def && j.cont && usize::from(j.smooth) > d && !dg.has(0.0) && dg.is_finite() {
@@ -742,7 +790,7 @@ impl<'a> Hunt<'a> {
         }
         for x in std::mem::take(&mut self.rest) {
             if self.evals > enough || self.out.list.len() > MANY {
-                self.out.all = false;
+                (self.out.all, self.out.crowd) = (false, true);
                 break;
             }
             self.cluster(x, b - a);
@@ -808,7 +856,7 @@ impl<'a> Hunt<'a> {
             let j = self.jet(i);
             if (d..m).any(|k| !j.der(k).has(0.0)) {
                 at = None;
-                if signs.0 * signs.1 > 0 && !j.der(d).has(0.0) {
+                if m == d + 1 && signs.0 * signs.1 > 0 && !j.der(d).has(0.0) {
                     // The lowest point is not 0.
                     return;
                 }
@@ -817,7 +865,10 @@ impl<'a> Hunt<'a> {
         if signs == (0, 0) && x.width() > 1e-3 * range {
             // 0 as far as the numbers of the machine can tell, like sin² + cos² − 1? Or can they tell nothing,
             // like for sin(x + 10¹⁷)?
-            self.out.flat |= d == 0 && self.jet(I::at(x.mid())).der(d).mag() < 1e-6;
+            if d == 0 && self.jet(I::at(x.mid())).der(d).mag() < 1e-6 {
+                self.out.flat = true;
+                self.out.flats.push(x);
+            }
             self.out.all = false;
             return;
         }
@@ -836,8 +887,14 @@ impl<'a> Hunt<'a> {
             let q = self.exact(i);
             if q.q.known() {
                 self.out.list.push(Spot { p: q, sure: true });
-            } else if self.t.jet(i, 1).c[0].mag() < 1e-6 {
-                self.out.list.push(Spot { p, sure: false });
+            } else {
+                // Not more than rounding errors away from 0?
+                let (v, noise) = (self.t.jet(i, 1).c[0].mag(), self.t.jet(I::at(i.mid()), 1).c[0].width());
+                if v < 1e-6 || v <= 64.0 * noise {
+                    self.out.list.push(Spot { p, sure: false });
+                } else {
+                    self.out.all = false;
+                }
             }
         } else if signs == (0, 0) {
             // A corner that is a tear in the derivative
@@ -850,6 +907,15 @@ impl<'a> Hunt<'a> {
             }
             let g = self.derivative();
             self.out.all &= [-1, 1].iter().all(|&dir| Some(look(&g, Place::Beside(p, dir))).is_some_and(|s| s.sign != 0 || s.flat));
+        } else {
+            // The same sign on both sides. In between, it could change twice, like for x − 1.0001 sin x.
+            let p = self.exact(i);
+            let g = self.derivative();
+            self.out.all &= [-1, 1].iter().all(|&dir| {
+                let s = look(&g, Place::Beside(p, dir));
+                let far = if dir < 0 { p.i.hi - x.lo } else { x.hi - p.i.lo };
+                s.sure && s.sign == signs.0 && s.reach >= far
+            });
         }
     }
     /// The `d`-th derivative as a formula
@@ -963,6 +1029,42 @@ pub fn integral(t: &Tape, a: f64, b: f64, around: (f64, f64)) -> Result<I, bool>
     if a == b {
         return if t.jet(I::at(a), 1).is_none() { Err(true) } else { Ok(ZERO) };
     }
+    if let Some(c) = polynomial(t) {
+        // Exactly, if the ends are fractions
+        let [p, q] = [Point::meant(a), Point::meant(b)];
+        let whole = |x: Q| c.iter().rev().zip((1..=c.len()).rev()).fold(Q::ZERO, |s, (c, k)| s.add(c.div(Q::int(k as i128))).mul(x));
+        let v = whole(q.q).sub(whole(p.q));
+        if v.known() || c.is_empty() {
+            return Ok(if c.is_empty() { ZERO } else { v.interval() });
+        }
+    }
+    // Between two graphs: from one crossing to the next, |u| is u or −u.
+    if let Some((Op::Abs, u)) = t.ops.split_last() {
+        let u = Tape::new(u.to_vec());
+        let s = spots(&u, 0, a, b);
+        if s.flat
+            && let Some(v) = nothing(&u, a, b)
+        {
+            return Ok(v);
+        }
+        if s.all && !s.flat && s.list.len() <= 20 {
+            let mut sum = ZERO;
+            let mut from = a;
+            for x in s.list.iter().map(|s| s.p.i).filter(|x| x.lo > a && x.hi < b).chain([I::at(b)]) {
+                let to = x.mid();
+                let ends = (if from == a { around.0 } else { from }, if to == b { around.1 } else { to });
+                let v = integral(&u, from, to, ends)?;
+                sum = sum.add(I::new(v.mig(), v.mag()));
+                // The crossing is not exactly there.
+                let off = t.range(x).mul(I::new(0.0, 2.0 * x.width()));
+                sum = sum.add(if x.width() > 0.0 { off } else { ZERO });
+                from = to;
+            }
+            if sum.is_finite() {
+                return Ok(sum);
+            }
+        }
+    }
     let special = tears(t, around.0, around.1, (b - a) / 4096.0);
     let (mut a, mut b) = (a, b);
     for s in &special.list {
@@ -980,6 +1082,10 @@ pub fn integral(t: &Tape, a: f64, b: f64, around: (f64, f64)) -> Result<I, bool>
     if size > 1e200 {
         return Err(false);
     }
+    // sin 2x − 2 sin x cos x: nothing but rounding
+    let mut noise: Vec<f64> = (0..15).map(|i| t.range(I::at(a + (b - a) * (f64::from(i) + 0.37) / 15.0)).width()).filter(|w| w.is_finite()).collect();
+    noise.sort_by(f64::total_cmp);
+    let size = size.max(1e14 * noise.get(noise.len() / 2).map_or(0.0, |w| (w * (b - a)).min(1e-14)));
     // Accuracy, most pieces, terms of the series. If the first try fails, more terms hardly help.
     let most = (40_000 / t.cost).clamp(1500, 12_000);
     [(1e-13, most, 14), (1e-8, 3000, 8), (1e-3, 15_000, 5)].iter().find_map(|&(k, enough, n)| match area(t, a, b, &special, size * k, enough, n) {
@@ -988,6 +1094,24 @@ pub fn integral(t: &Tape, a: f64, b: f64, around: (f64, f64)) -> Result<I, bool>
         Err(Stop::Hard) => None,
     })
     .unwrap_or(Err(false))
+}
+
+/// The integral of |t| if there is nothing but rounding, like in sin 2x − 2 sin x cos x
+fn nothing(t: &Tape, a: f64, b: f64) -> Option<I> {
+    let (cells, n) = (64, 12);
+    let mut top = 0.0;
+    for i in 0..cells {
+        let at = |i: i32| a + (b - a) * f64::from(i) / f64::from(cells);
+        let x = I::new(at(i), at(i + 1));
+        let h = x.sub(I::at(x.mid())).mag();
+        let (all, mid) = (t.jet(x, n), t.jet(I::at(x.mid()), n));
+        if !(all.def && all.cont && usize::from(all.smooth) >= n) {
+            return None;
+        }
+        let y = (0..n).rev().fold(0.0, |s, k| s * h + if k == n - 1 { all.c[k] } else { mid.c[k] }.mag());
+        top += y * x.width() * (1.0 + 1e-9);
+    }
+    (top < 1e-9).then(|| I::new(0.0, top))
 }
 
 enum Stop {
@@ -1004,6 +1128,12 @@ fn area(t: &Tape, a: f64, b: f64, f: &Tears, tol: f64, enough: usize, n: usize) 
     for (i, s) in f.list.iter().enumerate() {
         let near = [i.checked_sub(1).map_or(a, |i| f.list[i].p.i.hi), f.list.get(i + 1).map_or(b, |s| s.p.i.lo)];
         let mut ends = [s.p.i.lo.next_down(), s.p.i.hi.next_up()];
+        // The place itself is only known to lie in here.
+        let place = I::new(ends[0], ends[1]);
+        let w = I::new(0.0, (ends[1] - ends[0]).next_up());
+        // How far the end of a part can be from where it should be
+        let off = |end: f64, d: f64| I::at(end).sub(s.p.i).sub(I::at(d)).mag();
+        let mut open = false;
         for (k, dir) in [-1, 1].into_iter().enumerate() {
             let space = (near[k] - s.p.i.mid()).abs() * 0.5;
             if (near[k] - ends[k]) * f64::from(dir) <= 0.0 {
@@ -1014,9 +1144,18 @@ fn area(t: &Tape, a: f64, b: f64, f: &Tears, tol: f64, enough: usize, n: usize) 
                 Some(Ok((v, d))) => {
                     sum = sum.add(v);
                     ends[k] = if dir < 0 { s.p.i.lo - d } else { s.p.i.hi + d };
+                    let off = off(ends[k], d * f64::from(dir));
+                    let y = t.range(I::at(ends[k]).widened(off)).mag();
+                    sum = sum.add(I::new(-y, y).scale(off));
                 }
                 Some(Err(())) => return Err(Stop::Nothing),
-                None => {}
+                None => open = true,
+            }
+        }
+        if open {
+            sum = sum.add(t.range(place).mul(w));
+            if !sum.is_finite() {
+                return Err(Stop::Hard);
             }
         }
         if ends[0] > from {
@@ -1085,63 +1224,90 @@ fn area(t: &Tape, a: f64, b: f64, f: &Tears, tol: f64, enough: usize, n: usize) 
     Ok(sum)
 }
 
-/// The smallest and the largest value (or limit) between two numbers, piece by piece: `n` equal
-/// parts. None if the function has gaps or no bounds, or if that is not known. For `around` see
-/// [`integral`].
-pub fn steps(t: &Tape, a: f64, b: f64, around: (f64, f64), n: usize) -> Option<(Vec<(I, I)>, bool)> {
+/// The values in a narrow interval where the function has no gap, closer than from the interval alone
+pub fn close_range(t: &Tape, x: I) -> Option<I> {
+    let j = t.jet(x, 2);
+    if !(j.def && j.cont && j.c[0].is_finite()) {
+        return None;
+    }
+    let m = I::at(x.mid());
+    let v = if j.smooth > 0 { j.c[0].and(t.range(m).add(j.c[1].mul(x.sub(m)))) } else { j.c[0] };
+    v.is_finite().then_some(v)
+}
+
+/// The smallest and the largest value (or limit) between two neighbouring places. None if the function
+/// has gaps or no bounds, or if that is not known.
+pub fn steps(t: &Tape, ends: &[Point]) -> Option<(Vec<(I, I)>, bool)> {
+    let (a, b) = (ends.first()?.i.lo, ends.last()?.i.hi);
     let turns = spots(t, 1, a, b);
-    if !turns.all {
+    let special = tears(t, a, b, (b - a) / 4096.0);
+    if !turns.all || !special.crowds.is_empty() {
         return None;
     }
-    let special = tears(t, around.0, around.1, (b - a) / 4096.0);
-    if !special.crowds.is_empty() {
-        return None;
-    }
-    let at = |i: usize| if i == n { b } else { a + (b - a) * i as f64 / n as f64 };
     let mut sure = !special.list.iter().any(|s| s.doubt);
-    // All places that matter, with the values around them
-    let mut list: Vec<(f64, Vec<I>)> = vec![];
+    // Left of an end, on it or right of it? None if the numbers do not tell.
+    let order = |p: &Point, e: &Point| {
+        if p.i.hi < e.i.lo {
+            Some(Ordering::Less)
+        } else if p.i.lo > e.i.hi {
+            Some(Ordering::Greater)
+        } else {
+            p.q.cmp(e.q).filter(|_| p.q.known() && e.q.known())
+        }
+    };
+    let mut bars: Vec<Vec<I>> = vec![vec![]; ends.len() - 1];
+    // Extrema: at an end, it does not matter to which bar they count.
     for s in &turns.list {
+        if special.list.iter().any(|o| !o.p.i.and(s.p.i).is_empty()) {
+            continue;
+        }
         let (v, ok) = value(t, s)?;
         sure &= ok;
-        list.push((s.x(), vec![v]));
+        for (i, e) in ends.windows(2).enumerate() {
+            if order(&s.p, &e[0]) != Some(Ordering::Less) && order(&s.p, &e[1]) != Some(Ordering::Greater) {
+                bars[i].push(v);
+            }
+        }
     }
+    // Jumps and gaps: the limits count for the bar on that side.
+    let mut torn = vec![false; ends.len()];
+    let first = |p: &Point| ends.partition_point(|e| order(p, e) == Some(Ordering::Greater));
     for s in &special.list {
-        let mut v = vec![];
-        for (k, side) in [&s.sides[0], &s.sides[1], &s.here].into_iter().enumerate() {
-            let outside = k == 0 && s.p.i.lo <= a || k == 1 && s.p.i.hi >= b;
+        let k = first(&s.p);
+        let (mut left, mut right) = (k.checked_sub(1), (k < ends.len() - 1).then_some(k));
+        match ends.get(k).map(|e| order(&s.p, e)) {
+            // Inside of a bar, or outside of all of them
+            Some(Some(Ordering::Less)) | None => right = left,
+            o => {
+                torn[k] = true;
+                sure &= o == Some(Some(Ordering::Equal));
+            }
+        }
+        if ends.get(k).is_none() {
+            (left, right) = (None, None);
+        }
+        for (side, bar) in [(&s.sides[0], left), (&s.sides[1], right), (&s.here, left), (&s.here, right)] {
+            let Some(bar) = bar else { continue };
             match side.lim {
-                _ if outside => {}
                 Lim::At(y) => {
                     sure &= side.sure;
-                    v.push(y);
+                    bars[bar].push(y);
                 }
                 // A single missing point does not matter.
-                Lim::Undefined if k == 2 => {}
+                Lim::Undefined if std::ptr::eq(side, &s.here) && side.sure => {}
                 _ => return None,
             }
         }
-        list.push((s.x(), v));
     }
-    list.sort_by(|p, q| p.0.total_cmp(&q.0));
-    let ends: Vec<I> = (0..=n).map(|i| t.range(I::at(at(i)))).collect();
-    let mut k = 0;
-    let mut out = vec![];
-    for i in 0..n {
-        let (l, r) = (at(i), at(i + 1));
-        while list.get(k).is_some_and(|p| p.0 < l) {
-            k += 1;
+    for (i, e) in ends.iter().enumerate().filter(|e| !torn[e.0]) {
+        let v = close_range(t, e.i)?;
+        for k in [i.checked_sub(1), (i < bars.len()).then_some(i)].into_iter().flatten() {
+            bars[k].push(v);
         }
-        let inside = list[k..].iter().take_while(|p| p.0 <= r).flat_map(|p| p.1.iter().copied());
-        // An end can sit on a place with a value of its own: then the limits are in the list.
-        let v: Vec<I> = [ends[i], ends[i + 1]].into_iter().filter(|v| v.is_finite()).chain(inside).collect();
-        if v.is_empty() || !(v.iter().all(|v| v.is_finite())) {
-            return None;
-        }
-        let min = v.iter().fold(ALL.neg(), |m, v| if m == ALL { *v } else { I::new(m.lo.min(v.lo), m.hi.min(v.hi)) });
-        let max = v.iter().fold(ALL.neg(), |m, v| if m == ALL { *v } else { I::new(m.lo.max(v.lo), m.hi.max(v.hi)) });
-        out.push((min, max));
     }
+    let low = |v: &[I]| v.iter().copied().reduce(|m, v| I::new(m.lo.min(v.lo), m.hi.min(v.hi)));
+    let high = |v: &[I]| v.iter().copied().reduce(|m, v| I::new(m.lo.max(v.lo), m.hi.max(v.hi)));
+    let out = bars.iter().map(|v| Some((low(v)?, high(v)?))).collect::<Option<Vec<_>>>()?;
     Some((out, sure))
 }
 
@@ -1158,22 +1324,26 @@ pub struct Asymptotes {
 /// On the whole axis, or the vertical ones in a range. None if a range is needed.
 pub fn asymptotes(t: &Tape, range: Option<(f64, f64)>) -> Option<Asymptotes> {
     let mut r = Asymptotes { all: true, ..Asymptotes::default() };
-    let far = [-1, 1].map(|dir| look(t, Place::Far(dir)));
-    for s in &far {
-        if let Some((m, b)) = s.slant {
-            let same = |p: &(I, I, bool)| !p.0.and(m).is_empty() && !p.1.and(b).is_empty();
-            // A line is not its own asymptote.
-            let on = |x: f64| t.range(I::at(x)).sub(m.mul(I::at(x)).add(b)).has(0.0);
-            let itself = [1.7, 3.1, 7.3, 19.9, 101.3].iter().all(|x| on(if std::ptr::eq(s, &far[0]) { -x } else { *x }));
-            if s.flat || itself || r.others.iter().any(same) {
-                continue;
-            }
-            r.others.push((m, b, s.sure));
-        }
-    }
+    let far = [-1, 1].map(|dir| {
+        let s = look(t, Place::Far(dir));
+        // x + e^(1 − x/10): the rest gets small only further out.
+        let slant = || [1e-3, 1e-5, 1e-8].iter().find_map(|&size| look_in(t, Place::Far(dir), size, f64::INFINITY).slant);
+        Side { slant: s.slant.or_else(|| matches!(s.lim, Lim::Pole(_)).then(slant).flatten()), ..s }
+    });
     if polynomial(t).is_some() {
-        r.others.clear();
         return Some(r);
+    }
+    for (s, dir) in far.iter().zip([-1, 1]) {
+        let Some((line, sure)) = slant(t, dir, s) else {
+            r.all = false;
+            continue;
+        };
+        r.all &= sure || line.is_some();
+        let Some((m, b)) = line else { continue };
+        let same = |p: &(I, I, bool)| !p.0.and(m).is_empty() && !p.1.and(b).is_empty();
+        if !(s.flat || straight(t, dir, (m, b)) || r.others.iter().any(same)) {
+            r.others.push((m, b, sure));
+        }
     }
     if !t.torn {
         return Some(r);
@@ -1193,6 +1363,85 @@ pub fn asymptotes(t: &Tape, range: Option<(f64, f64)>) -> Option<Asymptotes> {
         }
     }
     Some(r)
+}
+
+/// The line that the graph approaches far out, or that there is none, and whether that is proven
+type Slant = (Option<(I, I)>, bool);
+
+/// None if nothing is known
+fn slant(t: &Tape, dir: i32, s: &Side) -> Option<Slant> {
+    if let Some(line) = s.slant {
+        return Some((Some(line), s.sure));
+    }
+    if s.lim == Lim::Undefined {
+        return Some((None, s.sure));
+    }
+    let far = |t: &Tape| look(t, Place::Far(dir));
+    // The parts of a sum one by one, like for x + 1 / ln x
+    if let Some((op @ (Op::Add | Op::Sub), rest)) = t.ops.split_last()
+        && let Some(k) = t.operand()
+    {
+        let part = |r: &[Op]| {
+            let t = Tape::new(r.to_vec());
+            slant(&t, dir, &far(&t))
+        };
+        if let (Some((a, p)), Some((b, q))) = (part(&rest[..k]), part(&rest[k..])) {
+            match (a, b) {
+                (Some(a), Some(b)) if *op == Op::Add => return Some((Some((a.0.add(b.0), a.1.add(b.1))), p && q)),
+                (Some(a), Some(b)) => return Some((Some((a.0.sub(b.0), a.1.sub(b.1))), p && q)),
+                (Some(_), None) | (None, Some(_)) => return Some((None, p && q)),
+                _ => {}
+            }
+        }
+    }
+    if let Lim::Pole(_) = s.lim {
+        // The slope is the limit of f(x) / x, the height that of f(x) − m x.
+        let g = far(&Tape::new([&t.ops[..], &[Op::X, Op::Div]].concat()));
+        match g.lim {
+            Lim::Pole(_) => return Some((None, g.sure)),
+            Lim::At(m) => {
+                let q = if g.q.known() { g.q } else { Q::within(m) };
+                let sure = g.sure && (g.q.known() || m.lo == m.hi);
+                let m = if q.known() { q.interval() } else { m };
+                let h = far(&Tape::new([&t.ops[..], &[Op::Con(m, q), Op::X, Op::Mul, Op::Sub]].concat()));
+                match h.lim {
+                    Lim::At(b) => return Some((Some((m, b)), sure && h.sure)),
+                    Lim::Pole(_) => return Some((None, sure && h.sure)),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    // Waves and steps go on for ever: the graph keeps bending by the same amounts.
+    let bend = |x: f64| {
+        let at = |k: f64| t.range(I::at(f64::from(dir) * (x + k)));
+        [0.7, 1.0, 2.3].iter().map(|k| at(0.0).add(at(2.0 * k)).sub(at(*k).scale(2.0))).filter(|v| !v.is_empty()).map(|v| v.mig()).fold(0.0, f64::max)
+    };
+    [1e4, 1e5, 1e6, 1e7].iter().all(|x| bend(*x) > 1e-3).then_some((None, true))
+}
+/// A line is not its own asymptote.
+fn straight(t: &Tape, dir: i32, (m, b): (I, I)) -> bool {
+    let d = Tape::new(vec![Op::X, Op::Call(std::sync::Arc::new(t.clone()), 1)]);
+    if look(&d, Place::Far(dir)).flat {
+        return true;
+    }
+    // (x² − 4) / (x − 2): exactly, at more places than such a formula can have in common with a line
+    let (p, q) = (Q::within(m), Q::within(b));
+    let same = |k: i128| {
+        let x = Q::frac(i128::from(dir) * (1001 + 130 * k), 11);
+        let y = t.exact(x).0;
+        y.known() && y == p.mul(x).add(q)
+    };
+    if (0..40).all(same) {
+        return true;
+    }
+    if Q::within(m).known() && Q::within(b).known() {
+        return false;
+    }
+    // Rounding can hide that. But who comes close to a line is not on it from the start.
+    let on = |x: f64| t.range(I::at(x)).sub(m.mul(I::at(x)).add(b)).has(0.0);
+    [0.013, 0.11, 0.37, 1.7, 3.1, 7.3, 19.9, 101.3].iter().all(|x| on(x * f64::from(dir)))
 }
 
 #[cfg(test)]
@@ -1439,20 +1688,29 @@ mod tests {
         assert!(bound(&tape("ln(x) - 5"), 0).is_some_and(|r| r > 149.0));
     }
 
+    fn ends(a: f64, b: f64, n: usize) -> Vec<Point> {
+        (0..=n).map(|i| a + (b - a) * i as f64 / n as f64).map(|x| if x == PI { Point { i: PI_I, q: Q::NONE } } else { Point::frac(Q::decimal(x)) }).collect()
+    }
+
     #[test]
     fn sums() {
         let sum = |f: &str, a: f64, b: f64, n: usize| {
-            let (v, sure) = steps(&tape(f), a, b, (a, b), n).unwrap_or_else(|| panic!("{f}"));
+            let (v, sure) = steps(&tape(f), &ends(a, b, n)).unwrap_or_else(|| panic!("{f}"));
             assert!(sure, "{f}");
             let h = (b - a) / n as f64;
             let s = v.iter().fold((0.0, 0.0), |s, v| (s.0 + v.0.mid() * h, s.1 + v.1.mid() * h));
-            format!("{:.6} {:.6}", s.0, s.1)
+            // Without −0
+            let [a, b] = [s.0, s.1].map(|v| (v * 1e6).round() / 1e6 + 0.0);
+            format!("{a:.6} {b:.6}")
         };
         assert_eq!(sum("x^2", 0.0, 2.0, 4), "1.750000 3.750000");
         assert_eq!(sum("x^2", -1.0, 2.0, 2), "0.375000 7.500000");
         assert_eq!(sum("sin(x)", 0.0, PI, 1), "0.000000 3.141593");
         assert_eq!(sum("floor(x)", 0.0, 2.0, 1), "0.000000 4.000000");
-        assert_eq!(sum("floor(x)", 0.0, 2.0, 2), "0.000000 3.000000");
-        assert!(steps(&tape("1/x"), 0.0, 1.0, (0.0, 1.0), 4).is_none() && steps(&tape("sqrt(x)"), -1.0, 1.0, (-1.0, 1.0), 4).is_none());
+        // A jump at the end of a bar: the limit counts for one side only.
+        assert_eq!(sum("floor(x)", 0.0, 2.0, 2), "1.000000 3.000000");
+        assert_eq!(sum("ceil(x)", 0.0, 2.0, 2), "1.000000 3.000000");
+        assert_eq!(sum("If(x < 1, x, 0)", 0.0, 2.0, 2), "0.000000 1.000000");
+        assert!(steps(&tape("1/x"), &ends(0.0, 1.0, 4)).is_none() && steps(&tape("sqrt(x)"), &ends(-1.0, 1.0, 4)).is_none());
     }
 }

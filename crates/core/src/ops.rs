@@ -1015,8 +1015,8 @@ pub fn trouble(op: Op, a: &[Value]) -> Option<&'static str> {
         return None;
     }
     // Nothing found is no answer if something could be missing.
-    let lost = |r: &study::Found| r.list.len() > MAX_SLOTS || r.list.is_empty() && !r.all;
-    study::find(op, a).map_or(Some("graph"), |r| r.why.or(lost(&r).then_some("many")))
+    let lost = |r: &study::Found| if r.list.len() > MAX_SLOTS { Some("many") } else { (r.list.is_empty() && !r.all).then_some("unproven") };
+    study::find(op, a).map_or(Some("graph"), |r| r.why.or(lost(&r)))
 }
 
 /// Common points of two objects as [`Op::Intersect`] numbers them, and the range of x that has to

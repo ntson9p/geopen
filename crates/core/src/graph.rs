@@ -105,7 +105,7 @@ impl Special {
         let side = |x: f64, y: f64| {
             let lim = if y.is_finite() { Lim::At(I::at(y)) } else { Lim::Undefined };
             let on = i.has(x);
-            Side { lim, sure: false, rise: 0, flat: false, sign: 0, reach: if on { 0.0 } else { f64::MIN_POSITIVE }, whole: !on, all: I::at(y), slant: None, tries: 0 }
+            Side { lim, sure: false, rise: 0, flat: false, sign: 0, reach: if on { 0.0 } else { f64::MIN_POSITIVE }, whole: !on, all: I::at(y), slant: None, q: Q::NONE, tries: 0 }
         };
         let at = |x: f64| side(x, t.val(x));
         let sides = [at(i.lo.next_down()), at(i.hi.next_up())];

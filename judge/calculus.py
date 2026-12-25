@@ -85,7 +85,8 @@ def judge(c):
                 for _ in range(90):
                     m = arb(((l + r) / 2).mid())
                     q = t.sign(m, d)
-                    if q is None: return None
+                    # exp(-1/x^2) is closer to 0 than these differences can tell.
+                    if q is None or q == 0 and d > 0: return None
                     if q == p: l = m
                     else: r = m
                 return r

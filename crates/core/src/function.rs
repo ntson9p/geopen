@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 
 use crate::expr::{Error, Expr, Func, Scope, err};
+use crate::calculus::close_range;
 use crate::formula::{MAX, Op, Tape};
 use crate::graph::{Frame, Plot, plot, tears};
 use crate::interval::*;
@@ -15,6 +16,19 @@ use crate::value::Value;
 
 thread_local! {
     static DOUBT: Cell<bool> = const { Cell::new(false) };
+    static DIGITS: Cell<usize> = const { Cell::new(2) };
+}
+/// Results are shown with this many decimals from now on.
+pub fn set_digits(n: usize) {
+    DIGITS.set(n);
+}
+pub fn digits() -> usize {
+    DIGITS.get()
+}
+/// Is a number known in all digits that are shown? The last ones of the machine are never certain.
+pub fn enough(v: I) -> bool {
+    let shown = 0.05 * 0.1f64.powi(DIGITS.get() as i32);
+    v.is_finite() && v.width() <= (1e-9 * (1.0 + v.mag())).min(shown.max(16.0 * f64::EPSILON * v.mag()))
 }
 
 /// A result that is only as good as the numbers of the machine, and not proven, says so here.
@@ -62,36 +76,46 @@ impl Fun {
         Some(y)
     }
     fn look(&self, x: f64, d: u8) -> Option<(f64, bool)> {
-        let k = usize::from(d);
-        if k + 1 > MAX || !x.is_finite() {
-            return None;
-        }
-        let j = self.tape.jet(I::at(x), k + 1);
-        if j.is_none() {
+        if !x.is_finite() {
             return None;
         }
         // The number π/2 of the machine is only close to the place that is meant.
-        let q = Q::decimal(x);
-        if !(q.known() && q.d <= 1_000_000_000) {
-            let i = I::at(x).widened(2.0 * f64::EPSILON * x.abs());
-            let j = self.tape.jet(i, k + 1);
-            if !(j.def && usize::from(j.smooth) >= k && j.der(k).is_finite()) {
-                let derived = self.derivative(d);
-                if let Some(s) = tears(&derived, i.lo, i.hi, 0.0).list.first() {
-                    return match s.here.lim {
-                        Lim::At(v) => Some((v.best(), s.here.sure)),
-                        l => {
-                            doubt(l == Lim::Undefined);
-                            None
-                        }
-                    };
-                }
+        let (v, sure) = self.on(Point::meant(x), d)?;
+        Some((v.best(), sure && enough(v)))
+    }
+    /// The same as an interval, without a look at how many digits are known
+    pub fn on(&self, p: Point, d: u8) -> Option<(I, bool)> {
+        let (Point { i, q }, k) = (p, usize::from(d));
+        if k + 1 > MAX {
+            return None;
+        }
+        let j = self.tape.jet(i, k + 1);
+        if j.is_none() {
+            return None;
+        }
+        if k == 0 && q.known() {
+            let v = self.tape.exact(q).0;
+            if v.known() {
+                return Some((v.interval(), true));
+            }
+        }
+        if !q.known() && !(j.def && usize::from(j.smooth) >= k && j.der(k).is_finite()) {
+            let derived = self.derivative(d);
+            if let Some(s) = tears(&derived, i.lo, i.hi, 0.0).list.first() {
+                return match s.here.lim {
+                    Lim::At(v) if v.is_finite() => Some((v, s.here.sure)),
+                    l => {
+                        doubt(l == Lim::Undefined);
+                        None
+                    }
+                };
             }
         }
         let v = j.der(k);
         let fine = |v: I| v.is_finite() && v.width() <= 1e-9 * (1.0 + v.mag());
-        if j.def && usize::from(j.smooth) >= k && fine(v) {
-            return Some((v.simplest(), true));
+        let calm = j.def && usize::from(j.smooth) >= k;
+        if calm && fine(v) {
+            return Some((if k == 0 { v.and(close_range(&self.tape, i).unwrap_or(v)) } else { v }, true));
         }
         let derived;
         let t = if d == 0 {
@@ -100,17 +124,20 @@ impl Fun {
             derived = self.derivative(d);
             &derived
         };
-        let Op::Con(i, q) = Op::num(x) else { return None };
-        match look(t, Place::On(Point { i, q })) {
-            s if s.lim == Lim::Undefined => None,
-            s => match s.lim {
-                Lim::At(v) => Some((v.simplest(), s.sure && fine(v))),
-                // Nobody knows whether it has a value there.
-                _ => {
-                    doubt(false);
-                    None
-                }
-            },
+        let s = look(t, Place::On(p));
+        match s.lim {
+            Lim::Undefined => {
+                doubt(s.sure);
+                None
+            }
+            Lim::At(v) if v.is_finite() => Some((v, s.sure)),
+            // It has a value, but the first digits of it are all that is known.
+            _ if calm && v.is_finite() && v.width() <= 1e-3 * v.mag() => Some((v, false)),
+            // Nobody knows whether it has one.
+            _ => {
+                doubt(false);
+                None
+            }
         }
     }
     pub fn derivative(&self, d: u8) -> Tape {
@@ -235,14 +262,14 @@ impl Code<'_> {
     }
     fn number(&mut self, v: Option<f64>) {
         match v.filter(|v| v.is_finite()) {
-            Some(v) => self.ops.push(Op::num(v)),
+            Some(v) => self.ops.push(Op::meant(v, 0.0)),
             None => self.undef(),
         }
     }
     fn num(&mut self, e: &Expr) {
         let from = self.ops.len();
         match e {
-            Expr::Num(v) => self.number(Some(*v)),
+            Expr::Num(v) => self.ops.push(Op::num(*v)),
             Expr::Deg(a) => {
                 self.num(a);
                 self.ops.push(Op::Con(PI_I.div(I::at(180.0)), Q::NONE));
@@ -310,7 +337,7 @@ impl Code<'_> {
             return self.two(a, b, Op::Power);
         };
         self.ops.truncate(from);
-        if q.is_whole() && q.n.abs() <= 1000 {
+        if q.is_whole() && q.n.abs() <= 1_000_000 {
             let n = q.n.unsigned_abs() as u32;
             if q.n < 0 {
                 self.ops.push(Op::num(1.0));
@@ -358,12 +385,13 @@ impl Code<'_> {
                 return self.two(a, b, if f == Func::Min { Op::Min } else { Op::Max });
             }
             Func::Root => {
-                self.num(b.unwrap_or(&Expr::Num(2.0)));
+                let Some(b) = b else { return self.undef() };
+                self.num(a);
                 let n = self.con(from).map(|c| c.1).filter(|q| q.is_whole() && (1..=100).contains(&q.n));
                 self.ops.truncate(from);
                 return match n {
-                    Some(n) if n.n == 1 => self.num(a),
-                    Some(n) => self.one(a, Op::Root(n.n as u32)),
+                    Some(n) if n.n == 1 => self.num(b),
+                    Some(n) => self.one(b, Op::Root(n.n as u32)),
                     None => self.undef(),
                 };
             }
@@ -412,12 +440,7 @@ impl Code<'_> {
             Expr::Bin(op @ ('<' | '>' | '≤' | '≥' | '≡' | '≠'), a, b) if e.has_vars() => {
                 let (a, b) = if matches!(op, '>' | '≥') { (b, a) } else { (a, b) };
                 for e in [a, b] {
-                    let from = self.ops.len();
                     self.num(e);
-                    // A point at x = 0.1 fulfils x ≤ 0.1, with the 0.1 of the machine.
-                    if let Some((i, q)) = self.con(from).filter(|c| c.1.known()) {
-                        self.ops[from] = Op::Con(I::at(i.simplest()), q);
-                    }
                 }
                 self.ops.push(match op {
                     '<' | '>' => Op::Less,
@@ -428,6 +451,7 @@ impl Code<'_> {
                     self.ops.push(Op::Not);
                 }
             }
+            // Without letters: the same with the present numbers
             _ => match e.eval(self.s) {
                 Value::Bool(b) => fixed(self, b),
                 // Without a value of the condition there is none at all.

@@ -66,9 +66,31 @@ impl Op {
     pub fn num(v: f64) -> Op {
         // More than 15 digits are not typed but calculated.
         let q = Q::decimal(v);
-        Op::Con(if q == Q::exact(v) { I::at(v) } else { I::decimal(v) }, q)
+        Op::Con(if q.known() && q == Q::exact(v) { I::at(v) } else { I::decimal(v) }, q)
     }
-    /// A number that was calculated or measured
+    /// A number that was calculated from others: the decimal or fraction it is meant to be, or all
+    /// numbers that it can be because of rounding. `off` is the size of others that were added.
+    pub fn meant(v: f64, off: f64) -> Op {
+        let typed = |digits: usize| Q::typed(v, digits).is_some_and(|q| q.known());
+        if off == 0.0 && typed(12) || v == v.round() && v.abs() < 1e9 {
+            return Op::num(v);
+        }
+        let i = I::at(v).widened(8.0 * f64::EPSILON * (v.abs() + off));
+        let s = if i.has(0.0) { 0.0 } else { i.simplest() };
+        let q = Q::decimal(s);
+        if q.known() && q.d <= 1_000_000_000 && q.n.abs() <= 1_000_000_000_000 {
+            return Op::frac(q);
+        }
+        let q = Q::within(i);
+        if q.known() && q.d <= 10_000 && q.n.abs() <= 100_000_000 {
+            Op::frac(q)
+        } else if off == 0.0 && typed(15) {
+            Op::num(v)
+        } else {
+            Op::Con(i, Q::NONE)
+        }
+    }
+    /// A number of the machine, with all its digits
     pub fn at(v: f64) -> Op {
         Op::Con(I::at(v), Q::exact(v))
     }
@@ -180,7 +202,9 @@ impl Jet {
         if self.is_none() || o.is_none() {
             return self.none();
         }
-        if self.def && o.def && (self.con && self.c[0] == ZERO || o.con && o.c[0] == ZERO) {
+        // Nothing but 0, not only at one place like sign(x)
+        let zero = |j: &Jet| j.con && j.c[0] == ZERO && j.cont && j.smooth == FREE;
+        if self.def && o.def && (zero(self) || zero(o)) {
             return Jet::num(ZERO, self.n);
         }
         if self.con && !o.con {
@@ -541,6 +565,10 @@ impl Tape {
     }
     /// This minus another one
     pub fn minus(self: &Arc<Tape>, o: &Arc<Tape>) -> Tape {
+        if self.ops == o.ops {
+            // 0, but only where there are values
+            return Tape::new([&self.ops[..], &[Op::frac(Q::ZERO), Op::Mul]].concat());
+        }
         let all = [&self.ops[..], &o.ops[..], &[Op::Sub]].concat();
         Tape::new(all)
     }
@@ -836,6 +864,19 @@ impl Tape {
     }
     /// The same for the step `end`
     pub fn start(&self, end: usize) -> Option<usize> {
+        self.starts(end)?.0.last().copied()
+    }
+    /// If the last step chooses between pieces: where the conditions and values start, in turns
+    pub fn pieces(&self) -> Option<Vec<usize>> {
+        let Some(Op::If(k, more)) = self.ops.last() else { return None };
+        let k = usize::from(*k);
+        let (st, tr) = self.starts(self.ops.len() - 1)?;
+        let mut all = [&st[st.len().checked_sub(k + usize::from(*more))?..], &tr[tr.len().checked_sub(k)?..]].concat();
+        all.sort_unstable();
+        Some(all)
+    }
+    /// Where the values and the conditions start that are left after so many steps
+    fn starts(&self, end: usize) -> Option<(Vec<usize>, Vec<usize>)> {
         let (mut st, mut tr): (Vec<usize>, Vec<usize>) = (vec![], vec![]);
         for (i, op) in self.ops[..end].iter().enumerate() {
             match op {
@@ -856,7 +897,7 @@ impl Tape {
                 _ => {}
             }
         }
-        st.last().copied()
+        Some((st, tr))
     }
 
     /// The derivative as a formula. It can have values where the function has none: 1/x for ln x.

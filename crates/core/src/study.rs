@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::calculus::{Spot, Spots, asymptotes, bound, integral, spots, steps, value};
 use crate::formula::{Op as F, Tape};
-use crate::function::{Fun, doubt};
+use crate::function::{Fun, digits, doubt, enough};
 use crate::geo::{outline, plane_plane, plane_sphere, section};
 use crate::graph::Frame;
 use crate::interval::*;
@@ -25,6 +25,8 @@ pub struct Found {
     pub all: bool,
     /// Why there is no list
     pub why: Option<&'static str>,
+    /// So many at the start have a number of their own, even if others could be missing.
+    pub first: usize,
 }
 
 /// More bars than anybody can see
@@ -32,7 +34,8 @@ const BARS: f64 = 2000.0;
 /// Polygons with more sides are sampled curves.
 const SIDES: usize = 64;
 
-type Answer = (Op, Vec<Value>, Arc<Found>);
+/// Command, number of decimals, arguments, result
+type Answer = (Op, usize, Vec<Value>, Arc<Found>);
 
 thread_local! {
     /// The last answers: every result of a command asks the same question again.
@@ -47,7 +50,7 @@ pub fn is_for(op: Op) -> bool {
 /// All results of a command, from left to right, without the number of the result. None if an
 /// argument is not a function or not defined.
 pub fn find(op: Op, a: &[Value]) -> Option<Arc<Found>> {
-    let known = LAST.with_borrow(|l| l.iter().find(|e| e.0 == op && e.1 == a).map(|e| e.2.clone()));
+    let known = LAST.with_borrow(|l| l.iter().find(|e| e.0 == op && e.1 == digits() && e.2 == a).map(|e| e.3.clone()));
     if known.is_some() {
         return known;
     }
@@ -56,7 +59,7 @@ pub fn find(op: Op, a: &[Value]) -> Option<Arc<Found>> {
         if l.len() > 15 {
             l.remove(0);
         }
-        l.push((op, a.to_vec(), r.clone()));
+        l.push((op, digits(), a.to_vec(), r.clone()));
     });
     Some(r)
 }
@@ -73,7 +76,7 @@ pub fn pick(op: Op, a: &[Value], k: f64) -> Option<Value> {
         return None;
     }
     // If one could be missing, nobody knows their numbers.
-    doubt(r.all);
+    doubt(r.all || i <= r.first as f64);
     let (v, sure) = r.list.get(i as usize - 1)?;
     doubt(*sure);
     v.is_defined().then(|| v.clone())
@@ -119,22 +122,6 @@ fn degree(t: &Tape) -> Option<usize> {
 
 // ---- Functions from other objects ----
 
-/// A number that was calculated from others: the short decimal or fraction it is meant to be, or
-/// all numbers that it can be because of rounding.
-fn meant(v: f64, off: f64) -> F {
-    if v == v.round() && v.abs() < 1e9 {
-        return F::num(v);
-    }
-    let i = I::at(v).widened(8.0 * f64::EPSILON * (v.abs() + off));
-    let s = if i.has(0.0) { 0.0 } else { i.simplest() };
-    let q = Q::decimal(s);
-    if q.known() && q.d <= 1_000_000_000 && q.n.abs() <= 1_000_000_000_000 {
-        return F::frac(q);
-    }
-    let q = Q::within(i);
-    if q.known() && q.d <= 10_000 && q.n.abs() <= 100_000_000 { F::frac(q) } else { F::Con(i, Q::NONE) }
-}
-
 /// Slope and height of a line in the drawing plane that is not vertical
 fn slope(l: &Line) -> Option<(F, F)> {
     let flat = l.d.z.abs() <= 1e-12 * l.d.len() && l.p.z.abs() <= 1e-9 * (1.0 + l.p.mag());
@@ -142,7 +129,7 @@ fn slope(l: &Line) -> Option<(F, F)> {
         return None;
     }
     let m = l.d.y / l.d.x;
-    Some((meant(m, 0.0), meant(l.p.y - m * l.p.x, l.p.y.abs() + (m * l.p.x).abs())))
+    Some((F::meant(m, 0.0), F::meant(l.p.y - m * l.p.x, l.p.y.abs() + (m * l.p.x).abs())))
 }
 
 /// A graph, a line or a parabola as a function
@@ -157,7 +144,7 @@ pub fn function(v: &Value) -> Option<Arc<Fun>> {
             // Through the coefficients, because those were typed
             let k = c.u.y.signum() / (4.0 * c.a);
             let (x, y) = (c.c.x, c.c.y);
-            let [a, b, d] = [meant(k, 0.0), meant(-2.0 * k * x, 0.0), meant(k * x * x + y, (k * x * x).abs() + y.abs())];
+            let [a, b, d] = [F::meant(k, 0.0), F::meant(-2.0 * k * x, 0.0), F::meant(k * x * x + y, (k * x * x).abs() + y.abs())];
             vec![a, F::X, F::Pow(2), F::Mul, b, F::X, F::Mul, F::Add, d, F::Add]
         }
         _ => return None,
@@ -201,20 +188,28 @@ fn hunt(t: &Tape, d: usize, r: Option<(f64, f64)>) -> Result<Spots, &'static str
     if s.flat {
         return Err("flat");
     }
-    if s.list.len() > crate::geo::MAX_SLOTS { Err("many") } else { Ok(s) }
+    if s.list.len() > crate::geo::MAX_SLOTS || s.crowd && s.list.is_empty() { Err("many") } else { Ok(s) }
 }
 
 fn found(s: Result<Spots, &'static str>, mut f: impl FnMut(&Spot) -> Option<(Value, bool)>) -> Found {
     match s {
         Err(e) => Found { why: Some(e), ..Found::default() },
-        Ok(s) => Found { list: s.list.iter().filter_map(&mut f).collect(), all: s.all, why: None },
+        Ok(s) => {
+            let list: Vec<_> = s.list.iter().filter_map(&mut f).collect();
+            Found { all: s.all && list.len() == s.list.len(), list, ..Found::default() }
+        }
     }
+}
+
+/// Is a place certain, in all digits that are shown?
+fn fine(s: &Spot) -> bool {
+    s.sure && enough(s.p.i)
 }
 
 /// The point of the graph at a place
 fn on(t: &Tape, s: &Spot) -> Option<(Value, bool)> {
     match value(t, s) {
-        Some((y, ok)) => Some((Value::Point(v3(s.x(), y.best(), 0.0)), s.sure && ok)),
+        Some((y, ok)) => Some((Value::Point(v3(s.x(), y.best(), 0.0)), fine(s) && ok && enough(y))),
         // It is there, but where?
         None => Some((Value::Undef, false)),
     }
@@ -225,7 +220,7 @@ fn search(op: Op, a: &[Value]) -> Option<Found> {
     Some(match op {
         Op::Root => {
             let f = fun(0)?;
-            found(hunt(&f.tape, 0, range(&a[1..])?), |s| Some((Value::Point(v3(s.x(), 0.0, 0.0)), s.sure)))
+            found(hunt(&f.tape, 0, range(&a[1..])?), |s| Some((Value::Point(v3(s.x(), 0.0, 0.0)), fine(s))))
         }
         Op::Extremum | Op::Inflection => {
             let f = fun(0)?;
@@ -235,9 +230,9 @@ fn search(op: Op, a: &[Value]) -> Option<Found> {
             let (f, r) = (fun(0)?, range(&a[1..])?);
             let Some(r) = asymptotes(&f.tape, r) else { return Some(Found { why: Some("range"), ..Found::default() }) };
             let line = |p: V3, d: V3| Value::Line(Line { p, d, ext: Extent::Line });
-            let up = r.vertical.iter().map(|s| (line(v3(s.x(), 0.0, 0.0), Y), s.sure));
-            let others = r.others.iter().map(|(m, b, sure)| (line(v3(0.0, b.best(), 0.0), v3(1.0, m.best(), 0.0)), *sure));
-            Found { list: up.chain(others).collect(), all: r.all, why: None }
+            let up = r.vertical.iter().map(|s| (line(v3(s.x(), 0.0, 0.0), Y), fine(s)));
+            let others = r.others.iter().map(|(m, b, sure)| (line(v3(0.0, b.best(), 0.0), v3(1.0, m.best(), 0.0)), *sure && enough(*m) && enough(*b)));
+            Found { list: up.chain(others).collect(), all: r.all, ..Found::default() }
         }
         Op::Meet => {
             let (f, o, r) = match (a.first()?, a.get(1)?) {
@@ -268,8 +263,8 @@ fn search(op: Op, a: &[Value]) -> Option<Found> {
 fn touch(f: &Fun, s: &Spot) -> Option<(Value, bool)> {
     let (y, ok) = value(&f.tape, s)?;
     let d = Tape::new(vec![F::X, F::Call(f.tape.clone(), 1)]);
-    let (m, fine) = value(&d, s)?;
-    Some((Value::Line(Line { p: v3(s.x(), y.best(), 0.0), d: v3(1.0, m.best(), 0.0), ext: Extent::Line }), s.sure && ok && fine))
+    let (m, known) = value(&d, s)?;
+    Some((Value::Line(Line { p: v3(s.x(), y.best(), 0.0), d: v3(1.0, m.best(), 0.0), ext: Extent::Line }), fine(s) && ok && known && enough(y) && enough(m)))
 }
 
 /// The tangent at `x`, also a vertical one like that of ∛x at 0
@@ -279,18 +274,42 @@ pub fn tangent(f: &Fun, x: f64) -> Option<Value> {
     if let Some(m) = f.at(x, 1) {
         return line(v3(1.0, m, 0.0));
     }
-    let F::Con(i, q) = F::num(x) else { return None };
     let d = f.derivative(1);
-    let side = |dir| look(&d, Place::Beside(Point { i, q }, dir));
+    let side = |dir| look(&d, Place::Beside(Point::meant(x), dir));
     let (l, r) = (side(-1), side(1));
-    doubt(l.sure && r.sure);
-    if matches!((l.lim, r.lim), (Lim::Pole(a), Lim::Pole(b)) if a == b) { line(Y) } else { None }
+    if matches!((l.lim, r.lim), (Lim::Pole(a), Lim::Pole(b)) if a == b) {
+        doubt(l.sure && r.sure);
+        line(Y)
+    } else {
+        None
+    }
 }
 
-/// Is a point on the graph, as far as numbers can tell?
+/// Is a point on the graph? Fractions tell it exactly, other numbers as far as they can.
 fn is_on(f: &Fun, p: V3) -> bool {
-    let y = f.tape.val(p.x);
-    p.z.abs() <= 1e-9 && y.is_finite() && (y - p.y).abs() <= 1e-9 * (1.0 + y.abs() + p.y.abs())
+    let Some((y, _)) = crate::function::with_doubt(|| f.on(Point::meant(p.x), 0)).0 else { return false };
+    let q = Point::meant(p.y);
+    let known = Point::meant(p.x).q.known() && q.q.known();
+    let near = if known { 16.0 * f64::EPSILON } else { 1e-9 };
+    p.z.abs() <= 1e-9 && !y.widened(near * (y.mag() + p.y.abs() + if known { 0.0 } else { 1.0 })).and(q.i).is_empty()
+}
+
+/// A function with its pieces: the formula of each, and the same only where it is used
+fn pieces(f: &Fun) -> Vec<(Tape, Fun)> {
+    let ops = &f.tape.ops;
+    let Some(starts) = f.tape.pieces() else { return vec![((*f.tape).clone(), Fun::of((*f.tape).clone()))] };
+    let last = ops.len() - 1;
+    let part = |i: usize| &ops[starts[i]..starts.get(i + 1).copied().unwrap_or(last)];
+    // Condition and value in turns, and perhaps a value for the rest
+    let is_value = |i: usize| i % 2 == 1 || i == starts.len() - 1;
+    (0..starts.len())
+        .filter(|&i| is_value(i))
+        .map(|i| {
+            let mut only: Vec<F> = (0..starts.len()).flat_map(|j| if j == i || !is_value(j) { part(j).to_vec() } else { vec![F::Con(NONE, Q::NONE)] }).collect();
+            only.push(ops[last].clone());
+            (Tape::new(part(i).to_vec()), Fun::of(Tape::new(only)))
+        })
+        .collect()
 }
 
 /// All tangents through a point. If it is on the graph, the one that touches there comes first.
@@ -299,21 +318,84 @@ fn tangents(f: &Fun, p: V3, r: Option<(f64, f64)>) -> Found {
         return Found { all: true, ..Found::default() };
     }
     let here = is_on(f, p);
-    let first = here.then(|| crate::function::with_doubt(|| tangent(f, p.x))).and_then(|(v, doubt)| Some((v?, !doubt)));
+    let own = crate::function::with_doubt(|| tangent(f, p.x));
+    let own = if let (Some(v), unsure) = own { Some((v, !unsure)) } else { None };
+    let (px, py) = (F::meant(p.x, 0.0), F::meant(p.y, 0.0));
+    let near = |x: f64| here && (x - p.x).abs() <= 1e-7 * (1.0 + p.x.abs());
     // f(x) + f'(x) (p − x) − q
-    let t = Tape::new(vec![
-        F::X, F::Call(f.tape.clone(), 0), F::X, F::Call(f.tape.clone(), 1), meant(p.x, 0.0), F::X, F::Sub, F::Mul, F::Add, meant(p.y, 0.0), F::Sub,
-    ]);
-    let near = |s: &Spot| here && (s.x() - p.x).abs() <= 1e-7 * (1.0 + p.x.abs());
-    let mut all = found(hunt(&t, 0, r), |s| if near(s) { None } else { touch(f, s) });
-    if let Some(v) = first {
-        // The others are only a bonus.
+    let through = |g: &std::sync::Arc<Tape>| {
+        Tape::new(vec![F::X, F::Call(g.clone(), 0), F::X, F::Call(g.clone(), 1), px.clone(), F::X, F::Sub, F::Mul, F::Add, py.clone(), F::Sub])
+    };
+    let mut all = Found { all: true, ..Found::default() };
+    let parts = pieces(f);
+    for (g, used) in &parts {
+        let t = through(&std::sync::Arc::new(g.clone()));
+        if let Some((m, b)) = linear(g) {
+            // A line is its own tangent, everywhere.
+            let off = m.interval().mul(I::at(p.x)).add(b.interval()).sub(I::at(p.y));
+            if let F::Con(_, qx) = px
+                && let F::Con(_, qy) = py
+            {
+                let v = m.mul(qx).add(b).sub(qy);
+                if (if v.known() { v.is_zero() } else { off.widened(1e-12 * (1.0 + p.y.abs())).has(0.0) })
+                    && let Some(x) = defined(used, p.x)
+                {
+                    let (m, y) = (m.interval().best(), used.tape.val(x));
+                    all.list.push((Value::Line(Line { p: v3(x, y, 0.0), d: v3(1.0, m, 0.0), ext: Extent::Line }), v.known()));
+                }
+            }
+            continue;
+        }
+        let range = r.or_else(|| [bound(&t, 0), bound(&through(&used.tape), 0)].into_iter().flatten().reduce(f64::min).map(|b| (-b, b)));
+        let s = match hunt(&t, 0, range) {
+            Ok(s) => s,
+            Err(why) => {
+                all.why = Some(why);
+                break;
+            }
+        };
+        all.all &= s.all;
+        for s in &s.list {
+            if near(s.x()) || used.tape.jet(s.p.i, 1).is_none() {
+                continue;
+            }
+            // At a seam, the whole function decides.
+            let (v, unsure) = crate::function::with_doubt(|| touch(f, s));
+            match v {
+                Some(v) => all.list.push(v),
+                None => all.all &= !unsure && s.sure,
+            }
+        }
+    }
+    let line = |v: &Value| if let Value::Line(l) = v { *l } else { Line { p: ORIGIN, d: Y, ext: Extent::Line } };
+    all.list.sort_by(|a, b| line(&a.0).p.x.total_cmp(&line(&b.0).p.x));
+    if let Some(v) = own.filter(|v| here || line(&v.0).d.x == 0.0) {
+        // The others are only a bonus. A vertical one goes through every point above it.
         if all.why.is_some() {
             all = Found { all: true, ..Found::default() };
         }
-        all.list.insert(0, v);
+        all.first = usize::from(here);
+        let k = if here { 0 } else { all.list.partition_point(|a| line(&a.0).p.x < p.x) };
+        all.list.insert(k, v);
     }
+    // One line can touch at two places.
+    let mut list: Vec<(Value, bool)> = vec![];
+    for v in std::mem::take(&mut all.list) {
+        let (a, x) = (line(&v.0), 1.0 + p.x.abs());
+        let same = |b: &Line| (a.d.x == 0.0) == (b.d.x == 0.0) && a.d.cross(b.d).len() <= 1e-10 * a.d.len() * b.d.len() && b.at(b.param(a.p)).dist(a.p) <= 1e-10 * (x + a.p.mag());
+        match list.iter_mut().find(|b| same(&line(&b.0))) {
+            Some(b) => b.1 |= v.1,
+            None => list.push(v),
+        }
+    }
+    all.list = list;
     all
+}
+/// Slope and height of a formula that is a line
+fn linear(t: &Tape) -> Option<(Q, Q)> {
+    let c = crate::calculus::polynomial(t)?;
+    let at = |i: usize| c.get(i).copied().unwrap_or(Q::ZERO);
+    (c.len() <= 2).then(|| (at(1), at(0)))
 }
 
 /// Common points of a graph and something else in the plane, from left to right
@@ -343,7 +425,7 @@ fn meet(f: &Arc<Fun>, o: &Value, r: Option<(f64, f64)>) -> Option<Found> {
             Some((z, _)) if !y.and(z).is_empty() => y.and(z),
             _ => y,
         };
-        Some((Value::Point(v3(s.x(), y.best(), 0.0)), s.sure && ok))
+        Some((Value::Point(v3(s.x(), y.best(), 0.0)), fine(s) && ok && enough(y)))
     };
     Some(match o {
         Value::Function(g) => found(hunt(&f.tape.minus(&g.tape), 0, r), |s| both(s, &g.tape)),
@@ -368,17 +450,18 @@ fn meet(f: &Arc<Fun>, o: &Value, r: Option<(f64, f64)>) -> Option<Found> {
                 }
                 found(hunt(&f.tape.minus(&g), 0, r), |s| both(s, &g).filter(|v| has(&v.0)))
             } else {
-                let x = meant(l.p.x, 0.0);
+                let x = F::meant(l.p.x, 0.0);
                 let F::Con(i, q) = x else { return None };
                 if r.is_some_and(|r| i.hi < r.0 || i.lo > r.1) {
                     return Some(Found { all: true, ..Found::default() });
                 }
                 let here = look(&f.tape, Place::On(Point { i, q }));
                 let list = match here.lim {
-                    Lim::At(y) => vec![(Value::Point(v3(l.p.x, y.best(), 0.0)), here.sure)],
+                    Lim::At(y) if y.is_finite() => vec![(Value::Point(v3(l.p.x, y.best(), 0.0)), here.sure && enough(y))],
                     _ => vec![],
                 };
-                Found { list: list.into_iter().filter(|v| has(&v.0)).collect(), all: here.lim != Lim::Unknown, why: None }
+                let all = matches!(here.lim, Lim::At(y) if y.is_finite()) || here.lim == Lim::Undefined && here.sure;
+                Found { list: list.into_iter().filter(|v| has(&v.0)).collect(), all, ..Found::default() }
             }
         }
         Value::Conic(c) => {
@@ -438,55 +521,29 @@ fn on_arc(c: &Conic, p: V3) -> f64 {
 
 /// The equation of a conic with f(x) instead of y
 fn substituted(c: &Conic, f: &Tape) -> Tape {
+    if c.is_circle() {
+        // (x − p)² + (f(x) − q)² − r²
+        let part = |x: &[F], p: f64| [x, &[F::meant(p, 0.0), F::Sub, F::Pow(2)]].concat();
+        return Tape::new([part(&[F::X], c.c.x), part(&f.ops, c.c.y), vec![F::Add, F::meant(c.a * c.a, 0.0), F::Sub]].concat());
+    }
+    let k = crate::show::equation(c);
+    let max = k.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let x2: &[F] = &[F::X, F::Pow(2)];
+    let of = |more: &[F]| [&f.ops[..], more].concat();
+    let terms = [x2.to_vec(), of(&[F::X, F::Mul]), of(&[F::Pow(2)]), vec![F::X], of(&[]), vec![F::num(-1.0)]];
     let mut ops = vec![];
-    // x·u + y·v in the axes of the conic
-    let along = |u: V3| {
-        let mut v: Vec<F> = vec![];
-        let mut part = |k: f64, what: &[F], c: f64| {
-            if k.abs() <= 1e-15 {
-                return;
-            }
-            let first = v.is_empty();
-            v.extend_from_slice(what);
-            v.extend([meant(c, 0.0), F::Sub]);
-            if k != 1.0 {
-                v.extend([meant(k, 0.0), F::Mul]);
-            }
-            if !first {
-                v.push(F::Add);
-            }
-        };
-        part(u.x, &[F::X], c.c.x);
-        part(u.y, &f.ops, c.c.y);
-        v
-    };
-    let (x, y) = (along(c.u), along(c.v));
-    let (aa, bb) = (meant(c.a * c.a, 0.0), meant(c.b * c.b, 0.0));
-    if c.kind == ConicKind::Parabola {
-        // y² − 4 a x
-        ops.extend(y);
-        ops.push(F::Pow(2));
-        ops.extend(x);
-        ops.extend([meant(4.0 * c.a, 0.0), F::Mul, F::Sub]);
-        return Tape::new(ops);
+    for (k, term) in k.iter().map(|k| k / max).zip(terms) {
+        // The axes of the conic are rounded, so that a factor 0 can be a little off.
+        if k.abs() <= 1e-14 {
+            continue;
+        }
+        let first = ops.is_empty();
+        ops.extend(term);
+        ops.extend([F::meant(k, 1.0), F::Mul]);
+        if !first {
+            ops.push(F::Add);
+        }
     }
-    // x² b² ± y² a² − a² b²; for circles without the factor
-    ops.extend(x);
-    ops.push(F::Pow(2));
-    if !c.is_circle() {
-        ops.extend([bb.clone(), F::Mul]);
-    }
-    ops.extend(y);
-    ops.push(F::Pow(2));
-    if !c.is_circle() {
-        ops.extend([aa.clone(), F::Mul]);
-    }
-    ops.push(if c.kind == ConicKind::Hyperbola { F::Sub } else { F::Add });
-    ops.push(aa);
-    if !c.is_circle() {
-        ops.extend([bb, F::Mul]);
-    }
-    ops.push(F::Sub);
     Tape::new(ops)
 }
 
@@ -494,11 +551,21 @@ fn substituted(c: &Conic, f: &Tape) -> Tape {
 
 /// A place where the function has a value, as close to `x` as a rough search finds one
 fn defined(f: &Fun, x: f64) -> Option<f64> {
+    let there = |x: &f64| f.tape.val(*x).is_finite();
     let near = [0.0].into_iter().chain((0..60).flat_map(|k| {
         let d = 1e-3 * 1.5f64.powi(k);
         [d, -d]
     }));
-    near.map(|d| x + d).find(|&x| f.tape.val(x).is_finite())
+    near.map(|d| x + d).find(there).or_else(|| {
+        // A short piece somewhere: between two places where something happens
+        (0..8).find_map(|k| {
+            let w = 10.0 * 8f64.powi(k);
+            let t = crate::graph::tears(&f.tape, x - w, x + w, w / 4096.0);
+            let at = |s: &crate::graph::Special| s.p.i.mid();
+            let mid = t.list.windows(2).map(|s| at(&s[0]) + (at(&s[1]) - at(&s[0])) * 0.5);
+            mid.chain(t.list.iter().map(at)).filter(there).min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs()))
+        })
+    })
 }
 
 /// The point of the graph in the picture that is nearest to `p`: distance in pixels, x and y
@@ -620,22 +687,27 @@ pub fn around(p: V3) -> Frame {
 
 /// The point of the graph that is nearest to `p`
 pub fn closest(f: &Fun, p: V3) -> Option<V3> {
+    if is_on(f, p)
+        && let Some(y) = f.at(p.x, 0)
+    {
+        return Some(v3(p.x, y, 0.0));
+    }
     let far = |x: f64| hypot(x - p.x, f.tape.val(x) - p.y);
-    let mut x = defined(f, p.x)?;
-    let mut r = far(x);
+    let mut r = far(defined(f, p.x)?);
     // Beyond that distance there is nothing nearer.
-    for _ in 0..4 {
-        let k = (0..=200).map(|i| p.x + r * (f64::from(i) / 100.0 - 1.0)).filter(|&x| far(x).is_finite()).min_by(|a, b| far(*a).total_cmp(&far(*b)))?;
-        if far(k) >= r {
+    for _ in 0..12 {
+        let even = (0..=200).map(|i| f64::from(i) / 100.0 - 1.0);
+        let steep = (0..60).flat_map(|k| [1.0, -1.0].map(|s| s * 0.6f64.powi(k)));
+        let k = even.chain(steep).map(|k| far(p.x + r * k)).filter(|d| d.is_finite()).fold(r, f64::min);
+        let done = k > 0.9 * r;
+        r = k;
+        if done {
             break;
         }
-        (x, r) = (k, far(k));
     }
-    if r == 0.0 {
-        return Some(v3(x, f.at(x, 0)?, 0.0));
-    }
-    let r = r * (1.0 + 1e-9);
-    let (px, py) = (meant(p.x, 0.0), meant(p.y, 0.0));
+    // Not narrower than what the numbers can tell apart
+    let r = r * (1.0 + 1e-9) + 1e-9 * (1.0 + p.x.abs());
+    let (px, py) = (F::meant(p.x, 0.0), F::meant(p.y, 0.0));
     let t = Tape::new([&[F::X, px, F::Sub, F::Pow(2)], &f.tape.ops[..], &[py, F::Sub, F::Pow(2), F::Add]].concat());
     let s = spots(&t, 1, p.x - r, p.x + r);
     doubt(s.all);
@@ -647,7 +719,7 @@ pub fn closest(f: &Fun, p: V3) -> Option<V3> {
     // Closer than the best one so far, or that one is all there is.
     let (q, sure) = all.min_by(|a, b| a.0.dist(p).total_cmp(&b.0.dist(p)))?;
     // At an open end the graph comes ever closer, but no point is the closest one.
-    if q.dist(p) > r * (1.0 + 1e-9) {
+    if q.dist(p) > r {
         return None;
     }
     doubt(sure);
@@ -661,7 +733,7 @@ fn number(v: I) -> Option<f64> {
         doubt(false);
         return None;
     }
-    doubt(v.width() <= 1e-9 * (1.0 + v.mag()));
+    doubt(enough(v));
     // Around 0, nothing but rounding is left of a tiny number.
     Some(if v.has(0.0) && v.width() < 1e-9 { 0.0 } else { v.best() })
 }
@@ -728,40 +800,59 @@ pub fn sum(op: Op, a: &[Value]) -> Option<Value> {
     }
     let sign = if x > y { -1.0 } else { 1.0 };
     let (x, y, k) = (x.min(y), x.max(y), k.round());
-    let w = I::at(y).sub(I::at(x)).div(I::at(k));
-    let at = |i: f64| if i == k { y } else { x + (y - x) * i / k };
-    let exact = |i: f64| I::at(x).add(w.mul(I::at(i)));
+    let (from, to, n) = (Point::meant(x), Point::meant(y), k as i128);
+    // The places as fractions, if the ends are some: thirds, where the numbers of the machine
+    // are beside a jump
+    let along = |i: Point| {
+        let q = from.q.add(to.q.sub(from.q).mul(i.q).div(Q::int(n)));
+        if q.known() { Point::frac(q) } else { Point { i: from.i.add(to.i.sub(from.i).mul(i.i).div(I::at(k))), q } }
+    };
+    let at = |i: usize| match i as i128 {
+        0 => from,
+        i if i == n => to,
+        i => along(Point::frac(Q::int(i))),
+    };
+    let ends: Vec<Point> = (0..=k as usize).map(at).collect();
+    let x_of = |p: &Point| p.i.mid();
+    let w = to.i.sub(from.i).div(I::at(k));
+    let height = |p: Point| {
+        let (v, sure) = f.on(p, 0)?;
+        doubt(sure);
+        Some(v)
+    };
     let mut total = ZERO;
     let mut bars = vec![];
     match op {
         Op::LowerSum | Op::UpperSum => {
-            let Some((v, sure)) = steps(&f.tape, x, y, (end(x, -1.0), end(y, 1.0)), k as usize) else {
+            let Some((v, sure)) = steps(&f.tape, &ends) else {
                 doubt(false);
                 return None;
             };
             doubt(sure);
-            for (i, (min, max)) in v.into_iter().enumerate() {
+            for (e, (min, max)) in ends.windows(2).zip(v) {
                 let h = if op == Op::LowerSum { min } else { max };
                 total = total.add(h);
-                bars.push([at(i as f64), at(i as f64 + 1.0), h.mid(), h.mid()]);
+                bars.push([x_of(&e[0]), x_of(&e[1]), h.mid(), h.mid()]);
             }
         }
         Op::RectangleSum => {
-            let part = if a.len() > 4 { n(4)? } else { 0.5 };
+            let part = if a.len() > 4 { a[4].number()? } else { 0.5 };
             if !(0.0..=1.0).contains(&part) {
                 return None;
             }
-            for i in 0..k as usize {
-                let h = height(&f, exact(i as f64 + part), at(i as f64 + part))?;
+            let part = Point::meant(part);
+            for (i, e) in ends.windows(2).enumerate() {
+                let i = Q::int(i as i128);
+                let h = height(along(Point { i: part.i.add(i.interval()), q: part.q.add(i) }))?;
                 total = total.add(h);
-                bars.push([at(i as f64), at(i as f64 + 1.0), h.mid(), h.mid()]);
+                bars.push([x_of(&e[0]), x_of(&e[1]), h.mid(), h.mid()]);
             }
         }
         _ => {
-            let h: Vec<I> = (0..=k as usize).map(|i| height(&f, exact(i as f64), at(i as f64))).collect::<Option<_>>()?;
-            for (i, h) in h.windows(2).enumerate() {
+            let h: Vec<I> = ends.iter().map(|p| height(*p)).collect::<Option<_>>()?;
+            for (e, h) in ends.windows(2).zip(h.windows(2)) {
                 total = total.add(h[0].add(h[1]).scale(0.5));
-                bars.push([at(i as f64), at(i as f64 + 1.0), h[0].mid(), h[1].mid()]);
+                bars.push([x_of(&e[0]), x_of(&e[1]), h[0].mid(), h[1].mid()]);
             }
         }
     }
@@ -769,18 +860,6 @@ pub fn sum(op: Op, a: &[Value]) -> Option<Value> {
     let mid = bars[bars.len() / 2];
     let at = v3(0.5 * (mid[0] + mid[1]), 0.25 * (mid[2] + mid[3]), 0.0);
     Some(Value::Area(Arc::new(Area { v: sign * v, at, from: x, to: y, f, g: None, bars })))
-}
-
-/// The value at a place that is a third of something: at a jump, only the place itself counts.
-fn height(f: &Fun, x: I, near: f64) -> Option<I> {
-    let j = f.tape.jet(x, 2);
-    if j.def && j.cont && j.c[0].is_finite() {
-        let m = x.mid();
-        let v = if j.smooth > 0 { j.c[0].and(f.tape.range(I::at(m)).add(j.c[1].mul(x.sub(I::at(m))))) } else { j.c[0] };
-        return Some(v);
-    }
-    let q = Q::within(x);
-    f.at(if q.known() { q.interval().mid() } else { near }, 0).map(I::at)
 }
 
 #[cfg(test)]
@@ -816,6 +895,113 @@ mod tests {
         assert!(wrong.is_empty(), "\n{wrong}");
     }
 
+    /// What reviewers found, each case checked by hand
+    #[test]
+    fn cases_from_reviews() {
+        all(&[
+            // Undefined far out, but not yet where the search starts
+            ("Root(sqrt(9-x^2))", "(-3, 0) (3, 0)"),
+            ("Extremum(x sqrt(16-x^2))", "(-2.828427, -8) (2.828427, 8)"),
+            ("Extremum(sqrt(1-(x-3)^2))", "(3, 1)"),
+            ("Root(ln(9-x^2))", "(-2.828427, 0) (2.828427, 0)"),
+            ("Root(asin(x-3))", "(3, 0)"),
+            ("Root(sqrt(4-x)-sqrt(x-1))", "(2.5, 0)"),
+            ("Area(sqrt(9-x^2),-sqrt(9-x^2))", "28.274334"),
+            ("f(x) = sqrt(25-x^2); y = 3; Intersect(f, g)", "(-4, 3) (4, 3)"),
+            ("f(x) = sqrt(16-x^2); A = (0, 8); Tangent(A, f)", "y=1.732051x+8 y=-1.732051x+8"),
+            ("Asymptote(ln(x-3))", "x=3"),
+            ("Asymptote(ln(x^2-9))", "x=-3 x=3"),
+            ("Asymptote(ln(9-(x-5)^2))", "x=2 x=8"),
+            ("Asymptote(1/sqrt(7-x))", "x=7 y=0x+0"),
+            ("Asymptote(sqrt(x^2-9))", "y=-1x+0 y=1x+0"),
+            ("Integral(acos((1+ln(x))/ln(x)^2), 0, 0.1)", "0.178605"),
+            // Lines that the graph approaches faster than any power
+            ("Asymptote(1/(1+e^(-x)))", "y=0x+0 y=0x+1"),
+            ("Asymptote(1/cosh(x))", "y=0x+0"),
+            ("Asymptote(x+e^(1-0.1x))", "y=1x+0"),
+            ("Asymptote(tanh(11x))", "y=0x+-1 y=0x+1"),
+            ("Asymptote(x+e^(-20x^2))", "y=1x+0"),
+            ("Asymptote(x+1/ln(x))", "x=1 y=1x+0"),
+            ("Asymptote(x+ln(x))", "x=0"),
+            ("Asymptote(x+sin(x))", "none Asymptote(x+sin(x))"),
+            ("Asymptote((pi*x^2+x)/x)", "none Asymptote((pi*x^2+x)/x)"),
+            ("Asymptote(sqrt(x^2+x^x))", "y=0x+1"),
+            ("Asymptote(1/x+1e9)", "x=0 y=0x+1000000000"),
+            ("a = 1.234567891; f(x) = x^6/(x-a)-x^5-a x^4-a^2 x^3-a^3 x^2-a^4 x; Asymptote(f)", "x=1.234568 y=0x+2.867972"),
+            // Sign and steps are not constant.
+            ("f(x) = x sign(x); f'(0)", "-"),
+            ("f(x) = 2floor(x); f'(0)", "-"),
+            ("f(x) = cos(x) sign(x); f'(0)", "-"),
+            // Pieces that fit
+            ("f(x) = If(x<1, x^2, 2x-1); f'(1)", "2"),
+            ("f(x) = If(x<1, x^2, 2x-1); f''(1)", "-"),
+            ("f(x) = x abs(x); f'(0)", "0"),
+            ("f(x) = abs(x)^3; f''(0)", "0"),
+            // A jump at the end of a bar counts for one side only.
+            ("LowerSum(floor(x), 0, 2, 2)", "1"),
+            ("UpperSum(ceil(x), 0, 2, 2)", "3"),
+            ("UpperSum(If(x<1, x, 0), 0, 2, 2)", "1"),
+            ("LowerSum(floor(10x), 0, 1, 10)", "4.5"),
+            ("LowerSum(floor(3x), 0, 1, 3)", "1"),
+            ("RectangleSum(sign(x-1/3), 0, 1, 3, 0)", "0"),
+            ("RectangleSum(If(x<=4/3, -x/3, 3x+1), 1/3, 7/3, 6, 1)", "6.666667"),
+            // Calculated numbers are the fractions that they stand for.
+            ("f(x) = If(x<=4/3, -x/3, 3x+1); f(4/3)", "-0.444444"),
+            ("f(x) = floor(3x-1); f(1/3)", "0"),
+            ("f(x) = floor(x); f(0.3/0.1)", "3"),
+            ("f(x) = If(x==0.3, 1, 0); f(0.1+0.2)", "1"),
+            ("f(x) = 1/(x-1); f(1.0000001)", "10000000"),
+            ("a = 1/3; f(x) = floor(3a)+x; f(0)", "1"),
+            ("a = 1/3; f(x) = 1/(x-3a); f(1)", "-"),
+            ("a = 1/3; f(x) = (3x-1)/(x-a); Root(f)", "none"),
+            ("f(x) = 1/x; f(1e-320)", "-?"),
+            // 0 divided by something that could be 0
+            ("f(x) = (x^2-2)/(x-sqrt(2)); f(sqrt(2))", "-"),
+            ("f(x) = sin(x)/(x-pi); f(pi)", "-"),
+            ("f(x) = (x-x)/(sqrt(3)^2-3); f(3)", "-?"),
+            // Must not crash
+            ("Root(ln(x+x^x))", "range Root(ln(x+x^x))"),
+            ("a = 0; f(x) = e^(x*(e^x)^(a*x)); Root(f)", "none"),
+            ("Asymptote(atan(x*sinh(x)^(0x)))", "y=0x+1.570796"),
+            // Zeros that rounding hides are shown, but not as proven.
+            ("Root(x^2-20000pi*x+100000000pi^2)", "(31415.926536, 0)?"),
+            ("Extremum(x-(1+1/10^17)*sin(x), -1, 1)", "unproven Extremum(x-(1+1/10^17)*sin(x), -1, 1)"),
+            ("Root(floor(x)*sqrt(0.00000001-(x-0.3)^2), -10, 10)", "flat Root(floor(x)*sqrt(0.00000001-(x-0.3)^2), -10, 10)"),
+            ("Root((x-7)^1.5-x+7)", "(7, 0) (8, 0)"),
+            ("Extremum(x+sin(x), 0, 10)", "none Extremum(x+sin(x), 0, 10)"),
+            // A place that is only known roughly
+            ("Integral(floor(sin(x))+5, 1, 2)", "5?"),
+            ("Area(atan(x), sin(x), -1, 3)", "0.716387"),
+            ("Area(x^2, x^2, 0, 1)", "0"),
+            ("Area(sin(2x), 2sin(x)cos(x), 0, 3)", "0"),
+            // Large powers
+            ("f(x) = x^1001; f(-1)", "-1"),
+            ("Extremum(x^1002-1)", "(0, -1)"),
+            ("Extremum(x-floor(x))", "none Extremum(x-floor(x))"),
+            ("Extremum(x+abs(x-3)*2)", "(3, 3)"),
+            ("root(3, 8)", "2"),
+            ("f(x) = root(4, x); f(16)", "2"),
+            ("f(x) = If(sqrt(-1)<2, 1, x); f(5)", "-"),
+            ("f(x) = If(sqrt(-1)>2, 1, x); f(5)", "-"),
+            // Tangents
+            ("f(x) = If(x<1, x^2, 3-x); A = (2, 1); Tangent(A, f)", "y=-1x+3 y=0.535898x+-0.071797"),
+            ("f(x) = cbrt(x); A = (0, 1); Tangent(A, f)", "x=0 y=0.148148x+1"),
+            ("f(x) = x^4-2x^2; A = (0, -1); Tangent(A, f)", "y=0x+-1 - - -"),
+            ("f(x) = x^2; A = (0, -0.0000000001); Tangent(A, f)", "y=-0.00002x+0 y=0.00002x+0"),
+            ("f(x) = sin(x)+x; A = (0, 0); Tangent(A, f)", "y=2x+0"),
+            // Crossings
+            ("f(x) = x^2; x = -y^2; Intersect(f, c, 0, 5)", "(0, 0)"),
+            ("f(x) = floor(x); x*y = 2; Intersect(f, c)", "empty"),
+            ("f(x) = floor(x); g(x) = 0.5x^2; Intersect(f, g)", "(0, 0) (1.414214, 1) (2, 2)"),
+            ("f(x) = e^(1000x); x = 1; Intersect(f, g)", "unproven"),
+            // Distances
+            ("f(x) = 0.5x+1; A = (-2.6, -0.3); Distance(A, f)", "0"),
+            ("f(x) = x^2, 5<=x<=6; A = (0, 0); Distance(A, f)", "25.495098"),
+            ("f(x) = 1/x, 0<x<=2; A = (0, 0); Distance(A, f)", "1.414214"),
+            ("f(x) = x^2; A = (1, 1.0000001); Distance(A, f)", "0"),
+            ("f(x) = x^2, x>0; A = (-1, 0); Distance(A, f)", "-"),
+        ]);
+    }
     #[test]
     fn zeros_and_extrema() {
         all(&[

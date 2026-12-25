@@ -40,17 +40,21 @@ impl Q {
     }
     /// The number that `v` stands for: 1/10 for 0.1. Longer ones are taken as the machine has them.
     pub fn decimal(v: f64) -> Q {
+        Q::typed(v, 15).unwrap_or_else(|| Q::exact(v))
+    }
+    /// The same, but only if `v` has at most so many digits: then somebody can have typed it.
+    pub fn typed(v: f64, most: usize) -> Option<Q> {
         let s = format!("{v:e}");
-        let Some((m, e)) = s.split_once('e') else { return Q::NONE };
+        let (m, e) = s.split_once('e')?;
         let digits: String = m.chars().filter(char::is_ascii_digit).collect();
-        let (Ok(e), Ok(n)) = (e.parse::<i32>(), digits.parse::<i128>()) else { return Q::NONE };
-        if digits.len() > 15 {
-            return Q::exact(v);
+        let (e, n) = (e.parse::<i32>().ok()?, digits.parse::<i128>().ok()?);
+        if digits.len() > most {
+            return None;
         }
         let n = if v < 0.0 { -n } else { n };
         let e = e + 1 - digits.len() as i32;
         let p = 10i128.checked_pow(e.unsigned_abs());
-        if e >= 0 { Q::new(p.and_then(|p| p.checked_mul(n)), Some(1)) } else { Q::new(Some(n), p) }
+        Some(if e >= 0 { Q::new(p.and_then(|p| p.checked_mul(n)), Some(1)) } else { Q::new(Some(n), p) })
     }
     /// The number of the machine itself, which is a fraction too
     pub fn exact(v: f64) -> Q {

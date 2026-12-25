@@ -135,7 +135,7 @@ Here `f` and `g` are functions, `h` a line, `A` a point, and `r` a number. Where
 | `f(2)`, `f'(2)`, `f(r)` | Value of the function or of its derivative |
 | `Point(f)` | Point that moves on the graph |
 | `Root(f)`, `Root(sin(x), 0, 10)` | Zeros |
-| `Extremum(f)`, `Extremum(sin(x), 0, 10)` | Local maxima and minima |
+| `Extremum(f)`, `Extremum(sin(x), 0, 10)` | Local maxima and minima, also at corners. A jump is none, even if the value there is the largest nearby |
 | `InflectionPoint(f)`, `InflectionPoint(sin(x), 0, 10)` | Inflection points |
 | `Asymptote(1/(x - 1))`, `Asymptote(tan(x), 0, 10)` | Asymptotes: first the vertical ones, then the others |
 | `Intersect(f, g)`, `Intersect(f, h)`, `Intersect(f, Circle(A, 2))`, `Intersect(sin(x), h, -9, 9)` | Common points of a graph with another graph, a line, a conic or a polygon |

@@ -1237,7 +1237,7 @@ impl Engine {
                     paint(&mut self.doc, &ids);
                     made.extend(ids);
                 }
-                Err(e) if e.key == "empty" || e.key == "none" => {
+                Err(e) if ["empty", "none", "unproven"].contains(&e.key) => {
                     // Nothing in common right now: no step to undo, but a word about it.
                     self.cancel();
                     self.notice = Some(e);
@@ -1753,6 +1753,7 @@ impl Engine {
         };
         let x: Vec<f64> = (0..=n as u32).map(|i| round(a + d * f64::from(i))).collect();
         let digits = self.set.digits as usize;
+        crate::function::set_digits(digits);
         let list = |items: Vec<Option<String>>| {
             let mut t = String::from("[");
             for (i, v) in items.iter().enumerate() {

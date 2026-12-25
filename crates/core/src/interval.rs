@@ -60,7 +60,7 @@ fn sum(a: f64, b: f64, low: bool) -> f64 {
 }
 /// Are the numbers in the range in which [`mul_err`] is exact?
 fn safe(a: f64, b: f64, p: f64) -> bool {
-    p.abs() > 1e-240 && a.abs() < 1e290 && b.abs() < 1e290
+    p.abs() > 1e-240 && p.abs() < 1e300 && a.abs() < 1e290 && b.abs() < 1e290
 }
 fn mul(a: f64, b: f64, low: bool) -> f64 {
     // Also 0 · ∞: the end is not reached, products with it are 0.
@@ -292,7 +292,8 @@ impl I {
             if v == 0.0 && x == 0.0 || v.is_infinite() && (x == 0.0 || x.is_infinite()) {
                 return I::at(v);
             }
-            let w = wide(v, v, ULP);
+            // For exponents in the billions, the `pow` of WebAssembly is less exact. Measured: 655 units
+            let w = if e.abs() < 1e9 { wide(v, v, ULP) } else { I { lo: v * (1.0 - 1e-12), hi: v * (1.0 + 1e-12) } };
             I { lo: w.lo.clamp(0.0, f64::MAX), hi: w.hi }
         };
         // It rises or falls in both numbers, so the corners are enough.

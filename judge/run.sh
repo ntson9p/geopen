@@ -13,7 +13,7 @@ cargo build -q --release -p geopen-core --example judge
 bin="${CARGO_TARGET_DIR:-target}/release/examples/judge"
 bad=0
 for set in chosen random; do
-  for kind in graphs calculus; do
+  for kind in graphs calculus commands; do
     echo "== $set formulas$([ $set = random ] && echo ", seed $seed" || true): $kind"
     "$bin" $kind < "$work/$set" > "$work/json"
     "$python" -W ignore judge/$kind.py < "$work/json" || bad=1

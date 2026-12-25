@@ -1,7 +1,7 @@
 //! Prints what the engine makes of formulas, for the independent checks in `judge/`.
 //!
-//! `cargo run --release --example judge -- graphs < cases`, or `calculus` instead of `graphs`: one case
-//! per line, `formula ; x0 x1 y0 y1`
+//! `cargo run --release --example judge -- graphs < cases`, or `calculus` or `commands` instead of `graphs`:
+//! one case per line, `formula ; x0 x1 y0 y1`
 
 use std::io::Read;
 
@@ -9,6 +9,38 @@ use geopen_core::calculus;
 use geopen_core::doc::Doc;
 use geopen_core::graph::Frame;
 use geopen_core::value::Value;
+
+/// What a command gives, as it is shown: numbers, null for undefined, and whether it is marked with ≈
+fn ask(d: &mut Doc, src: &str) -> String {
+    let start = std::time::Instant::now();
+    let r = match d.define(src) {
+        Err(e) => format!("{:?}", e.key),
+        Ok(ids) => {
+            let one = |v: &Value| match v {
+                Value::Point(p) => format!("[{:?},{:?}]", p.x, p.y),
+                Value::Line(l) => format!("[{:?},{:?},{:?},{:?}]", l.p.x, l.p.y, l.d.x, l.d.y),
+                v => v.number().map_or("null".into(), |v| format!("[{v:?}]")),
+            };
+            let list: Vec<_> = ids.iter().map(|&i| format!("[{},{}]", one(d.value(i)), u8::from(d.in_doubt(i)))).collect();
+            format!("[{}]", list.join(","))
+        }
+    };
+    format!("[{src:?},{r},{:.1}]", start.elapsed().as_secs_f64() * 1000.0)
+}
+
+/// Commands without a range, at special places and with special parts
+fn commands() -> Vec<String> {
+    let mut out: Vec<String> = ["Root(f)", "Extremum(f)", "InflectionPoint(f)", "Asymptote(f)"].map(String::from).into();
+    for p in ["0", "1", "-1", "2", "1/3", "4/3", "0.3", "-0.7", "1.0000001", "pi", "pi/2", "sqrt(2)", "1000"] {
+        out.extend([format!("f({p})"), format!("f'({p})"), format!("f''({p})"), format!("Tangent({p}, f)")]);
+    }
+    for (a, b, n) in [("0", "2", 2), ("-1", "1", 5), ("1/3", "7/3", 6), ("0.1", "0.7", 3), ("-3", "4", 7)] {
+        out.extend(["LowerSum", "UpperSum", "TrapezoidalSum"].map(|c| format!("{c}(f, {a}, {b}, {n})")));
+        out.extend(["0", "0.5", "1"].map(|t| format!("RectangleSum(f, {a}, {b}, {n}, {t})")));
+    }
+    out.extend(["(0, 0)", "(1, 2)", "(-3, 0.5)"].map(|p| format!("ClosestPoint({p}, f)")));
+    out
+}
 
 fn main() {
     let mut src = String::new();
@@ -55,6 +87,10 @@ fn main() {
                 let spots: Vec<_> = spots.iter().map(|s| format!("[[{}],{},{}]", list(s), s.all, s.flat)).collect();
                 let v = v.map_or("null".into(), |v| format!("[{:?},{:?}]", v.lo, v.hi));
                 out.push(format!("{{\"f\":{:?},\"view\":{n:?},\"ms\":{ms:.3},\"each\":{each:?},\"spots\":[{}],\"integral\":{v}}}", f.trim(), spots.join(",")));
+            }
+            "commands" => {
+                let all: Vec<_> = commands().iter().map(|c| ask(&mut d, c)).collect();
+                out.push(format!("{{\"f\":{:?},\"view\":{n:?},\"all\":[{}]}}", f.trim(), all.join(",")));
             }
             _ => panic!("{mode}?"),
         }

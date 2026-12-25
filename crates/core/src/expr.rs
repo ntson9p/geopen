@@ -371,6 +371,10 @@ impl Expr {
                     Value::Angle(a) => Some(a.v),
                     _ => None,
                 };
+                // √−1 is neither smaller nor larger than 2.
+                if [&x, &y].iter().any(|v| real(v).is_some_and(f64::is_nan)) {
+                    return None;
+                }
                 // Rounding errors do not count: 0.1 + 0.2 is 0.3.
                 let same = |x: f64, y: f64| (x - y).abs() <= 1e-10 * x.abs().max(y.abs()).max(1.0);
                 let place = |v: &Value| match v {
@@ -477,8 +481,9 @@ impl Expr {
                     Func::Min => n(x.min(num(v.get(1)?)?)),
                     Func::Max => n(x.max(num(v.get(1)?)?)),
                     Func::Cbrt => n(x.cbrt()),
+                    // root(n, x)
                     Func::Root => {
-                        let k = num(v.get(1)?)?;
+                        let (k, x) = (x, num(v.get(1)?)?);
                         let odd = k.fract() == 0.0 && k % 2.0 != 0.0;
                         if k < 1.0 || k.fract() != 0.0 {
                             return None;

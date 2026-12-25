@@ -5,11 +5,13 @@ use crate::math::*;
 use crate::ops::{Kind, Op};
 use crate::value::*;
 
-/// Rounds to `d` decimals without trailing zeros and without "-0".
+/// Rounds to `d` decimals without trailing zeros and without "-0". The numbers of the machine have not
+/// more than 14 digits that can be trusted.
 pub fn number(v: f64, d: usize) -> String {
     if v.abs() >= 1e15 {
         return format!("{v:.3e}");
     }
+    let d = if v.abs() < 100.0 { d.min(13) } else { d.min(13usize.saturating_sub(v.abs().log10() as usize)) };
     let s = format!("{v:.d$}");
     let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { &s };
     if s == "-0" || s.is_empty() { "0".into() } else { s.replace('-', "−") }
@@ -55,16 +57,18 @@ fn square(v: &str, c: f64, d: usize) -> String {
 }
 
 /// Scales coefficients so that equations look like the ones in a textbook. `vars` are the
-/// places that belong to each variable: at least one of them must stay visible.
-fn tidy(k: &mut [f64], vars: &[&[usize]], d: usize) {
-    let max = k.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-    k.iter_mut().filter(|v| v.abs() <= 1e-9 * max).for_each(|v| *v = 0.0);
-    let Some(first) = k.iter().copied().find(|v| v.abs() > 1e-9 * max) else { return };
+/// places that belong to each variable: at least one of them must stay visible. What is smaller
+/// than the part `noise` of the largest one is nothing but rounding.
+fn tidy(k: &mut [f64], vars: &[&[usize]], d: usize, noise: f64) {
+    // A number without a variable can be as large as it likes: y = 0.001 x + 1000000
+    let max = vars.iter().flat_map(|v| v.iter()).fold(0.0f64, |m, &i| m.max(k[i].abs()));
+    k.iter_mut().filter(|v| v.abs() <= noise * max).for_each(|v| *v = 0.0);
+    let Some(first) = k.iter().copied().find(|v| *v != 0.0) else { return };
     // Small whole numbers if possible, otherwise a leading 1.
-    let base = k.iter().filter(|v| v.abs() > 1e-9 * max).fold(f64::INFINITY, |m, v| m.min(v.abs()));
+    let base = k.iter().filter(|v| **v != 0.0).fold(f64::INFINITY, |m, v| m.min(v.abs()));
     let mut f = 1.0 / first;
     let least = vars.iter().map(|v| v.iter().fold(0.0f64, |m, &i| m.max(k[i].abs()))).filter(|&v| v > 0.0).fold(f64::INFINITY, f64::min);
-    if least * f.abs() < 10f64.powi(1 - d as i32).min(1.0) {
+    if least * f.abs() < 10f64.powi(1 - d as i32).clamp(1e-3, 1.0) {
         f = first.signum() / least;
     }
     for m in 1..=12 {
@@ -76,7 +80,7 @@ fn tidy(k: &mut [f64], vars: &[&[usize]], d: usize) {
     }
     for v in k.iter_mut() {
         *v *= f;
-        if (*v - v.round()).abs() < 1e-6 {
+        if (*v - v.round()).abs() < 1e-6 && v.round() != 0.0 {
             *v = v.round();
         }
     }
@@ -97,18 +101,18 @@ pub fn value(v: &Value, d: usize) -> String {
             Extent::Segment => number(l.d.len(), d),
             _ if l.d.z == 0.0 && l.p.z == 0.0 => {
                 let mut k = [l.d.y, -l.d.x, l.d.y * l.p.x - l.d.x * l.p.y];
-                tidy(&mut k, &[&[0], &[1]], d);
+                tidy(&mut k, &[&[0], &[1]], d, 1e-12);
                 format!("{} = {}", sum(&[(k[0], "x"), (k[1], "y")], d), number(k[2], d))
             }
             _ => {
                 let mut k = [l.d.x, l.d.y, l.d.z];
-                tidy(&mut k, &[&[0], &[1], &[2]], d);
+                tidy(&mut k, &[&[0], &[1], &[2]], d, 1e-12);
                 format!("{} + λ {}", point3(l.p, d), point3(v3(k[0], k[1], k[2]), d))
             }
         },
         Value::Plane(p) => {
             let mut k = [p.n.x, p.n.y, p.n.z, p.n.dot(p.p)];
-            tidy(&mut k, &[&[0], &[1], &[2]], d);
+            tidy(&mut k, &[&[0], &[1], &[2]], d, 1e-12);
             format!("{} = {}", sum(&[(k[0], "x"), (k[1], "y"), (k[2], "z")], d), number(k[3], d))
         }
         Value::Conic(c) => conic(c, d),
@@ -300,6 +304,22 @@ pub fn degrees(a: f64, d: usize) -> String {
     number(a * 180.0 / PI, d) + "°"
 }
 
+/// The equation of a conic in the drawing plane: the factors of x², xy, y², x and y, and the number
+/// on the other side
+pub fn equation(c: &Conic) -> [f64; 6] {
+    let q = c.implicit();
+    let (u, v, o) = (c.u, c.v, c.c);
+    let (ou, ov) = (o.dot(u), o.dot(v));
+    [
+        q[0] * u.x * u.x + q[2] * v.x * v.x,
+        2.0 * (q[0] * u.x * u.y + q[2] * v.x * v.y),
+        q[0] * u.y * u.y + q[2] * v.y * v.y,
+        -2.0 * (q[0] * ou * u.x + q[2] * ov * v.x) + q[3] * u.x,
+        -2.0 * (q[0] * ou * u.y + q[2] * ov * v.y) + q[3] * u.y,
+        -(q[0] * ou * ou + q[2] * ov * ov - q[3] * ou + q[5]),
+    ]
+}
+
 fn conic(c: &Conic, d: usize) -> String {
     if c.arc.is_some() {
         return number(c.length().unwrap_or(0.0), d);
@@ -310,19 +330,8 @@ fn conic(c: &Conic, d: usize) -> String {
     if c.is_circle() {
         return format!("{} + {} = {}", square("x", c.c.x, d), square("y", c.c.y, d), number(c.a * c.a, d));
     }
-    // Implicit equation in world coordinates.
-    let q = c.implicit();
-    let (u, v, o) = (c.u, c.v, c.c);
-    let (ou, ov) = (o.dot(u), o.dot(v));
-    let mut k = [
-        q[0] * u.x * u.x + q[2] * v.x * v.x,
-        2.0 * (q[0] * u.x * u.y + q[2] * v.x * v.y),
-        q[0] * u.y * u.y + q[2] * v.y * v.y,
-        -2.0 * (q[0] * ou * u.x + q[2] * ov * v.x) + q[3] * u.x,
-        -2.0 * (q[0] * ou * u.y + q[2] * ov * v.y) + q[3] * u.y,
-        -(q[0] * ou * ou + q[2] * ov * ov - q[3] * ou + q[5]),
-    ];
-    tidy(&mut k, &[&[0, 1, 3], &[2, 1, 4]], d);
+    let mut k = equation(c);
+    tidy(&mut k, &[&[0, 1, 3], &[2, 1, 4]], d, 1e-9);
     format!(
         "{} = {}",
         sum(&[(k[0], "x²"), (k[1], "xy"), (k[2], "y²"), (k[3], "x"), (k[4], "y")], d),
@@ -343,6 +352,11 @@ mod tests {
         assert_eq!(value(&Value::Conic(c), 2), "(x − 1)² + (y + 2)² = 4");
         assert_eq!(number(-0.001, 2), "0");
         assert_eq!(number(1200.0, 2), "1200");
+        assert_eq!(number(1e11 / 11.0, 12), "9090909090.9091");
+        // The tangent of x³ at 1000 is not vertical.
+        let steep = Value::Line(Line { p: V3 { x: 1000.0, y: 1e9, z: 0.0 }, d: V3 { x: 1.0, y: 3e6, z: 0.0 }, ext: Extent::Line });
+        assert_eq!((value(&steep, 2), value(&steep, 10)), ("3000000x − y = 2000000000".into(), "3000000x − y = 2000000000".into()));
+        assert_eq!(number(123456789012345.0, 5), "123456789012345");
         let e = Conic { kind: ConicKind::Ellipse, c: ORIGIN, u: X, v: Y, a: 5.0, b: 3.0, arc: None, sector: false };
         assert_eq!(value(&Value::Conic(e), 2), "9x² + 25y² = 225");
     }
