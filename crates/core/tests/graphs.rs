@@ -257,6 +257,9 @@ fn fit_shows_what_matters() {
         (&["f(x) = sin(x)"], &[[3.0, 1.0], [-3.0, -1.0]]),
         (&["f(x) = 5000 - 20x"], &[[250.0, 0.0]]),
         (&["f(x) = 0.001 x^2 - 0.001"], &[[1.0, 0.0], [-1.0, 0.0], [0.0, -0.001]]),
+        (&["f(x) = 1/x + 4", "Integral(f, 1, 3)"], &[[1.0, 5.0], [1.0, 0.0], [3.0, 4.3]]),
+        (&["f(x) = 1/sqrt(x)", "Integral(f, 0, 1)"], &[[0.0, 0.0], [1.0, 1.0], [0.1, 3.0]]),
+        (&["f(x) = 4 - x", "UpperSum(f, -4, 3, 7)"], &[[-4.0, 8.0], [3.0, 0.0]]),
     ] {
         let mut f = Fig::new(cmds);
         f.0.fit(0);
@@ -271,6 +274,25 @@ fn fit_shows_what_matters() {
         let y: Vec<f64> = plot.runs.iter().flatten().map(|p| f.at(p.0, p.1)[1].clamp(0.0, 600.0)).collect();
         let (lo, hi) = y.iter().fold((f64::MAX, f64::MIN), |m, &v| (m.0.min(v), m.1.max(v)));
         assert!(hi - lo > 60.0, "{cmds:?} {lo} {hi}");
+    }
+    // Equal scales as long as they show enough
+    for (cmds, same) in [
+        (&["f(x) = x^4 - 5x^2 + 4"][..], true),
+        (&["f(x) = x^3 / 6 - 1.5x", "g(x) = f'(x)"], true),
+        (&["a = 1", "f(x) = 4 - x^2", "g(x) = a x", "s = Area(f, g)"], true),
+        (&["f(x) = x^10"], true),
+        (&["f(x) = tan(x)"], true),
+        (&["f(x) = 5"], true),
+        (&["f(x) = x^2 + 8"], true),
+        (&["f(x) = 1000x^2"], false),
+        (&["f(x) = 100 sin(x)"], false),
+        (&["f(x) = x^3 - 100x"], false),
+        (&["f(x) = x^2 / 1000"], false),
+        (&["f(x) = x^2", "g(x) = 100"], false),
+    ] {
+        let mut f = Fig::new(cmds);
+        f.0.fit(0);
+        assert_eq!(f.0.v2.ratio == 1.0, same, "{cmds:?} {}", f.0.v2.ratio);
     }
     // Circles stay round.
     let mut f = Fig::new(&["f(x) = 1000x^2", "c = Circle((0,0), 2)"]);

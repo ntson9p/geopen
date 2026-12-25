@@ -116,6 +116,48 @@ k = Locus(P, r)`,
     "A point on a rolling wheel", "Move or play the slider r: the point P draws a cycloid.",
     "Đường xicloit", "Kéo hoặc chạy thanh trượt r: điểm P vẽ nên đường xicloit."],
 
+  ["2d", `
+m = 1
+f(x) = (x^2 + m x + 1) / (x - 1)
+Asymptote(f)
+Extremum(f)`,
+    { "A,B": { color: red }, "g,h": helper, m: { range: [-5, 5, 0.1] } },
+    "A rational function", "Its asymptotes and extrema follow the slider. At m = −2 the pole is gone, and a single point is missing.",
+    "Hàm số phân thức", "Tiệm cận và cực trị thay đổi theo thanh trượt. Khi m = −2, tiệm cận đứng biến mất và đồ thị chỉ khuyết một điểm."],
+
+  ["2d", `
+f(x) = x^3/6 - 1.5x
+P = Point(f)
+t = Tangent(P, f)
+g(x) = f'(x)
+Q = (x(P), g(x(P)))
+s = Segment(P, Q)
+"slope {Slope(t)}"`,
+    { P: { at: [-2.4, 0], color: red }, t: { color: orange, label: "none" }, Q: { color: green }, g: { color: green }, s: helper, text1: { at: [-6.5, 4] } },
+    "Tangent and derivative", "The slope of the tangent at P is the height of Q. Drag P, and Q runs along the graph of the derivative.",
+    "Tiếp tuyến và đạo hàm", "Hệ số góc của tiếp tuyến tại P chính là tung độ của Q. Hãy kéo P, điểm Q sẽ chạy trên đồ thị của đạo hàm."],
+
+  ["2d", `
+n = 6
+f(x) = 2 + sin(x)
+u = UpperSum(f, 0, 6, n)
+l = LowerSum(f, 0, 6, n)
+i = Integral(f, 0, 6)
+"{l} ≤ {i} ≤ {u}"`,
+    { n: { range: [1, 60, 1] }, u: { color: red, fill: 0.12, label: "none" }, l: { color: green, fill: 0.25, label: "none" }, i: { fill: 0, width: 0.5, label: "none" }, text1: { at: [1, 3.8] } },
+    "From bars to the integral", "The bars below the graph are too small, those above it too large. With more bars, both come closer to the integral.",
+    "Từ hình chữ nhật đến tích phân", "Các hình chữ nhật nằm dưới đồ thị cho tổng nhỏ hơn, nằm trên cho tổng lớn hơn. Càng nhiều hình, hai tổng càng gần tích phân."],
+
+  ["2d", `
+a = 1
+f(x) = 4 - x^2
+g(x) = a x
+Intersect(f, g)
+s = Area(f, g)`,
+    { a: { range: [-3, 3, 0.1] }, "A,B": { color: red, label: "none" } },
+    "Area between two graphs", "Turn the line with the slider. For which slope is the area smallest?",
+    "Diện tích giữa hai đồ thị", "Hãy xoay đường thẳng bằng thanh trượt. Với hệ số góc nào thì diện tích nhỏ nhất?"],
+
   ["3d", `
 A = (-2, -2, 0)
 B = (2, -2, 0)

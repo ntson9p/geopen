@@ -3,11 +3,13 @@
 use crate::doc::*;
 use crate::draw::*;
 use crate::expr::Id;
+use crate::function::Fun;
 use crate::json::{Json, ObjW};
 use crate::math::*;
 use crate::ops::{Kind, Op};
 use crate::show;
 use crate::value::*;
+use std::sync::Arc;
 
 /// Settings that are saved with a construction.
 #[derive(Clone, Debug, PartialEq)]
@@ -573,7 +575,20 @@ pub fn extent(doc: &Doc, keep: impl Fn(&Node, &Value) -> bool) -> Vec<(V3, f64)>
             Value::Conic(c) => each(&[c.c, c.at(1.5)]),
             Value::Polygon(p) => each(p),
             Value::Sphere { c, r } => out.push((*c, *r)),
-            Value::Area(a) => each(&[v3(a.from, 0.0, 0.0), v3(a.to, 0.0, 0.0), a.at]),
+            Value::Area(a) => {
+                each(&[v3(a.from, 0.0, 0.0), v3(a.to, 0.0, 0.0), a.at]);
+                // Its height, but not that of a peak without end
+                let x = |i: u32| a.from + (a.to - a.from) * f64::from(i) / 16.0;
+                let of = |f: &Arc<Fun>| (0..=16).map(|i| v3(x(i), f.tape.val(x(i)), 0.0)).collect::<Vec<_>>();
+                let mut p = of(&a.f);
+                p.extend(a.g.iter().flat_map(of));
+                p.extend(a.bars.iter().flat_map(|b| [v3(b[0], b[2], 0.0), v3(b[1], b[3], 0.0)]));
+                p.retain(|p| p.y.is_finite());
+                p.sort_by(|p, q| p.y.abs().total_cmp(&q.y.abs()));
+                let most = p.get(p.len() / 2).map_or(0.0, |p| 100.0 * p.y.abs());
+                p.retain(|p| p.y.abs() <= most);
+                each(&p);
+            }
             Value::Solid(Solid::Poly { verts, .. }) => each(verts),
             Value::Solid(k) => {
                 k.rims().iter().for_each(|c| each(&ring(c)));

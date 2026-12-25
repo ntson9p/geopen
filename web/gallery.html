@@ -97,7 +97,7 @@
     $("dialog button").textContent = say[lang].close;
     $("main").replaceChildren(...examples.map((x) => {
       const figure = document.createElement("geo-pen");
-      for (const [k, v] of Object.entries({ view: x[0], lang, theme: "auto", toolbar: "off", panel: "off", controls: "off", grid: "off", axes: "off" })) figure.setAttribute(k, v);
+      for (const [k, v] of Object.entries({ view: x[0], lang, theme: "auto", toolbar: "off", panel: "off", controls: "off", grid: "off", axes: x[1].includes("(x) =") ? "on" : "off" })) figure.setAttribute(k, v);
       const [title, text] = lang === "vi" ? x.slice(5) : x.slice(3);
       const open = make("button", { textContent: say[lang].open });
       open.onclick = () => edit(title, x[0], (g) => { g.load(figure.save()); g.fit(); });

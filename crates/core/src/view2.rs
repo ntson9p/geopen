@@ -693,28 +693,38 @@ fn room(graphs: &[&Fun], other: &[(V3, f64)], round: bool, shape: f64) -> (V3, [
     // With the origin, if it is not far away
     let with_0 = |(a, b): (f64, f64)| if a - 3.0 * (b - a) <= 0.0 && b + 3.0 * (b - a) >= 0.0 { (a.min(0.0), b.max(0.0)) } else { (a, b) };
     let (a, b) = if x.is_empty() { (0.0, 0.0) } else { with_0(range(&mut x.iter().copied())) };
-    let (mx, hx) = if b - a > 1e-9 * (a.abs() + b.abs()) { ((a + b) / 2.0, b - a) } else { (0.0, a.abs().mul_add(1.5, 5.0)) };
-    // Most of the values in that range
-    let mut y: Vec<f64> = graphs.iter().flat_map(|f| (0..=100).map(move |i| f.tape.val(mx + hx * (f64::from(i) / 50.0 - 1.0)))).filter(|y| y.is_finite()).collect();
-    y.sort_by(f64::total_cmp);
-    let most = if y.is_empty() { (0.0, 0.0) } else { (y[y.len() / 10], y[(y.len() * 9 / 10).min(y.len() - 1)]) };
-    // What has to be seen in any case
-    let need = if p.is_empty() { (0.0, 0.0) } else { with_0(range(&mut p.iter().map(|p| p.1))) };
+    // Twice as wide, and not only the smallest part of a graph
+    let (mx, hx) = if b - a > 1e-9 * (a.abs() + b.abs()) { ((a + b) / 2.0, (b - a).max(3f64.min(4.0 * (b - a)))) } else { (0.0, a.abs().mul_add(1.5, 5.0)) };
     let high = hx / shape;
     let middle = |r: (f64, f64)| ((r.0 + r.1) / 2.0, (r.1 - r.0) / 2.0);
-    let (my, hy) = middle(need);
-    let loose = if round { 20.0 } else { 2.0 };
-    if hy * 1.25 <= loose * high {
-        // A graph like 1000 x²: nothing but a line would be seen.
-        let all = with_0((most.0.min(need.0), most.1.max(need.1)));
-        let (ma, ha) = middle(all);
-        let flat = ha * 1.25 < high / 40.0 && ha > 0.0;
-        if (ha > 8.0 * high || flat) && !round {
-            return (v3(mx, ma, 0.0), [hx, ha * 1.25], nice_ratio(high / (ha * 1.25)));
-        }
-        return (v3(mx, my, 0.0), [hx, (hy * 1.25).max(high * 0.5)], 1.0);
+    // What has to be seen in any case
+    let need = if p.is_empty() { (0.0, 0.0) } else { with_0(range(&mut p.iter().map(|p| p.1))) };
+    let need = if need.0 > 0.0 && need.0 < 3.0 * high || need.1 < 0.0 && need.1 > -3.0 * high { (need.0.min(0.0), need.1.max(0.0)) } else { need };
+    // Up to this, equal scales with more room on the sides are better than different ones.
+    let loose = if round { 20.0 } else { 3.5 };
+    let look = |r: (f64, f64)| {
+        let (m, h) = middle(r);
+        let ratio = if h * 1.25 <= loose * high { 1.0 } else { nice_ratio(high / (h * 1.25)) };
+        (v3(mx, m, 0.0), [hx, if ratio == 1.0 { (h * 1.25).max(high * 0.5) } else { h * 1.25 }], ratio)
+    };
+    let best = look(need);
+    let (my, wide) = (best.0.y, hx.max(best.1[1] * shape));
+    if round || best.2 != 1.0 {
+        return best;
     }
-    (v3(mx, my, 0.0), [hx, hy * 1.25], nice_ratio(high / (hy * 1.25)))
+    // Is this enough of the graphs? Of 1000 x², it would be nothing but an upright line.
+    let values = |f: &&Fun| (0..=200).map(|i| f.tape.val(mx + wide * (f64::from(i) / 100.0 - 1.0))).filter(|y| y.is_finite()).collect::<Vec<_>>();
+    let mut y: Vec<Vec<f64>> = graphs.iter().map(values).filter(|y| !y.is_empty()).collect();
+    let seen: Vec<usize> = y.iter().map(|y| y.iter().filter(|y| (*y - my).abs() <= wide / shape).count()).collect();
+    y.iter_mut().for_each(|y| y.sort_by(f64::total_cmp));
+    // Most of the values of each
+    let most = y.iter().map(|y| (y[y.len() / 10], y[y.len() * 9 / 10])).fold(need, |m, r| (m.0.min(r.0), m.1.max(r.1)));
+    let half = middle(most).1 * 1.25;
+    let flat = half > 0.0 && half < high / 40.0;
+    if flat {
+        return (v3(mx, middle(most).0, 0.0), [hx, half], nice_ratio(high / half));
+    }
+    if seen.iter().all(|&n| n > 0) && seen.iter().any(|&n| n > 12) || y.is_empty() { best } else { look(with_0(most)) }
 }
 
 /// 1, 2 or 5 times a power of ten that is not larger, or one divided by such a number
