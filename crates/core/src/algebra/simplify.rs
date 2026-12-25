@@ -710,18 +710,7 @@ pub fn settled(e: &Expr) -> Option<Expr> {
     }
 }
 /// {(x + 2, x > −2), x > 2} is {x + 2, x > 2}: what is true for a whole piece is not said again inside of it.
-pub fn said_once(e: &Expr) -> Expr {
-    let nested = |e: &Expr| matches!(e, Expr::Cmd(Op::If, _, v) if v.iter().any(|a| matches!(a, Expr::Cmd(Op::If, ..))));
-    let mut names = vec![];
-    super::check::change(e, &mut |e| {
-        if let Expr::Cmd(Op::If, _, v) = e {
-            v.chunks(2).filter(|p| p.len() == 2).for_each(|p| names.extend(super::check::letters(&p[0])));
-        }
-        None
-    });
-    names.dedup();
-    let ([x], true) = (&names[..], nested(e)) else { return e.clone() };
-    let Some(x) = super::solve::unknown(x) else { return e.clone() };
+fn said_once(e: &Expr, x: K) -> Expr {
     let set = |c: &Expr| super::solve::truth(c, x, None).ok();
     /// The formula where `here` is true, None if that is not known
     fn go(e: &Expr, here: Option<&Set>, set: &dyn Fn(&Expr) -> Option<Set>) -> Expr {
@@ -757,6 +746,80 @@ pub fn said_once(e: &Expr) -> Expr {
         Expr::Cmd(Op::If, *k, out)
     }
     go(e, set(&Expr::Bool(true)).as_ref(), &set)
+}
+/// The only letter in the conditions of a function with pieces
+fn letter_of_pieces(e: &Expr) -> Option<Expr> {
+    let mut names = vec![];
+    super::check::change(e, &mut |e| {
+        if let Expr::Cmd(Op::If, _, v) = e {
+            v.chunks(2).filter(|p| p.len() == 2).for_each(|p| names.extend(super::check::letters(&p[0])));
+        }
+        None
+    });
+    names.dedup();
+    if let [x] = &names[..] { Some(x.clone()) } else { None }
+}
+/// A function with pieces, each of them named once and with the numbers where it really stands: {(x, x ≥ 0), x > 2; x} is x.
+/// Where the sign of u is known, |u| is u or −u, and that formula is looked at `again`. None if no piece is left.
+pub fn flat(e: &Expr, again: &dyn Fn(&Expr) -> Option<Expr>) -> Option<Expr> {
+    let Expr::Cmd(Op::If, kind, _) = e else { return Some(e.clone()) };
+    let Some((name, x)) = letter_of_pieces(e).and_then(|x| Some((x.clone(), super::solve::unknown(&x)?))) else { return Some(e.clone()) };
+    let everything = Set { at: vec![], on: vec![], open: vec![true], step: None };
+    let go = || -> Option<Option<Expr>> {
+        let mut old = vec![];
+        super::derive::places(e, everything.clone(), x, &mut old)?;
+        let set = |c: Expr| super::solve::truth(&c, x, None).ok();
+        let within = |s: &Set, c: Expr| set(c).and_then(|c| s.with(&c, |s, c| s && !c)).is_some_and(|s| s.is_empty());
+        // Without |u| where the sign of u is known
+        let look = |(s, e): &(Set, &Expr)| {
+            let mut any = false;
+            let e = super::check::change(e, &mut |e| match e {
+                Expr::Fn(Func::Abs, v) if !s.is_empty() && !matches!(v[0], Expr::Cmd(..)) => {
+                    let is = |op| within(s, bin(op, v[0].clone(), Expr::Num(0.0)));
+                    let u = if is('≥') { v[0].clone() } else if is('≤') { Expr::Neg(bx(v[0].clone())) } else { return None };
+                    any = true;
+                    Some(u)
+                }
+                _ => None,
+            });
+            if any { again(&e) } else { None }
+        };
+        let new: Vec<Option<Expr>> = old.iter().map(look).collect();
+        let mut parts = vec![];
+        for ((s, e), n) in old.iter().zip(&new) {
+            super::derive::places(n.as_ref().unwrap_or(e), s.clone(), x, &mut parts)?;
+        }
+        parts.retain(|p| !p.0.is_empty());
+        let mut list: Vec<(Set, &Expr)> = vec![];
+        for (s, e) in parts {
+            match list.iter_mut().find(|p| p.1 == e) {
+                Some(p) => p.0 = p.0.with(&s, |a, b| a || b)?,
+                None => list.push((s, e)),
+            }
+        }
+        let Expr::Cmd(_, _, v) = e else { return None };
+        let nested = v.iter().any(|a| matches!(a, Expr::Cmd(Op::If, ..))) || v.chunks(2).any(|p| p.len() == 2 && letter_of_pieces(&p[0]).is_some());
+        if !nested && list.len() == v.len().div_ceil(2) && new.iter().all(Option::is_none) {
+            return Some(Some(e.clone()));
+        }
+        if list.iter().any(|p| p.0.step.is_some() || !p.0.is_exact()) {
+            return None;
+        }
+        let all = list.iter().try_fold(Set { open: vec![false], ..everything.clone() }, |s, p| s.with(&p.0, |a, b| a || b))?.is_all();
+        let (n, mut out) = (list.len(), vec![]);
+        for (i, (s, e)) in list.into_iter().enumerate() {
+            if !(all && i + 1 == n) {
+                out.push(s.write(&name, None)??);
+            }
+            out.push(e.clone());
+        }
+        Some(match &out[..] {
+            [] => None,
+            [e] => Some(e.clone()),
+            _ => Some(Expr::Cmd(Op::If, *kind, out)),
+        })
+    };
+    go().unwrap_or_else(|| Some(said_once(e, x)))
 }
 /// Applies something to every piece of a function with several.
 pub fn pieces(e: &Expr, f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Option<Expr> {

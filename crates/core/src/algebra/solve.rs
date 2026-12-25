@@ -172,6 +172,10 @@ pub(super) fn truth(e: &Expr, v: K, range: Option<&(Frac, Frac)>) -> Result<Set,
         Expr::Bool(b) => Ok(Set { at: vec![], on: vec![], open: vec![*b], step: None }),
         Expr::Bin(o, l, r) => {
             let test = test_of(*o).ok_or(Why::Hard)?;
+            // Where x < a depends on more than x.
+            if super::check::letters(e).iter().any(|n| unknown(n) != Some(v)) {
+                return Err(Why::Hard);
+            }
             let mut rd = Reader::default();
             let mut read = || {
                 let (a, b) = (rd.read(l)?, rd.read(r)?);

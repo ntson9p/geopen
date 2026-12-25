@@ -296,6 +296,56 @@ mod tests {
             }
         });
     }
+    /// Functions with pieces inside of others, and in their conditions
+    #[test]
+    fn random_pieces() {
+        fn body(c: &mut check::Chance, x: &str) -> String {
+            let n = c.next(4);
+            match c.next(9) {
+                0 => format!("({x})"),
+                1 => format!("abs({x} - {n})"),
+                2 => format!("({x})^2 - {n}"),
+                3 => format!("sqrt({x} + {n})"),
+                4 => format!("1/({x} - {n})"),
+                5 => format!("ln({x} + {n})"),
+                6 => format!("abs({x})/({x})"),
+                7 => format!("(({x})^2 - {n}^2)/({x} - {n})"),
+                _ => format!("{n}"),
+            }
+        }
+        fn range(c: &mut check::Chance, x: &str) -> String {
+            let n = c.next(7) as i64 - 3;
+            match c.next(8) {
+                0 => format!("{x} > {n}"),
+                1 => format!("{x} < {n}"),
+                2 => format!("{x} >= {n}"),
+                3 => format!("{n} <= {x} < {}", n + 1 + c.next(3) as i64),
+                4 => format!("({x})^2 > {}", n + 3),
+                5 => format!("{x} != {n}"),
+                6 => format!("({x})^3 <= {n}"),
+                _ => format!("abs({x}) > {}", n + 3),
+            }
+        }
+        fn pieces(c: &mut check::Chance, x: &str, depth: u32) -> String {
+            let part = |c: &mut check::Chance| if depth > 0 && c.next(3) == 0 { pieces(c, x, depth - 1) } else { body(c, x) };
+            let a = format!("{}, {}", range(c, x), part(c));
+            match c.next(4) {
+                0 => format!("If({a})"),
+                1 => format!("If({a}, {}, {})", range(c, x), part(c)),
+                2 => format!("If({a}, {}, {}, {})", range(c, x), part(c), part(c)),
+                _ => format!("If({a}, {})", part(c)),
+            }
+        }
+        rewritten(150, |c| match c.next(3) {
+            0 => pieces(c, "x", 2),
+            // One in the place of the letter of another
+            1 => {
+                let inner = pieces(c, "x", 0);
+                pieces(c, &inner, 0)
+            }
+            _ => format!("{} {} {}", pieces(c, "x", 1), ["+", "-", "*"][c.next(3) as usize], pieces(c, "x", 0)),
+        });
+    }
     /// All four ways to write something, compared with the original
     fn rewritten(n: u64, make: impl Fn(&mut check::Chance) -> String) {
         use check::{Verdict, compare};
@@ -309,11 +359,11 @@ mod tests {
             let e = &v[0];
             for way in 0..4 {
                 all += 1;
-                let r = alone(|| match way {
-                    0 => rewrite(e, Way::Simple),
-                    1 => rewrite(e, Way::Expand),
-                    2 => rewrite(e, Way::Factor),
-                    _ => derive::derivative(e, &Expr::Var(0), 1),
+                let r = alone(|| {
+                    let kind = [Way::Simple, Way::Expand, Way::Factor, Way::Simple][way];
+                    let r = if way == 3 { derive::derivative(e, &Expr::Var(0), 1) } else { rewrite(e, kind) };
+                    // Without any place where it has a value, there is nothing to compare.
+                    simplify::flat(&r?, &|e| rewrite(e, kind)).or(Some(Expr::Num(f64::NAN)))
                 });
                 let Some(r) = r else { continue };
                 without += u32::from(way == 0 && !show(&r).contains(['√', '∛']));

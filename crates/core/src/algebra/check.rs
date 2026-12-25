@@ -110,6 +110,19 @@ fn look(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool) -> Verdict {
         v => v,
     }
 }
+/// The cases of a formula for other letters than x, such as a > 0 and a < 0: what is true in each of them, and what is not
+fn cases(e: &Expr, x: &Expr) -> Vec<(Vec<Expr>, Vec<Expr>)> {
+    let Expr::Cmd(Op::If, _, v) = e else { return vec![] };
+    let (mut out, mut before) = (vec![], vec![]);
+    for p in v.chunks(2) {
+        if p.len() == 2 && letters(&p[0]).contains(x) {
+            return vec![];
+        }
+        out.push((p[..p.len() - 1].to_vec(), before.clone()));
+        before.extend_from_slice(&p[..p.len() - 1]);
+    }
+    out
+}
 fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool) -> Verdict {
     let mut names = letters(a);
     for l in letters(b) {
@@ -126,33 +139,59 @@ fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool
     let mut gap = false;
     // 3⁸⁶⁴ is too large for the numbers of the engine, so that x⁸⁶⁴/x⁸⁶⁴ is not known there. That is no gap.
     let mut large = false;
+    // Every case must be looked at.
+    let (own, theirs) = (cases(a, x), cases(b, x));
+    let all: Vec<_> = own.iter().chain(&theirs).filter(|c| c.0.len() + c.1.len() > 0).collect();
+    let mut unseen = false;
     change(b, &mut |e| {
         large |= matches!(e, Expr::Bin('^', _, n) if matches!(**n, Expr::Num(n) if n.abs() > 100.0));
         None
     });
-    for r in 0..rounds {
-        // 0 is something special for most letters, and whole numbers are in an exponent: (−2)ⁿ has no value for others.
-        let v: Vec<Q> = others.iter().map(|_| {
-            let d = [7, 11, 13][c.next(3) as usize];
-            Q::frac(i128::from(c.next(6) * d + 1 + c.next(d - 1)) * if c.next(3) == 0 { -1 } else { 1 }, i128::from(d))
-        }).collect();
-        let put = |e: &Expr| {
-            change(e, &mut |e| {
-                if e == x {
-                    return Some(Expr::Var(0));
-                }
-                let i = others.iter().position(|o| o == e)?;
-                Some(Expr::Big(Arc::new(Rat::of(v[i])?)))
-            })
+    for r in 0..rounds + 2 * all.len() {
+        let case = r.checked_sub(rounds).map(|i| all[i / 2]);
+        let mut v: Vec<Expr> = vec![];
+        let put_in = |e: &Expr, v: &[Expr]| {
+            change(e, &mut |e| if e == x { Some(Expr::Var(0)) } else { others.iter().position(|o| o == e).and_then(|i| v.get(i).cloned()) })
         };
-        // xᵃ⁺¹/(a + 1) says that it is not for a = −1.
-        if more
-            && let Expr::Cmd(Op::If, _, p) = &put(a)
-            && !letters(&p[0]).contains(&Expr::Var(0))
-            && p[0].eval(&Nobody) == Value::Bool(false)
-        {
+        let is = |c: &Expr, v: &[Expr]| put_in(c, v).eval(&Nobody);
+        let found = (0..if case.is_some() { 100 } else { 1 }).any(|t| {
+            // 0 is something special for most letters, and whole numbers are in an exponent: (−2)ⁿ has no value for others.
+            v = others.iter().map(|_| {
+                let d = [7, 11, 13][c.next(3) as usize];
+                let q = Q::frac(i128::from(c.next(6) * d + 1 + c.next(d - 1)) * if c.next(3) == 0 { -1 } else { 1 }, i128::from(d));
+                // What is left behind a > 0 and a < 0
+                let q = if t < 50 { q } else { Q::int(i128::from(c.next(4)) - 1) };
+                Rat::of(q).map_or(Expr::Num(1.5), |r| Expr::Big(Arc::new(r)))
+            }).collect();
+            let Some((yes, no)) = case else { return true };
+            // n = −1 is not found by chance.
+            for (i, l) in others.iter().enumerate() {
+                let mut same = None;
+                yes.iter().for_each(|c| {
+                    change(c, &mut |e| {
+                        if let Expr::Bin('≡', p, q) = e
+                            && let Some(n) = if **p == *l { Some(q) } else if **q == *l { Some(p) } else { None }
+                            && !letters(n).contains(l)
+                        {
+                            same = Some(put_in(n, &v));
+                        }
+                        None
+                    });
+                });
+                v[i] = same.unwrap_or_else(|| v[i].clone());
+            }
+            yes.iter().all(|c| is(c, &v) == Value::Bool(true)) && !no.iter().any(|c| is(c, &v) == Value::Bool(true))
+        });
+        if !found {
+            unseen = true;
             continue;
         }
+        let put = |e: &Expr| put_in(e, &v);
+        // xᵃ⁺¹/(a + 1) says that it is not for a = −1.
+        if more && !own.is_empty() && own.iter().all(|c| !c.0.is_empty() && c.0.iter().all(|c| is(c, &v) == Value::Bool(false))) {
+            continue;
+        }
+        let before = bare;
         let (f, g) = (Fun::new(&put(a), &Nobody), Fun::new(&put(b), &Nobody));
         let mut places: Vec<Point> = [0, 1, -1, 2, -2, 3, 10, -10].iter().map(|n| Point::frac(Q::int(*n))).collect();
         places.extend([(1, 2), (-1, 2), (1, 3), (7, 5), (-9, 4), (101, 100), (999, 1000), (1, 1000), (-1, 1000)].map(|(n, d)| Point::frac(Q::frac(n, d))));
@@ -217,11 +256,12 @@ fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool
         }
         good += n;
         gap |= dim > 3;
+        unseen |= case.is_some() && n == 0 && bare - before < 10;
     }
     if gap {
         return Verdict::Gap;
     }
-    if good >= if wide { 3 } else { 5 } || good + bare >= 25 && good > 0 { Verdict::Same } else { Verdict::Unknown }
+    if !unseen && (good >= if wide { 3 } else { 5 } || good + bare >= 25 && good > 0) { Verdict::Same } else { Verdict::Unknown }
 }
 
 /// The formula with something else in the place of a letter

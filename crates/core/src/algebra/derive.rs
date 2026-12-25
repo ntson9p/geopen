@@ -151,8 +151,8 @@ pub fn places<'a>(e: &'a Expr, within: Set, x: K, out: &mut Vec<(Set, &'a Expr)>
     for p in v.chunks(2) {
         let [c, a] = p else { return places(&p[0], rest, x, out) };
         // Where a condition has no value, like ln(x) > 1 for x < 0, its opposite has none either.
-        let c = super::command::plain(c).ok()?;
-        let (yes, no) = (truth(&c, x, None).ok()?, truth(&super::command::opposite(&c).ok()?, x, None).ok()?);
+        let (yes, no) = super::command::both(c).ok()?;
+        let (yes, no) = (truth(&yes, x, None).ok()?, truth(&no, x, None).ok()?);
         places(a, yes.with(&rest, |a, b| a && b)?, x, out)?;
         rest = rest.with(&no, |a, b| a && b)?;
     }

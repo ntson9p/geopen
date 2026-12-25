@@ -8,7 +8,7 @@ use std::hash::{DefaultHasher, Hasher};
 
 use super::alone;
 use super::check::{Verdict, change, compare, equal, letters, primitive, with};
-use super::simplify::{Way, all, bin, rewrite, said_once};
+use super::simplify::{Way, all, bin, flat, rewrite};
 use super::solve::{Why, solve};
 use super::system::system;
 use super::write::{decimals, has_decimals, too_large};
@@ -339,9 +339,31 @@ fn lift(e: &Expr, left: &mut usize) -> Result<Expr, Fail> {
     }
     Ok(Expr::Cmd(Op::If, *k, out))
 }
-/// The opposite of a condition, where it has an answer
-pub(super) fn opposite(e: &Expr) -> Result<Expr, Fail> {
+/// A condition without `!` and without pieces in it. A formula alone must be 0.
+fn plain(e: &Expr) -> Result<Expr, Fail> {
+    Ok(both(e)?.0)
+}
+/// Where a condition is true and where it is false, without `!` and without pieces. Where something in it has no value, like
+/// ln(x) > 1 for x < 0, it is neither.
+pub(super) fn both(e: &Expr) -> Result<(Expr, Expr), Fail> {
     Ok(match e {
+        Expr::Not(a) => {
+            let (yes, no) = both(a)?;
+            (no, yes)
+        }
+        Expr::Bool(b) => (e.clone(), Expr::Bool(!b)),
+        Expr::Bin(o @ ('∧' | '∨'), a, b) => {
+            let (a, b) = (both(a)?, both(b)?);
+            (bin(*o, a.0, b.0), bin(if *o == '∧' { '∨' } else { '∧' }, a.1, b.1))
+        }
+        Expr::Bin('<' | '>' | '≤' | '≥' | '≡' | '≠', ..) => spread(&lift(e, &mut LONGEST.clone())?)?,
+        e => both(&bin('≡', e.clone(), Expr::Num(0.0)))?,
+    })
+}
+/// If(c, a = r, b = r) is c ∧ a = r ∨ ¬c ∧ b = r, and it is false for c ∧ a ≠ r ∨ ¬c ∧ b ≠ r.
+fn spread(e: &Expr) -> Result<(Expr, Expr), Fail> {
+    let v = match e {
+        Expr::Cmd(Op::If, _, v) => v,
         Expr::Bin(o, a, b) => {
             let p = match o {
                 '<' => '≥',
@@ -350,43 +372,27 @@ pub(super) fn opposite(e: &Expr) -> Result<Expr, Fail> {
                 '≤' => '>',
                 '≡' => '≠',
                 '≠' => '≡',
-                '∧' => return Ok(bin('∨', opposite(a)?, opposite(b)?)),
-                '∨' => return Ok(bin('∧', opposite(a)?, opposite(b)?)),
                 _ => return Err(Fail::Hard),
             };
-            bin(p, (**a).clone(), (**b).clone())
+            return Ok((e.clone(), bin(p, (**a).clone(), (**b).clone())));
         }
-        Expr::Not(a) => plain(a)?,
-        Expr::Bool(b) => Expr::Bool(!b),
         _ => return Err(Fail::Hard),
-    })
-}
-/// A condition without `!` and without pieces in it. A formula alone must be 0.
-pub(super) fn plain(e: &Expr) -> Result<Expr, Fail> {
-    match e {
-        Expr::Not(a) => opposite(&plain(a)?),
-        Expr::Bool(_) => Ok(e.clone()),
-        Expr::Bin(o @ ('∧' | '∨'), a, b) => Ok(bin(*o, plain(a)?, plain(b)?)),
-        Expr::Bin('<' | '>' | '≤' | '≥' | '≡' | '≠', ..) => spread(&lift(e, &mut LONGEST.clone())?),
-        e => plain(&bin('≡', e.clone(), Expr::Num(0.0))),
-    }
-}
-/// If(c, a = r, b = r) is c ∧ a = r ∨ ¬c ∧ b = r.
-fn spread(e: &Expr) -> Result<Expr, Fail> {
-    let Expr::Cmd(Op::If, _, v) = e else { return Ok(e.clone()) };
-    let (mut out, mut before) = (vec![], vec![]);
+    };
+    let (mut yes, mut no, mut before) = (vec![], vec![], vec![]);
     for p in v.chunks(2) {
-        let mut one: Vec<Expr> = before.clone();
-        if let [c, a] = p {
-            let c = plain(c)?;
-            before.push(opposite(&c)?);
-            one.extend([c, spread(a)?]);
+        let mut here: Vec<Expr> = before.clone();
+        let a = if let [c, a] = p {
+            let c = both(c)?;
+            before.push(c.1);
+            here.push(c.0);
+            spread(a)?
         } else {
-            one.push(spread(&p[0])?);
-        }
-        out.extend(all('∧', one));
+            spread(&p[0])?
+        };
+        yes.extend(all('∧', here.iter().cloned().chain([a.0]).collect()));
+        no.extend(all('∧', here.into_iter().chain([a.1]).collect()));
     }
-    all('∨', out).ok_or(Fail::Hard)
+    Ok((all('∨', yes).ok_or(Fail::Hard)?, all('∨', no).ok_or(Fail::Hard)?))
 }
 
 /// The letter that a derivative or an integral is about: the one that is asked for, x, or the only one
@@ -425,7 +431,7 @@ fn run(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
         let mut r = super::read::Reader::default();
         r.read(&f).is_none() && r.nowhere
     });
-    if nowhere || is_nothing(&f) {
+    if nowhere || is_nothing(&f) || alone(|| Some(flat(&f, &|_| None).is_none())) == Some(true) {
         return Err(Fail::Undefined);
     }
     let asked = v.get(1).filter(|x| matches!(x, Expr::Var(_) | Expr::Letter(_)));
@@ -445,7 +451,7 @@ fn run(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
                 // And after each step it is asked about the edges between pieces.
                 let mut step = if any(&e, |e| matches!(e, Expr::Cmd(Op::If, ..))) { left.min(1) } else { left.min(6) };
                 let slope = |e: &Expr, n: u32| {
-                    let r = alone(|| Some(said_once(&super::derive::derivative(e, &x, n)?))).ok_or(Fail::Hard)?;
+                    let r = alone(|| flat(&super::derive::derivative(e, &x, n)?, &|e| rewrite(e, Way::Simple))).ok_or(Fail::Hard)?;
                     judged(compare(e, n as u8, &r, &x, &[]), r)
                 };
                 let first = if any(&e, |e| matches!(e, Expr::Fn(Func::Min | Func::Max, _))) { in_pieces(&e).and_then(|p| slope(&p, 1).ok()) } else { None };
@@ -468,9 +474,9 @@ fn run(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
         }
         Op::Antiderivative => {
             let x = variable(&f, asked)?;
-            let r = alone(|| Some(said_once(&super::integrate::antiderivative(&f, &x)?))).or_else(|| {
+            let r = alone(|| flat(&super::integrate::antiderivative(&f, &x)?, &|e| Some(e.clone()))).or_else(|| {
                 let e = in_pieces(&f)?;
-                alone(|| Some(said_once(&super::integrate::antiderivative(&e, &x)?)))
+                alone(|| flat(&super::integrate::antiderivative(&e, &x)?, &|e| Some(e.clone())))
             }).ok_or(Fail::Hard)?;
             judged(primitive(&r, &f, &x), r)
         }
@@ -480,7 +486,7 @@ fn run(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
                 Op::Expand => Way::Expand,
                 _ => Way::Factor,
             };
-            let r = alone(|| Some(said_once(&rewrite(&f, way)?))).ok_or(Fail::Hard)?;
+            let r = alone(|| flat(&rewrite(&f, way)?, &|e| rewrite(e, way))).ok_or(Fail::Hard)?;
             let l = letters(&f);
             let v = |f: &Expr| match if l.contains(&Expr::Var(0)) { Some(&Expr::Var(0)) } else { l.first() } {
                 Some(x) => compare(f, 0, &r, x, &[]),

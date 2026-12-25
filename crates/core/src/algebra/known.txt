@@ -1263,11 +1263,43 @@ Simplify(1/Derivative(If(x <= 2, x*abs(x), ln(x + 2))))  →  {1/(2|x|), x < 2; 
 Derivative(If(x <= 2, x*abs(x), ln(x + 2)))  →  {2|x|, x < 2; 1/(x + 2), x > 2}
 Derivative(If(x > 0, ln(x), x^2))  →  {1/x, x > 0; 2x, x < 0}
 Derivative(If(x > 0, ln(x), x < -1, sqrt(-x), x^2))  →  {1/x, x > 0; √(−x)/(2x), x < −1; 2x, −1 < x < 0}
-Simplify(If(x > 2, sqrt(x)^2, x))  →  {x, x > 2; x}
+Simplify(If(x > 2, sqrt(x)^2, x))  →  x
 Simplify(If(x > 2, x^2/x, x < 0, x/x, 3))  →  {x, x > 2; 1, x < 0; 3}
-Simplify(If(x > 2, ln(x)/ln(x), x < 0, x (x-1)/(x-1), x(x-1)/(x-1)))  →  {1, x > 2; x, x < 0; (x, x ≠ 1)}
-Simplify(If(x^2 > 4, x/x, x < 0, x (x-1)/(x-1), x(x-1)/(x-1)))  →  {1, x² > 4; x, x < 0; (x, x ≠ 1)}
-Simplify(If(0 < x < 3, x/x, x^2/x))  →  {1, 0 < x < 3; (x, x ≠ 0)}
+Simplify(If(x > 2, ln(x)/ln(x), x < 0, x (x-1)/(x-1), x(x-1)/(x-1)))  →  {1, x > 2; x, x ≤ 2 ∧ x ≠ 1}
+Simplify(If(x^2 > 4, x/x, x < 0, x (x-1)/(x-1), x(x-1)/(x-1)))  →  {1, x < −2 ∨ x > 2; x, −2 ≤ x ≤ 2 ∧ x ≠ 1}
+Simplify(If(0 < x < 3, x/x, x^2/x))  →  {1, 0 < x < 3; x, x < 0 ∨ x ≥ 3}
 Simplify(If(a > x, sqrt(a)^2, a))  →  {(a, a ≥ 0), a > x; a}
-Factor(If(x >= 1, (x^3 - x)/(x + 1), (x^3-x)/x))  →  {x(x − 1), x ≥ 1; ((x − 1)(x + 1), x ≠ 0)}
+Factor(If(x >= 1, (x^3 - x)/(x + 1), (x^3-x)/x))  →  {x(x − 1), x ≥ 1; (x − 1)(x + 1), x < 1 ∧ x ≠ 0}
 Integral(If(x < 0, x^2, ln(x + 1)))  →  {x³/3, x < 0; (x + 1)·ln(x + 1) − x, x ≥ 0}
+Simplify(e^(-If(x != 1, x^4 - 1)))  →  e^(1 − x⁴), x ≠ 1
+Simplify(If(If(x != 1, x^4 - 1) >= 0, e^(-If(x != 1, x^4 - 1))))  →  e^(1 − x⁴), x ≤ −1 ∨ x > 1
+Simplify(If(If(0 <= x <= 3, x^2 + 1) > 1, sqrt(If(0 <= x <= 3, x^2 + 1) - 1)))  →  x, 0 < x ≤ 3
+Simplify(If(0 <= If(x > 1, sqrt(x - 1)) <= 3, If(x > 1, sqrt(x - 1))^2 + 1))  →  x, 1 < x ≤ 10
+Simplify(If(0 <= x <= 3, x^2 + 1) + If(x > 1, sqrt(x - 1)))  →  x² + √(x − 1) + 1, 1 < x ≤ 3
+Simplify(If(x > 2, If(x < 1, x^2/x)))  →  ?
+Simplify(If(x > 2, If(x < 5, ln(x)), If(x < 1, x)))  →  {ln(x), 2 < x < 5; x, x < 1}
+Simplify(If(If(x < 2, x, 3 - x) > 0, ln(If(x < 2, x, 3 - x)), If(x < 2, x, 3 - x)^2))  →  {ln(x), 0 < x < 2; ln(3 − x), 2 ≤ x < 3; x², x ≤ 0; (x − 3)²}
+Simplify(If(x < 0, abs(x), x))  →  {−x, x < 0; x}
+Simplify(If(x < 0, abs(x)/x, x >= 0, 1))  →  {−1, x < 0; 1}
+Simplify(If(-1 < x < 1, abs(x^2-1), x))  →  {1 − x², −1 < x < 1; x}
+Expand(If(x >= 3, (abs(x-3)+abs(x))^2, 1))  →  {4x² − 12x + 9, x ≥ 3; 1}
+Factor(If(x >= 3, abs(x^2-9), 1))  →  {(x − 3)(x + 3), x ≥ 3; 1}
+Simplify(If(x^2 > 2, abs(x)/x, sqrt(x^2)))  →  {|x|/x, x² > 2; |x|}
+Simplify(If(x > 1, x, x < 1, x))  →  x, x ≠ 1
+Simplify(If(ln(x) > 0, x, abs(x)))  →  x, x > 0
+Simplify(If(e^x > 2, abs(x), 2x))  →  {x, x > ln(2); 2x}
+Simplify(If(t > 1, abs(t), 1))  →  {t, t > 1; 1}
+Simplify(If(x > 1, abs(floor(x)), 2))  →  {|floor(x)|, x > 1; 2}
+Simplify(If(If(x < 2, sqrt(x+3)) != -1, 1, 2))  →  1, −3 ≤ x < 2
+Simplify(If(If(x < 2, sqrt(x+3)) > 1, 1, 2))  →  {1, −2 < x < 2; 2, −3 ≤ x ≤ −2}
+Simplify(If(3 <= If(x^3 <= 3, ln(x+1)) < 6, 2, 0))  →  0, −1 < x ≤ ∛3
+Solve(!(If(x < 2, sqrt(x+3)) > 1), x)  →  −3 ≤ x ≤ −2
+Solve(If(If(x < 2, sqrt(x+3)) > 1, x, 2 x) = 4, x)  →  ∅
+Solve(If(If(x < 2, sqrt(x+3)) > 1, x, 2 x) = -5, x)  →  x = −5/2
+Integral(If(x > 1, 1/x, x))     →  {x²/2, x ≤ 1; ln(x) + 1/2}
+Integral(1/(x^2-2a x+1), x)     →  {−arctan((a − x)/√(1 − a²))/√(1 − a²), −1 < a < 1; (ln(|x − a − √(a² − 1)|) − ln(|x − a + √(a² − 1)|))/(2√(a² − 1)), a < −1 ∨ a > 1}
+Integral(If(n = -1, 1/x, x^n), x)  →  {ln(|x|), n = −1; x^(n + 1)/(n + 1)}
+Derivative(If(n = 0, ln(x), x^n/n), x)  →  {(1/x, x > 0), n = 0; (x^(n − 1), x > 0 ∧ n ≠ 0)}
+Simplify(If(a > 0, sqrt(a^2 x^2), a < 0, sqrt(a^2)*x, x))  →  {|ax|, a > 0; −ax, a < 0; x}
+Simplify(If(a > 0, abs(a), a < 0, abs(a) + a, 3))  →  {a, a > 0; 0, a < 0; 3}
+Simplify(If(a = 2, a x, x/x))   →  {ax, a = 2; (1, x ≠ 0)}

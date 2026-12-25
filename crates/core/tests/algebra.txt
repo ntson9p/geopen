@@ -1275,7 +1275,7 @@ Integral(1/sqrt(a x^2 + b), x)
     error nointegral Integral(1/sqrt(a x^2 + b), x)
 
 Integral(1/(x^2 - 2 a x + 1), x)
-    result1: Integral(1 / (x^2 - 2 * a * x + 1), x)   →  ≈ {−arctan((a − x)/√(1 − a²))/√(1 − a²), −1 < a < 1; (ln(|x − a − √(a² − 1)|) − ln(|x − a + √(a² − 1)|))/(2√(a² − 1)), a < −1 ∨ a > 1}
+    result1: Integral(1 / (x^2 - 2 * a * x + 1), x)   →  {−arctan((a − x)/√(1 − a²))/√(1 − a²), −1 < a < 1; (ln(|x − a − √(a² − 1)|) − ln(|x − a + √(a² − 1)|))/(2√(a² − 1)), a < −1 ∨ a > 1}
 
 Integral(1/(x^2 + a)^2, x)
     result1: Integral(1 / (x^2 + a)^2, x)   →  {arctan(x/√a)/(2a·√a) + x/(2a(x² + a)), a > 0; ln(|x − √(−a)|)/(4a·√(−a)) − ln(|x + √(−a)|)/(4a·√(−a)) + x/(2a(x² + a)), a < 0}
