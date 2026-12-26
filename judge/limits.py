@@ -39,19 +39,23 @@ def small(v):
     return float(v) if v < 1e300 else math.inf
 def largest(l): return functools.reduce(lambda a, b: a if a > b else b, l)
 def smallest(l): return functools.reduce(lambda a, b: a if a < b else b, l)
-def grows(rows, s):
+def grows(rows, s, said=False):
     """Do they grow beyond all bounds, with this sign? ln(ln(x)) grows by the same each time."""
     r = [[v * s for v in r] for r in rows[-3:]]
     # -ln(x) 10^-2000 is still tiny, but three times as large at 10^-30000 as at 10^-10000.
     if len(rows) > 5 and all(bool(v > 0) for v in r[1]) and bool(smallest(r[2]) > largest(r[1]) * 2.5): return True
     if not all(bool(smallest(b) > largest(a)) for a, b in zip(r, r[1:])): return False
     a, b, c = (largest(l) for l in r)
+    # 7 - ln(x) / 10^6: the same for each power of ten
+    if said and len(rows) > 6 and bool((c - b) * 2 > (b - a) * 5): return True
     # ln(ln(x)) - 20 is still negative.
     if not all(bool(v > 0) for v in r[-1]) and not bool((c - b) * 10 > (b - a) * 8 > arb(1)): return False
     return bool(c > arb(10) ** 9) or bool((c - b) * 2 > b - a)
 def goes(rows, z, rough):
     """Do they go to this number?"""
     a, b, c = (largest(small(abs(v - z) / (1 + abs(z))) for v in r) for r in rows[-3:])
+    # 10^5 / log(x) is still 3 at 10^-30000, but where it goes can be seen from there and from 10^-10000.
+    if len(rows) > 6 and c < 0.4 * b < 0.16 * a and all(small(abs((v * 3 - w) / 2 - z) / (1 + abs(z))) < 1e-3 for v, w in zip(rows[-1], rows[-2])): return True
     return c < (1e-7 if rough else 1e-14) or c < 0.3 and c < 0.97 * b and (b < 0.97 * a or c < 0.5 * a)
 def settles(rows):
     """Do they go to any number, whichever it is?"""
@@ -78,7 +82,7 @@ def verdict(rows, said, sure):
     if any(v is None or v is UNKNOWN for r in rows[-3:] for v in r): return None, "cannot be judged"
     last = [v.str(12, radius=False) for v in rows[-1]]
     if no: return (("lost", last), None) if settles(rows) or grows(rows, 1) or grows(rows, -1) else (None, "none")
-    if said in ("oo", "-oo"): return (None, "infinite") if grows(rows, 1 if said == "oo" else -1) else (("wrong", said, last), None)
+    if said in ("oo", "-oo"): return (None, "infinite") if grows(rows, 1 if said == "oo" else -1, True) else (("wrong", said, last), None)
     z = algebra.value(said, arb(0))
     if z is None or z is UNKNOWN: return ("wrong", said, "no number"), None
     if goes(rows, z, not sure or re.fullmatch(r"-?[\d.]+(e-?\d+)?", said)): return None, "number"

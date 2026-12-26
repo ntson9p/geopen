@@ -127,6 +127,8 @@ def solutions(c, t, k, op, right, lo, hi, xs):
                 # As far as the number is known
                 digits = len(m[1]) if (m := re.search(r"\.(\d+)$", s[2])) else 11
                 step = max(1e-11 * (1 + abs(float(z))), 10.0 ** (1 - digits)) if abs(z) > 1e-9 else 1e-9 * abs(float(z))
+                # x ≈ 2.000000000000008, right next to a pole
+                if digits > 12: step = 10.0 ** -digits
                 a, b = (g(z + w * arb(step)) for w in (-1, 1))
                 if None in (a, b) or UNKNOWN in (a, b) or not a * b > 0 or min(abs(float(a)), abs(float(b))) < 1e-9: continue
                 # A graph like |x² − 2| touches the axis.

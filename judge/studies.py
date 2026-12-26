@@ -87,7 +87,7 @@ class Study:
         return sorted((x for x in beside(a, 1, w) + inner + beside(b, -1, w) if x > a.v + a.r and x < b.v - b.r), key=float)
 
     def columns(self):
-        if any(not a.v < b.v for a, b in zip(self.xs, self.xs[1:])): raise Wrong("columns are not in their order")
+        if any(not a.v - a.r < b.v + b.r for a, b in zip(self.xs, self.xs[1:])): raise Wrong("columns are not in their order")
         for i, (c, x) in enumerate(zip(self.cols, self.xs)):
             if infinite(x.v):
                 if c["slope"] != "far" or "y" in c: raise Wrong("far out", c)
@@ -234,7 +234,8 @@ class Study:
             v = [(i, k, self.number(t)) for i, k, t in all_]
             best = limits.largest([n.v * s for *_, n in v])
             # Two that nobody can tell apart by these digits
-            if any(n.rough and same(n.v * s, best, arb(10) ** -9) and not n.v * s == best for *_, n in v) or sum(n.rough and same(n.v * s, best, arb(10) ** -9) for *_, n in v) > 1:
+            near = [n for *_, n in v if same(n.v * s, best, arb(10) ** -9)]
+            if len(near) > 1 and any(n.rough for n in near):
                 self.notes.append(key + " too close")
                 continue
             top = [(i, k) for i, k, n in v if same(n.v * s, best)]

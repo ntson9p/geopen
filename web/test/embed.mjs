@@ -301,6 +301,7 @@ test("the examples of the README work", async (t) => {
   await t.p.setContent(figures.replace("geopen.js", t.server.base + "geopen.js") + frame.replace("embed.html", t.server.base + "embed.html"));
   await t.p.waitForFunction(() => document.querySelectorAll("geo-pen")[1]?.objects?.length === 5);
   await t.p.frameLocator("iframe").locator("geo-pen canvas").nth(1).waitFor();
-  const r = await t.p.evaluate(`(async () => { ${code("js")[0]}; return [g.objects.length, picture.type, g.value("A"), localStorage.getItem("figure") === g.save()]; })()`);
-  eq(r, [3, "image/png", [0, 0, 0], true]);
+  const r = await t.p.evaluate(`(async () => { ${code("js")[0]}; return [g.objects.length, picture.type, g.value("A"), g.study("s").max, g.studySvg("s").startsWith("<svg")]; })()`);
+  eq(r, [5, "image/png", [0, 0, 0], [["−1", "2"]], true]);
+  await t.p.waitForFunction(() => localStorage.getItem("figure") === document.querySelector("geo-pen").save());
 });

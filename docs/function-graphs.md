@@ -188,7 +188,8 @@ Each step is complete and usable on its own.
 - `Limit`, also from one side, far out and with letters, written `lim(x→0)` as on paper.
 - `Study`: domain, sign of the derivative, extrema, limits, asymptotes, symmetry, period and zeros in one step, with the table of variation
   as it is drawn at school. The table is a picture or LaTeX for a work sheet.
-- Everything in the table is proven. Where something is not, there is no table and the command says so.
+- The columns and arrows of a table are proven. Where they are not, there is no table and the command says so. A limit or an
+  asymptote that is only seen has a `≈` or a `?`.
 
 **Step 4: more kinds of curves**
 - Equations like `x³ + y³ = 3xy`, curves with a parameter, polar curves, inequalities as areas.
@@ -197,13 +198,14 @@ Each step is complete and usable on its own.
 ## How to keep it right
 
 - The judge from this study runs in CI on every change, with chosen and with new random formulas: `judge/run.sh 7` does the same
-  with the random formulas number 7. Some of them can be anything, others are like those of a school book, have steps with stretches
-  without values, have logarithms or shifted powers, or have values almost nowhere. A last kind has zeros so close to a gap that
-  the machine has no numbers between them, like ln(x) = −1000; it is for the judges of calculus and algebra only. The judge checks the graphs (`graphs.py`), zeros,
-  extrema and integrals in a range (`calculus.py`), and what a command says without one, with asymptotes, tangents, sums and
-  derivatives at special places (`commands.py`), the algebra: formulas, derivatives, antiderivatives and solutions of equations
-  and inequalities (`algebra.py`), limits (`limits.py`), and everything in the study of a function (`studies.py`). A complaint of the judge can be its own mistake, so every one is looked at before something is
-  changed.
+  with the random formulas number 7. Some of them can be anything, others are like those of a school book, have steps with
+  stretches without values, have logarithms or shifted powers, or have values almost nowhere. A last kind has zeros so close to
+  a gap that the machine has no numbers between them, like ln(x) = −1000; it is for the judges of calculus, algebra and limits only. The
+  judge checks the graphs (`graphs.py`), zeros, extrema and integrals in a range (`calculus.py`), and what a command says
+  without one, with asymptotes, tangents, sums and derivatives at special places (`commands.py`), the algebra: formulas,
+  derivatives, antiderivatives and solutions of equations and inequalities (`algebra.py`), limits (`limits.py`), and everything
+  in the study of a function (`studies.py`). A complaint of the judge can be its own mistake, so every one is looked at before
+  something is changed.
 - Every rule for intervals is checked with exact fractions, every function with Arb.
 - Whatever the kernel claims for one side of a place, such as a limit, a sign or a range of values, is compared with proven
   values on that side, for random formulas (`random_sides`).
