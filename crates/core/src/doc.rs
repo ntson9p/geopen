@@ -2251,7 +2251,7 @@ mod tests {
             ("f(x) = x - 1.5e-3", "unclear 1.5e-3\u{1f}1.5e - 3  /  1.5E-3"),
             ("2e + 1", "6.43656"),
             ("2E+1", "20"),
-            ("a = 1e3 + 2e-7 + 1e+21 + 1.5E-3", "1.000e21"),
+            ("a = 1e3 + 2e-7 + 1e+21 + 1.5E-3", "1·10²¹"),
             ("a = 2e", "5.43656"),
             // What cannot be drawn yet is not something else.
             ("z = 2 + 3i", "complex i"),

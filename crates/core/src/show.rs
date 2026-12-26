@@ -9,8 +9,9 @@ use crate::value::*;
 /// Rounds to `d` decimals without trailing zeros and without "-0". The numbers of the machine have not
 /// more than 14 digits that can be trusted.
 pub fn number(v: f64, d: usize) -> String {
-    if v.abs() >= 1e15 {
-        return format!("{v:.3e}");
+    if v.abs() >= 1e15 && v.is_finite() {
+        // 2.688·10⁴³: e is a number here, so nobody should read 2.688e43.
+        return powers_of_ten(v, d.clamp(3, 13));
     }
     let d = if v.abs() < 100.0 { d.min(13) } else { d.min(13usize.saturating_sub(v.abs().log10() as usize)) };
     let s = format!("{v:.d$}");
@@ -436,6 +437,9 @@ pub(crate) fn about(v: f64, d: usize) -> String {
     if v == 0.0 || v.abs() >= 1e-6 {
         return number(v, small(v, d));
     }
+    powers_of_ten(v, d)
+}
+fn powers_of_ten(v: f64, d: usize) -> String {
     let t = format!("{v:.d$e}");
     let (t, n) = t.split_once('e').unwrap_or((&t, "0"));
     format!("{}·10{}", number(t.parse().unwrap_or(0.0), d), raised(n))
@@ -541,6 +545,9 @@ mod tests {
         let steep = Value::Line(Line { p: V3 { x: 1000.0, y: 1e9, z: 0.0 }, d: V3 { x: 1.0, y: 3e6, z: 0.0 }, ext: Extent::Line });
         assert_eq!((value(&steep, 2), value(&steep, 10)), ("3000000x − y = 2000000000".into(), "3000000x − y = 2000000000".into()));
         assert_eq!(number(123456789012345.0, 5), "123456789012345");
+        assert_eq!(number(100f64.exp(), 2), "2.688·10⁴³");
+        assert_eq!(number(-1e80, 2), "−1·10⁸⁰");
+        assert_eq!(number(123456789012345678.0, 7), "1.2345679·10¹⁷");
         let e = Conic { kind: ConicKind::Ellipse, c: ORIGIN, u: X, v: Y, a: 5.0, b: 3.0, arc: None, sector: false };
         assert_eq!(value(&Value::Conic(e), 2), "9x² + 25y² = 225");
     }

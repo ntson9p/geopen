@@ -225,12 +225,13 @@ pub fn bound(t: &Tape, d: usize) -> Option<f64> {
     let g = if d == 0 { t } else { &g };
     let mut r = 1.0f64;
     for dir in [-1, 1] {
-        // ln x − 5 needs a look from further away than x − 5. But if nothing is known from here,
-        // which takes long, one look from the furthest place is enough.
+        // ln x − 5 needs a look from further away than x − 5. But if nothing is known from here, or if that
+        // takes long, one look from the furthest place is enough.
         let mut k = 0;
         let looks = std::iter::from_fn(|| {
+            let start = work();
             let s = (k < 12).then(|| look_in(g, Place::Far(dir), 0.5 * 0.0625f64.powi(k), f64::INFINITY))?;
-            k = if s.sure || k == 11 { k + 1 } else { 11 };
+            k = if s.sure && work() - start < 10_000_000 || k == 11 { k + 1 } else { 11 };
             Some(s)
         });
         let s = looks.into_iter().find(|s| {

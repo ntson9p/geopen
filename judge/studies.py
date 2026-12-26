@@ -34,7 +34,10 @@ class Number:
             if not m: raise Wrong("not a decimal number", text)
             power = int((m[2] or "0").translate(str.maketrans("⁻⁰¹²³⁴⁵⁶⁷⁸⁹", "-0123456789")))
             whole = len(re.match(r"−?(\d+)", t)[1])
-            self.r = arb(10) ** (power - min(12, max(0, 14 - whole))) * 0.5001
+            places = min(12, max(0, 14 - whole))
+            # A few digits less: the others are not known, because the formula loses them.
+            if places - 4 < len(m[1] or "") < places: places = len(m[1])
+            self.r = arb(10) ** (power - places) * 0.5001
     @property
     def rough(self): return bool(self.r > 0)
 

@@ -168,6 +168,10 @@ pub struct Study {
 /// More columns than this are no table that anybody could read.
 const MOST: usize = 40;
 
+/// The most work for one height. (x − 1)/((x + 1)^(2/3) − |x + 1|) at 6√3 − 11 could need all that a study may do, and in the end
+/// it is only known as a decimal number.
+const HEIGHT: u64 = 40_000_000;
+
 fn why(w: Why) -> Fail {
     match w {
         Why::Hard => Fail::Hard,
@@ -686,7 +690,7 @@ impl Work {
         };
         let seen = on(&self.fun);
         if !x.rough
-            && let Ok(a) = recall(Op::Simplify, vec![with(&self.f, &Expr::Var(0), &x.e)])
+            && let Ok(a) = crate::formula::up_to(HEIGHT, || recall(Op::Simplify, vec![with(&self.f, &Expr::Var(0), &x.e)]))
             && a.sure
             && let Some(n) = Num::exact(a.e)
         {
