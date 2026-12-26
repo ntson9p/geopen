@@ -348,6 +348,7 @@ class Judge:
                 # A steep corner on the axis: a thousand times closer, the values are much smaller, too.
                 t = [self.f(x + i * e / 1000) for i in (-1, 1)]
                 if all(w not in (None, UNKNOWN) and abs(w) < 0.5 * abs(v) for w, v in zip(t, s)): continue
+                if self.crosses(x, 4 * Q(math.ulp(v[0]))): continue
             self.fail(src, "is none", v[0], *s)
         if any(d for _, d in listed): return
         if r == "flat": return
@@ -368,6 +369,22 @@ class Judge:
             if y is None or y is not UNKNOWN and abs(y - v[2]) > 1e-6 or abs(a - a.limit_denominator(1000)) < Q(1, 10 ** 15) and self.f(a.limit_denominator(1000)) in (None, UNKNOWN): continue
             if self.f0.hole(a, b): self.notes.append("hole"); continue
             if not any(v is not None and abs(v[0] - float(a)) <= 1e-7 * (1 + abs(v[0])) for v, _ in listed): self.fail(src, "lost", float(a))
+
+    def crosses(self, x, e):
+        """Does the graph cross the axis within e of x? pi^(x - 30)/atan(x - 4) - 1/3 has a pole only 4*10^-13 beside its zero."""
+        a, b = x - e, x + e
+        p, q = first = self.f(a), self.f(b)
+        if any(w in (None, UNKNOWN) for w in first) or not p * q < 0: return False
+        for _ in range(60):
+            m = (a + b) / 2
+            w = self.f(m)
+            if w is None or w is UNKNOWN: return False
+            if w == 0: return True
+            if w * p > 0: a, p = m, w
+            elif w * q > 0: b, q = m, w
+            else: return False
+        # A pole or a jump has no small values.
+        return bool(max(abs(p), abs(q), key=float) < 1e-3 * min((abs(w) for w in first), key=float))
 
     def far(self, s):
         """Slope and height of the line that the graph comes close to far out, None if there is none, or UNKNOWN"""
@@ -410,9 +427,10 @@ class Judge:
                 if None not in v and UNKNOWN not in v:
                     a, b, c = (abs(w) for w in v)
                     if a > 0 and b > 1.3 * a and c > .95 * b * b / a: return True
-                    # 81 + log(x) is 0 on the way.
+                    # 81 + log(x) is 0 on the way. (1/3)^(3x - 1) ln(x - 5) + 3 falls by millionths only, but more and more. These are
+                    # balls: what is larger than something is so for sure.
                     a, b, c = v
-                    if abs(b - a) > 1e-3 and (c - b) / (b - a) > 1.3: return True
+                    if abs(b - a) > 1e-12 and (c - b) / (b - a) > 1.3: return True
                     # A logarithm of a logarithm grows less and less, but without end. No sample can show more.
                     if self.c["f"].count("log") + self.c["f"].count("ln") > 1 and abs(b - a) > 1e-3 and (c - b) / (b - a) > 0.3: self.notes.append("slow"); return True
         # An irrational number: 51 + ln(x - x0) changes by the same amount each time, a function without a pole less and less.

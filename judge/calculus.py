@@ -145,6 +145,11 @@ def judge(c):
             if not all_: notes.append("incomplete"); continue
             s = [t.sign(arb(x), d) for x in xs]
             known = [x for x, *_ in spots]
+            def listed(z):
+                """Is this place among them? Beside 0, ln(x^2 + 1) has only a few digits for the machine: then the place is one that was
+                only measured, and the true one has to lie within its small interval."""
+                z = float(z)
+                return any(abs(z - x) <= 1e-7 * (1e-3 * (b - a) + abs(x)) or not sure and lo <= z <= hi and hi - lo <= 1e-5 * abs(x) for x, sure, lo, hi in spots)
             def seek(l, r):
                 """The place between l and r where the sign changes"""
                 p = t.sign(l, d)
@@ -179,7 +184,7 @@ def judge(c):
                 if d == 0 and not ((y := t.raw(z)) is not None and abs(float(y)) < 1e-6): continue
                 if d == 2 and not (abs(float(t.at(z - arb(10) ** -15, 1) - t.at(z + arb(10) ** -15, 1))) < 1e-6): continue
                 if missing(z): continue
-                if not any(abs(float(z) - x) <= 1e-7 * (1e-3 * (b - a) + abs(x)) for x in known): bad.append(("lost", NAME[d], float(z)))
+                if not listed(z): bad.append(("lost", NAME[d], float(z)))
             if d == 0:
                 for q in {Fraction(n, m) for m in (1, 2, 3) for n in range(math.ceil(a * m), math.floor(b * m) + 1)} if b - a < 40 else ():
                     if not any(abs(float(q) - x) <= 1e-7 for x in known) and (z := hidden(t, q)) and not any(abs(float(q) + z[0] * 10 ** -z[1] - x) <= 1e-9 for x in known): bad.append(("lost", "beside", float(q), *z))
@@ -198,7 +203,7 @@ def judge(c):
                     y = t.raw(l)
                     # exp(1/x) comes close to 0 on one side only
                     beside = [t.raw(l + s * arb(10) ** -12) for s in (-1, 1)]
-                    if y is not None and None not in beside and max(abs(v) for v in beside) < 1e-3 and abs(float(y)) < min([1e-30] + [abs(float(v)) for v in beside]) and not missing(l) and not any(abs(float(l) - x) <= 1e-7 * (1e-3 * (b - a) + abs(x)) for x in known): bad.append(("lost", "touching zero", float(l)))
+                    if y is not None and None not in beside and max(abs(v) for v in beside) < 1e-3 and abs(float(y)) < min([1e-30] + [abs(float(v)) for v in beside]) and not missing(l) and not listed(l): bad.append(("lost", "touching zero", float(l)))
         ctx.prec = 128
         v, n = c["integral"], 4000
         x = [a + arb(b - a) * (2 * i + 1) / (2 * n) for i in range(n)]

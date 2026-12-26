@@ -28,7 +28,10 @@ def values(f, place, side, end):
         ctx.prec = 14 * k + 400 if place else 24 * k + 400
         if place: a = place(arb(0))
         d = [arb(b) * arb(10) ** (-k if place else k) for b in BY]
-        out.append([value(f, a + side * v) for v in d])
+        row = [value(f, a + side * v) for v in d]
+        # 1/(log(x) - 100) has no value at 10^100 itself. If there are none at all, the numbers are too large, and others are as well.
+        if not all(v is UNKNOWN for v in row): row = [value(f, a + side * w * arb("1.0307")) if v is UNKNOWN else v for v, w in zip(row, d)]
+        out.append(row)
         # exp(x) is too large already.
         if not place and any(v is UNKNOWN for v in out[-1]): break
     yield out
