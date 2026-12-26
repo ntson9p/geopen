@@ -8,7 +8,7 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-use crate::formula::{Jet, Op, Tape, is_over, work};
+use crate::formula::{FREE, Jet, Op, Tape, is_over, work};
 use crate::graph::{Special, Tears, tears};
 use crate::interval::*;
 use crate::limits::{Lim, Place, Point, Side, look, look_in, mass};
@@ -1715,8 +1715,11 @@ pub fn asymptotes(t: &Tape, range: Option<(f64, f64)>) -> Option<Asymptotes> {
         r.all &= sure || line.is_some();
         let Some((m, b)) = line else { continue };
         let same = |p: &(I, I, bool)| !p.0.and(m).is_empty() && !p.1.and(b).is_empty();
-        if !(s.flat || straight(t, dir, (m, b)) || r.others.iter().any(same)) {
-            r.others.push((m, b, sure));
+        match if s.flat { Some(true) } else { straight(t, dir, (m, b)) } {
+            Some(true) => {}
+            Some(false) if r.others.iter().any(same) => {}
+            Some(false) => r.others.push((m, b, sure)),
+            None => r.all = false,
         }
     }
     if !t.torn {
@@ -1797,11 +1800,11 @@ fn slant(t: &Tape, dir: i32, s: &Side) -> Option<Slant> {
     let grows = more[0] > 1e-3 && more.windows(2).all(|w| w[1].is_finite() && w[1] > 2.0 * w[0]);
     (grows || [1e4, 1e5, 1e6, 1e7].iter().all(|x| bend(*x) > 1e-3)).then_some((None, true))
 }
-/// A line is not its own asymptote.
-pub fn straight(t: &Tape, dir: i32, (m, b): (I, I)) -> bool {
+/// A line is not its own asymptote. None if that is not known.
+pub fn straight(t: &Tape, dir: i32, (m, b): (I, I)) -> Option<bool> {
     let d = Tape::new(vec![Op::X, Op::Call(std::sync::Arc::new(t.clone()), 1)]);
     if look(&d, Place::Far(dir)).flat {
-        return true;
+        return Some(true);
     }
     // (x² − 4) / (x − 2): exactly, at more places than such a formula can have in common with a line
     let (p, q) = (Q::within(m), Q::within(b));
@@ -1811,14 +1814,26 @@ pub fn straight(t: &Tape, dir: i32, (m, b): (I, I)) -> bool {
         y.known() && y == p.mul(x).add(q)
     };
     if (0..40).all(same) {
-        return true;
+        return Some(true);
     }
     if Q::within(m).known() && Q::within(b).known() {
-        return false;
+        return Some(false);
     }
     // Rounding can hide that. But who comes close to a line is not on it from the start.
-    let on = |x: f64| t.range(I::at(x)).sub(m.mul(I::at(x)).add(b)).has(0.0);
-    [0.013, 0.11, 0.37, 1.7, 3.1, 7.3, 19.9, 101.3].iter().all(|x| on(x * f64::from(dir)))
+    const PLACES: [f64; 8] = [0.013, 0.11, 0.37, 1.7, 3.1, 7.3, 19.9, 101.3];
+    let off = |x: f64| {
+        let y = t.range(I::at(x));
+        !y.is_empty() && !y.sub(m.mul(I::at(x)).add(b)).has(0.0)
+    };
+    let to = f64::from(dir);
+    if PLACES.iter().any(|x| off(x * to) || t.range(I::at(x * to)).is_empty()) {
+        return Some(false);
+    }
+    // tanh(2x + 20) − π is so close to 1 − π from the start that the numbers of the machine show no difference, but it is not
+    // on that line further to the left. If there is no gap and no corner in between, it is on it nowhere.
+    let Some(x) = PLACES.iter().find(|x| off(-**x * to)) else { return Some(true) };
+    let j = t.jet(if dir > 0 { I { lo: -x, hi: f64::INFINITY } } else { I { lo: f64::NEG_INFINITY, hi: *x } }, 1);
+    (j.def && j.cont && j.smooth == FREE).then_some(false)
 }
 
 #[cfg(test)]
@@ -2076,6 +2091,11 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong}");
+        // So close to 1 − π that no number of the machine lies between them, even at 0; and a line itself
+        for (f, want) in [("tanh(2x + 20) - pi", 2), ("1/(1 + e^(-x - 40)) - pi", 2), ("pi x + e^(-x - 40)", 1), ("pi abs(x)", 0), ("pi x + x", 0), ("ln(pi^x)", 0), ("tanh(x) - pi", 2)] {
+            let r = asymptotes(&tape(f), None).unwrap();
+            assert!(r.all && r.others.len() == want, "{f}: {r:?}");
+        }
         assert!(asymptotes(&tape("tan(x)"), None).is_none());
         assert!(asymptotes(&tape("tan(x)"), Some((-5.0, 5.0))).is_some_and(|r| r.all && r.vertical.len() == 4));
         for (f, d, want) in [("x^2 - 100", 0, true), ("sin(x)", 0, false), ("ln(x) - 5", 0, true), ("e^x - 1", 0, true), ("sqrt(9 - x^2)", 1, true), ("x^3 - 300x", 1, true)] {

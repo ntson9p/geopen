@@ -256,7 +256,7 @@ fn write(e: &Expr, s: &dyn Scope) -> Part {
         Expr::Num(v) => Part::number(*v, show_num(*v).replace('-', "−")),
         Expr::Near(v) => slider(*v),
         Expr::Letter(c) => Part::new(&**c, 6),
-        Expr::Big(r) if r.is_whole() => Part::number(r.interval().mid(), r.to_string().replace('-', "−")),
+        Expr::Big(r) if let Some(t) = r.decimal() => Part::number(r.interval().mid(), t.replace('-', "−")),
         Expr::Big(r) => Part { minus: r.sign() < 0, ..Part::new(format!("{}/{}", r.n.abs(), r.d), 3) },
         Expr::Pi => Part::new("π", 6),
         Expr::E => Part::new("e", 6),

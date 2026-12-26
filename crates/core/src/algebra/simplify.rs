@@ -855,6 +855,41 @@ pub fn pieces(e: &Expr, f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Option<Expr
 pub fn rewrite(e: &Expr, way: Way) -> Option<Expr> {
     pieces(e, &mut |e| one(e, way))
 }
+/// The numbers in a formula are simplified, one by one.
+fn numbers_in(e: &Expr, whole: bool) -> Expr {
+    if !whole
+        && matches!(e, Expr::Fn(..) | Expr::Bin('+' | '-' | '*' | '/' | '^', ..) | Expr::Neg(_))
+        && super::check::letters(e).is_empty()
+        && let Some(r) = one(e, Way::Simple).filter(|r| cost(r) < cost(e))
+    {
+        return r;
+    }
+    let of = |e: &Expr| numbers_in(e, false);
+    let zero = |e: &Expr| *e == Expr::Num(0.0);
+    let minus_1 = |e: &Expr| *e == Expr::Num(-1.0) || *e == Expr::Neg(bx(Expr::Num(1.0)));
+    match e {
+        Expr::Fn(f, v) => Expr::Fn(*f, v.iter().map(of).collect()),
+        Expr::Neg(a) => Expr::Neg(bx(of(a))),
+        Expr::Bin(o, a, b) => {
+            let (p, q) = (of(a), of(b));
+            let new = (p != **a, q != **b);
+            match (o, p, q) {
+                // Without + 0, · 1, + −2 and /(−1). But 0 · ln(x) has no value for x < 0.
+                ('+', p, q) if new.0 && zero(&p) => q,
+                ('+' | '-', p, q) if new.1 && zero(&q) => p,
+                ('-', p, q) if new.0 && zero(&p) => Expr::Neg(bx(q)),
+                ('+', p, Expr::Neg(q)) if new.1 => Expr::Bin('-', bx(p), q),
+                ('-', p, Expr::Neg(q)) if new.1 => Expr::Bin('+', bx(p), q),
+                ('*', Expr::Num(1.0), q) if new.0 => q,
+                ('*' | '/', p, Expr::Num(1.0)) if new.1 => p,
+                ('*' | '/', p, q) if new.1 && minus_1(&q) => Expr::Neg(bx(p)),
+                ('*', p, q) if new.0 && minus_1(&p) => Expr::Neg(bx(q)),
+                (o, p, q) => Expr::Bin(*o, bx(p), bx(q)),
+            }
+        }
+        e => e.clone(),
+    }
+}
 fn one(e: &Expr, way: Way) -> Option<Expr> {
     let mut r = Reader::default();
     let u = r.read(e)?;
@@ -880,7 +915,8 @@ fn one(e: &Expr, way: Way) -> Option<Expr> {
         return None;
     }
     if way == Way::Simple && cost(&w2) > cost(e) {
-        return Some(e.clone());
+        // cos(π/3) + (√2 − 3.1)⁵ is shorter than any sum of powers, but cos(π/3) is 1/2.
+        return Some(numbers_in(e, true));
     }
     // Rather nothing new than something with other gaps
     Some(match missing(&w2, &r.conds, None) {

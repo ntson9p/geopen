@@ -238,6 +238,9 @@ is {2x, x < 1; 2}, where the last case is for all other x.
 A decimal number that is typed is exact: `0.1 x` is x/10. A length that was measured in the drawing is not, so results with it
 carry `≈`. Digits that go on for ever are cut off and end with `…`. Whole numbers may have up to 308 digits; beyond that there is no result.
 
+A number keeps all digits that were typed, up to 1000: `Factor(9007199254740993)` is not about 9007199254740992. A slider and a point that can be moved
+have only about 16 digits. So `a = 3.14159265358979323846` is a fixed number and no slider, and the coordinates of a point are rounded.
+
 In the list, numbers and points are shown with their exact value, if there is a short one: √2 ≈ 1.41 or (π/6, 1/2) ≈ (0.52, 0.5).
 
 ## Choosing

@@ -1185,13 +1185,17 @@ fn agrees(f: &Expr, to: &To, end: &End) -> Option<bool> {
 /// Do the values at many places go to a limit that nobody has proven? For √(⌈cos(x)⌉/2), some places in a row say it is √½.
 pub fn likely(f: &Expr, to: &To, lim: Lim) -> bool {
     let (f, mut c) = (Fun::new(f, &Nobody), Chance(0x2545_f491_4f6c_dd1d));
+    let mut lost = false;
     let mut at = |k: f64| {
         let d = 10f64.powf(k + c.next(1 << 20) as f64 / f64::from(1 << 20));
         let x = match place(to)? {
             Place::Beside(p, dir) => p.i.mid() + f64::from(dir) / d,
             _ => if *to == To::Far(-1) { -d } else { d },
         };
-        f.on(Point::at(x), 0).map(|v| v.0)
+        let v = f.on(Point::at(x), 0).map(|v| v.0);
+        // There is a value, but none of its digits are known.
+        lost |= v.is_none() && f.plain(I::at(x)).is_some();
+        v
     };
     // How far away it surely is, or how large: the best and the worst of 24 places
     let mut row = |k: f64| {
@@ -1213,7 +1217,8 @@ pub fn likely(f: &Expr, to: &To, lim: Lim) -> bool {
         Lim::At(l) => r.1 <= c.1 + 1e-9 * (1.0 + l.mag()),
         _ => r.0 >= c.1,
     });
-    distant && match lim {
+    // x (cos(10⁻⁹) − 1) is close to 0 up to 10^15, but from there on nothing is known.
+    distant && !lost && match lim {
         // 1/ln(x) is among the slowest: 1/6, 1/13, 1/20.
         Lim::At(l) => c.1 <= 1e-9 * (1.0 + l.mag()) || c.1 <= 0.2 * (1.0 + l.mag()) && c.1 < 0.75 * b.1 && b.1 < 0.6 * a.1,
         _ => c.0 > b.1 && b.0 > a.1,

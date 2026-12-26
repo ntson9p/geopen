@@ -994,8 +994,9 @@ impl Doc {
                         let Expr::Num(v) = *v else { return err("syntax", src) };
                         Def::free(Kind::Angle, [v * PI / 180.0, 0.0, 0.0])
                     }
-                    Expr::Tuple(v) if v.iter().all(|x| matches!(x, Expr::Num(_))) => {
-                        let g = |i: usize| if let Some(Expr::Num(x)) = v.get(i) { *x } else { 0.0 };
+                    // A point can be moved, so that its coordinates are numbers of the machine.
+                    Expr::Tuple(v) if v.iter().all(|x| matches!(x, Expr::Num(_) | Expr::Big(_))) => {
+                        let g = |i: usize| v.get(i).and_then(|x| x.eval(self).number()).unwrap_or(0.0);
                         Def::free(Kind::Point, [g(0), g(1), g(2)])
                     }
                     Expr::Cmd(op, _, args) => {

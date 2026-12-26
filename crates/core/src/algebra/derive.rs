@@ -198,6 +198,9 @@ fn in_order(e: &Expr, x: K, n: u32) -> Option<Expr> {
     if n > 0 && r.conds.iter().any(|c| parts(c).iter().any(|k| has(*k, x) && !continuous(*k, x))) {
         return None;
     }
+    if n > 0 && let Some(w) = roots_apart(&u, &r.conds) {
+        u = w;
+    }
     let mut short = forms(&u, &r.conds).into_iter().filter(|e| !too_large(e)).min_by_key(cost)?;
     // (eˣ − 1 − x·eˣ)/(eˣ − 1)² + 1/√(2x) rather than everything over one denominator
     if n > 0

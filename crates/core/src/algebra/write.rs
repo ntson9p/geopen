@@ -299,11 +299,14 @@ impl Writer<'_> {
     /// e to the power of `u`, or 2ˣ and xˣ
     fn power(&self, u: &Frac) -> Expr {
         // Everything under one logarithm that stands in every term
-        let base = u.n.common().into_iter().find_map(|(k, e)| match &*kernel(k) {
+        let mut bases = u.n.common().into_iter().filter_map(|(k, e)| match &*kernel(k) {
             Kernel::Fn(Func::Ln, v) if e == Power::ONE => Some((k, v[0].clone())),
             _ => None,
-        });
-        if let Some((k, v)) = base
+        }).collect::<Vec<_>>();
+        // (−x)^ln(3) is 3^ln(−x), but only the first one has a value at 0. The other one is as good where 0 is left out.
+        let known = |v: &Frac| v.is_fixed() || self.0.iter().any(|c| matches!(c, Cond::Pos(p) if v.d.is_fixed() && p.primitive() == v.n.primitive()));
+        bases.sort_by_key(|b| known(&b.1));
+        if let Some((k, v)) = bases.into_iter().next()
             && let Some(n) = u.n.div_exact(&Sum::kernel(k))
         {
             // 2³ˣ = 8ˣ
@@ -889,6 +892,19 @@ pub fn under_log(u: &Frac) -> Option<(K, Frac, Frac)> {
     // ln(5)·ln(x) belongs to x to the power of ln(5).
     let (k, v) = find(false).or_else(|| find(true))?;
     Some((k, v, Frac { n: u.n.div_exact(&Sum::kernel(k))?, d: u.d.clone() }))
+}
+/// Everything that stands under a logarithm in an exponent, with what this logarithm is multiplied by: where it is 0, the power
+/// is 0. As formulas, (x − 2)^ln(x) and x^ln(x − 2) are the same, so this gives both x − 2 and x.
+pub fn bases(u: &Frac) -> Vec<(Frac, Frac)> {
+    u.n.kernels().into_iter().filter(|k| !u.d.kernels().contains(k)).filter_map(|k| match &*kernel(k) {
+        Kernel::Fn(Func::Ln, v) if !v[0].is_fixed() => {
+            let parts = u.n.along(k);
+            // x^ln(x) has ln²(x) and no value at 0.
+            let [.., (Power::ONE, w)] = &parts[..] else { return None };
+            Some((v[0].clone(), Frac { n: w.clone(), d: u.d.clone() }))
+        }
+        _ => None,
+    }).collect()
 }
 /// The number under a logarithm that can be a base
 fn log_base(k: K) -> Option<Rat> {

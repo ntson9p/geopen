@@ -6,6 +6,7 @@
 //! the table must fit together: where an arrow rises, its end must be higher than its start.
 
 use super::command::{Answer, Fail, both, recall};
+use super::derive::derive;
 use super::form::*;
 use super::limit::{End, is_same};
 use super::read::*;
@@ -360,7 +361,20 @@ impl Work {
                 (.., true) => Slope::Zero,
                 _ => Slope::Any,
             };
-            marks.push(self.mark(p, slope, [spans[i], spans[i + 1]])?);
+            let mut m = self.mark(p, slope, [spans[i], spans[i + 1]])?;
+            // On the other side of the end of a range, the function can go on.
+            let end = |a: &Frac| ranged && order(a, p) == Some(0);
+            let ends = self.ends.as_ref().map_or([false; 2], |(a, b)| [end(a), end(b)]);
+            let on = |side: usize| m.sides[side].is_some() || ends[side] && !matches!(self.look(p, 2 * side as i32 - 1), Some(Lim::Undefined));
+            if slope == Slope::None && m.joined && on(0) && on(1) {
+                // Another place right beside it could be taken for this one.
+                let close = |q: &Frac| q.interval().zip(p.interval()).is_none_or(|(a, b)| (a.mid() - b.mid()).abs() < 1e-12 * (1.0 + b.mag()));
+                if m.x.rough && [i.checked_sub(1).and_then(|i| at.get(i)), at.get(i + 1)].into_iter().flatten().any(close) {
+                    return Err(Fail::Hard);
+                }
+                m.slope = self.corner(p, &m.x)?;
+            }
+            marks.push(m);
         }
         // Beyond the last places
         for (dir, i) in [(-1, first), (1, last)] {
@@ -372,13 +386,24 @@ impl Work {
             if dir < 0 { marks.insert(0, m) } else { marks.push(m) }
         }
         let first = first + usize::from(marks.first().is_none_or(|m| m.slope != Slope::Far));
-        let spans = spans[first..first + marks.len() - 1].to_vec();
+        let mut spans = spans[first..first + marks.len() - 1].to_vec();
+        // |x|^1.5 + x just goes on at 0: there is nothing to see.
+        for i in (1..marks.len().max(1) - 1).rev() {
+            if marks[i].slope != Slope::Any {
+                continue;
+            }
+            if spans[i] != spans[i - 1] {
+                return Err(Fail::Mistake);
+            }
+            marks.remove(i);
+            spans.remove(i);
+        }
         self.check(&marks, &spans)?;
         let lines = self.lines(&marks, &spans)?;
         let symmetry = if ranged { None } else { self.symmetry(&whole, &marks) };
         let zero = Frac::int(0);
         let start = match (there_at_0, Self::point(&zero)) {
-            (true, Some(p)) => self.value(&zero, &Num { e: Expr::Num(0.0), i: p.i, rough: false }, p).ok(),
+            (true, Some(p)) => self.value(&zero, &Num { e: Expr::Num(0.0), i: p.i, rough: false }, p, false).ok(),
             _ => None,
         };
         Ok(Study { slope: self.slope, domain, k, marks, spans, lines, symmetry, period: self.period, ring, ranged, zeros: None, start })
@@ -390,9 +415,22 @@ impl Work {
         let mut r = Reader::default();
         let u = r.read(&self.f)?;
         let n = (1..=12).find(|n| self.again(&u, &r.conds, &step.scale(&Rat::int(*n))))?;
-        let t = step.scale(&Rat::int(n));
-        // Nobody could see in this formula that a part of it is a period as well.
-        [2, 3, 5, 7, 11].into_iter().filter(|p| n % p == 0).all(|p| self.changes(&t.scale(&Rat::frac(1, p)))).then_some(t)
+        self.shortest(&u, &r.conds, step.scale(&Rat::int(n)))
+    }
+    /// The shortest part of a step that is one as well. None if there could be a shorter one that nobody can see in the formula.
+    fn shortest(&self, u: &Frac, conds: &[Cond], mut t: Frac) -> Option<Frac> {
+        for p in [2, 3, 5, 7, 11] {
+            // Numbers first: the formula of sin(x + π/5) is a long one.
+            loop {
+                let s = t.scale(&Rat::frac(1, p));
+                if self.changes(&s) {
+                    break;
+                }
+                self.again(u, conds, &s).then_some(())?;
+                t = s;
+            }
+        }
+        Some(t)
     }
     /// Is the function surely another one after a step?
     fn changes(&self, t: &Frac) -> bool {
@@ -455,8 +493,8 @@ impl Work {
             let n = ratio(&s, &t)?.n;
             t = t.scale(&Rat::whole(n));
         }
-        let t = (1..=6).rev().map(|n| t.scale(&Rat::frac(1, n))).find(|t| self.again(&u, &r.conds, t))?;
-        [2, 3, 5, 7, 11].into_iter().all(|p| self.changes(&t.scale(&Rat::frac(1, p)))).then_some(t)
+        let t = [1, 2, 3, 4].into_iter().map(|n| t.scale(&Rat::frac(1, n))).find(|t| self.again(&u, &r.conds, t))?;
+        self.shortest(&u, &r.conds, t)
     }
 
     fn point(p: &Frac) -> Option<Point> {
@@ -468,7 +506,7 @@ impl Work {
         let place = Self::point(p).ok_or(Fail::Hard)?;
         let rough = is_rough(p);
         let x = Num { e: neat(p), i: place.i, rough: rough || matches!(neat(p), Expr::Near(_)) };
-        let y = if slope == Slope::Gap { None } else { Some(self.value(p, &x, place)?) };
+        let y = if slope == Slope::Gap { None } else { Some(self.value(p, &x, place, slope == Slope::None)?) };
         // Where there is a derivative, there is no jump.
         if let (Slope::Zero | Slope::Any, Some(v)) = (slope, &y) {
             return Ok(Mark { x, slope, sides: beside.map(|b| b.then(|| v.clone())), y, joined: true });
@@ -490,7 +528,152 @@ impl Work {
         let joined = y.as_ref().is_some_and(|y| sides.iter().flatten().all(|s| is_same(&s.end(), &y.end())));
         Ok(Mark { x, slope, y, sides, joined })
     }
-    fn value(&self, at: &Frac, x: &Num, p: Point) -> Result<Num, Fail> {
+    /// Where the function goes right beside a place, as the engine for graphs sees it
+    fn look(&self, p: &Frac, dir: i32) -> Option<Lim> {
+        Some(look(&self.fun.tape, Place::Beside(Self::point(p)?, dir))).filter(|s| s.sure).map(|s| s.lim)
+    }
+    /// The formula of the derivative has no value here, but the function has one and does not jump. Is there surely no derivative?
+    /// |x|^1.5 has one at 0, and 3|x|·√|x|/(2x) does not show it. What counts is where the derivative goes on both sides.
+    fn corner(&self, p: &Frac, x: &Num) -> Result<Slope, Fail> {
+        let slope = |y: i32| if y == 0 { Slope::Zero } else { Slope::Any };
+        let u = Reader::default().read(&self.f);
+        // The derivative of arcsin(sin(x)) is cos(x)/|cos(x)|.
+        let on = |dir| self.beside(derive(&self.beside(u.clone()?, p, dir)?, self.v)?, p, dir);
+        let (l, r) = (on(-1), on(1));
+        let at = |u: &Frac| {
+            let seen = || with_doubt(|| Fun::new(&neat(u), &Nobody).on(Self::point(p)?, 0));
+            put(u, self.v, p).ok().and_then(|u| u.interval()).or_else(|| Some(seen()).filter(|s| !s.1)?.0.filter(|y| y.1).map(|y| y.0))
+        };
+        // Below 0: it grows without bounds. Above 0: it goes to 0.
+        let size = |u: &Option<Frac>| {
+            let u = u.as_ref()?;
+            if u.is_zero() { Some(1) } else { Some(self.order_at(&u.n, p)?.sub(&self.order_at(&u.d, p)?).sign()) }
+        };
+        match (size(&l), size(&r)) {
+            (Some(-1), _) | (_, Some(-1)) => return Ok(Slope::None),
+            (Some(1), Some(1)) => return Ok(Slope::Zero),
+            (Some(0), Some(1)) | (Some(1), Some(0)) => return Ok(Slope::None),
+            _ => {}
+        }
+        if let (Some(l), Some(r)) = (&l, &r)
+            && let (Some(a), Some(b)) = (at(l), at(r))
+        {
+            if a.and(b).is_empty() {
+                return Ok(Slope::None);
+            }
+            if l.sub(r).is_some_and(|d| self.vanishes(&d.n, p) && !self.vanishes(&d.d, p)) && a.sign() != 0 {
+                return Ok(Slope::Any);
+            }
+        }
+        if !x.rough {
+            let to = |op| self.limit(op, &self.slope, &x.e);
+            let (l, r) = (to(Op::LimitBelow), to(Op::LimitAbove));
+            if [&l, &r].iter().any(|n| n.as_ref().is_some_and(|n| n.infinite().is_some())) {
+                return Ok(Slope::None);
+            }
+            if let (Some(l), Some(r)) = (l, r) {
+                match compared(&l, &r) {
+                    Some(0) => return Ok(slope(if l.e == Expr::Num(0.0) { 0 } else { 1 })),
+                    Some(_) => return Ok(Slope::None),
+                    None => {}
+                }
+            }
+        }
+        Err(Fail::Hard)
+    }
+    /// How fast does a sum go to 0 at a place? (x − 1)²·√(x − 1) does it with the power 5/2 at 1.
+    fn order_at(&self, s: &Sum, p: &Frac) -> Option<Rat> {
+        let steep = |k: K| match &*kernel(k) {
+            Kernel::Root(n, s) if has(k, self.v) && self.vanishes(s, p) => Some((*n, s.clone())),
+            _ => None,
+        };
+        // The roots that are 0 there, and what they are multiplied by
+        let mut groups: Vec<(Vec<(K, Power)>, Sum)> = vec![];
+        for (m, c) in &s.0 {
+            let (roots, rest): (Vec<_>, Vec<_>) = m.iter().partition(|f| steep(f.0).is_some());
+            let t = Sum(vec![(rest, c.clone())]);
+            match groups.iter_mut().find(|g| g.0 == roots) {
+                Some(g) => g.1 = g.1.add(&t),
+                None => groups.push((roots, t)),
+            }
+        }
+        let mut all = vec![];
+        for (roots, rest) in groups {
+            let mut u = Frac::sum(rest);
+            let mut n = 0;
+            while put(&u, self.v, p).ok()?.interval()?.sign() == 0 {
+                if n == 6 || !self.vanishes(&u.n, p) {
+                    return None;
+                }
+                (u, n) = (derive(&u, self.v)?, n + 1);
+            }
+            let mut order = Rat::int(n);
+            for (k, e) in roots {
+                let (n, s) = steep(k)?;
+                order = order.add(&self.order_at(&s, p)?.mul(&e.rat()).mul(&Rat::frac(1, n.into())));
+            }
+            all.push(order);
+        }
+        // Two of the same size could cancel each other.
+        let least = all.iter().min_by(|a, b| a.sub(b).sign().cmp(&0))?;
+        (all.iter().filter(|a| *a == least).count() == 1).then(|| least.clone())
+    }
+    /// A formula right beside a place: there, |u| is u or −u, and max(u, w) is one of both
+    fn beside(&self, mut g: Frac, p: &Frac, dir: i32) -> Option<Frac> {
+        // The first derivative that is not 0 says on which side s is positive.
+        let sign = |s: &Sum| {
+            let mut u = Frac::sum(s.clone());
+            for n in 0..6 {
+                if !self.vanishes(&u.n, p) {
+                    let i = put(&u, self.v, p).ok()?.interval()?;
+                    return Some(i.sign() * if n % 2 == 1 { dir } else { 1 }).filter(|s| *s != 0);
+                }
+                u = derive(&u, self.v)?;
+            }
+            None
+        };
+        fn find(u: &Frac, test: &mut impl FnMut(K) -> bool) -> Option<K> {
+            u.kernels().into_iter().find_map(|k| match &*kernel(k) {
+                Kernel::Exp(u) => find(u, test),
+                Kernel::Root(_, s) | Kernel::Abs(s) => find(&Frac::sum(s.clone()), test),
+                Kernel::Fn(_, a) => a.iter().find_map(|a| find(a, test)),
+                _ => None,
+            }.or_else(|| test(k).then_some(k)))
+        }
+        let difference = |k: K| match &*kernel(k) {
+            Kernel::Abs(s) => Some(s.clone()),
+            Kernel::Fn(Func::Min | Func::Max, a) => {
+                let d = a[0].sub(&a[1])?;
+                d.n.mul(&d.d)
+            }
+            _ => None,
+        };
+        for _ in 0..8 {
+            let Some(k) = find(&g, &mut |k| has(k, self.v) && difference(k).is_some_and(|s| self.vanishes(&s, p))) else { return Some(g) };
+            let sign = sign(&difference(k)?)?;
+            let by = match &*kernel(k) {
+                Kernel::Abs(s) => Frac::sum(if sign > 0 { s.clone() } else { s.neg() }),
+                Kernel::Fn(f, a) => a[usize::from((*f == Func::Max) != (sign > 0))].clone(),
+                _ => return None,
+            };
+            g = put(&g, k, &by).ok()?;
+        }
+        None
+    }
+    /// Is a sum 0 at a place where the derivative ends? If nobody knows more about the place than its digits: does the sum go through
+    /// 0 there, and only once? Where |u| goes through 0, the derivative ends as well, and the table has no other place so close to it.
+    /// (This is no proof for a formula whose zero is no place of the table: x/2 + 5 is not quite 0 at the top of e^(−2x²) − (x/2 + 5)².)
+    fn vanishes(&self, s: &Sum, p: &Frac) -> bool {
+        is_zero_at(s, self.v, p) || (is_rough(p) || matches!(neat(p), Expr::Near(_))) && p.interval().is_some_and(|i| {
+            let f = Fun::new(&neat(&Frac::sum(s.clone())), &Nobody);
+            let i = i.widened(1e-13 * (1.0 + i.mag()));
+            let sign = |x: f64| f.on(Point::at(x), 0).filter(|y| y.1).map_or(0, |y| y.0.sign());
+            let (j, doubt) = with_doubt(|| f.tape.jet(i, 2));
+            !doubt && j.def && j.cont && j.der(1).sign() != 0 && sign(i.lo) * sign(i.hi) < 0
+        })
+    }
+    /// The height. Is this a place where the derivative ends (`edge`), like the one where one piece of max(u, w) begins?
+    fn value(&self, at: &Frac, x: &Num, p: Point, edge: bool) -> Result<Num, Fail> {
         let on = |f: &Fun| {
             let (seen, doubt) = with_doubt(|| f.on(p, 0));
             seen.filter(|s| s.1 && !doubt).map(|s| s.0)
@@ -517,7 +700,19 @@ impl Work {
         }
         if x.rough {
             // √(x³ − 3x − 1) at a zero of x³ − 3x − 1: what is surely 0 there becomes 0.
-            let f = change(&self.f, &mut |e| (matches!(e, Expr::Bin('+' | '-' | '*' | '/' | '^', ..) | Expr::Neg(_) | Expr::Fn(..)) && self.is_0(e, at)).then_some(Expr::Num(0.0)));
+            let mut f = self.f.clone();
+            if edge {
+                // There, max(u, 2) is 2.
+                f = change(&f, &mut |e| match e {
+                    Expr::Fn(Func::Min | Func::Max, a) if let [a, b] = &a[..] => {
+                        let c = [a, b].into_iter().find(|c| !c.has_vars())?;
+                        let d = Reader::default().read(&bin('-', a.clone(), b.clone()))?;
+                        self.vanishes(&d.n, at).then(|| c.clone())
+                    }
+                    _ => None,
+                });
+            }
+            let f = change(&f, &mut |e| (matches!(e, Expr::Bin('+' | '-' | '*' | '/' | '^', ..) | Expr::Neg(_) | Expr::Fn(..)) && self.is_0(e, at)).then_some(Expr::Num(0.0)));
             if letters(&f).is_empty() && let Ok(a) = recall(Op::Simplify, vec![f.clone()]) && a.sure && let Some(n) = Num::exact(a.e) {
                 return Ok(n);
             }
@@ -678,8 +873,16 @@ impl Work {
                     out.push(Line::Unknown(dir));
                     continue;
                 };
-                if b.infinite().is_some() || calculus::straight(&self.fun.tape, dir, (m.i, b.i)) {
+                if b.infinite().is_some() {
                     continue;
+                }
+                match calculus::straight(&self.fun.tape, dir, (m.i, b.i)) {
+                    Some(true) => continue,
+                    Some(false) => {}
+                    None => {
+                        out.push(Line::Unknown(dir));
+                        continue;
+                    }
                 }
                 (m, b)
             };
@@ -782,20 +985,19 @@ impl Study {
     }
     /// The largest (1) or smallest (−1) value and the columns where it is
     pub fn most(&self, dir: i32) -> Most {
-        let mut best: Option<Num> = None;
+        let mut all: Vec<&Num> = vec![];
         for n in self.marks.iter().flat_map(|m| m.sides.iter().flatten().chain(&m.y)) {
-            best = Some(match best {
-                None => n.clone(),
-                Some(b) if b == *n => b,
-                Some(b) => match compared(n, &b) {
-                    Some(c) if c == dir => n.clone(),
-                    Some(_) => b,
-                    // Two rounded numbers that are too close
-                    None => return Most::Unknown,
-                },
-            });
+            if !all.contains(&n) {
+                all.push(n);
+            }
         }
-        let Some(b) = best.filter(|b| b.infinite().is_none()) else { return Most::Nothing };
+        // Those that no other one surely exceeds
+        let best: Vec<&Num> = all.iter().filter(|n| !all.iter().any(|o| compared(o, n) == Some(dir))).copied().collect();
+        if best.iter().any(|n| n.infinite().is_some()) {
+            return Most::Nothing;
+        }
+        // Two rounded numbers can be too close to tell.
+        let Some(b) = best.first().copied().cloned().filter(|b| best.iter().all(|n| **n == *b || compared(n, b) == Some(0))) else { return Most::Unknown };
         let is = |m: &Mark| m.y.as_ref().is_some_and(|y| *y == b || compared(y, &b) == Some(0));
         let at: Vec<usize> = (0..self.marks.len()).filter(|&i| is(&self.marks[i])).collect();
         if at.is_empty() { Most::Nothing } else { Most::At(b, at) }

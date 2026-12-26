@@ -404,6 +404,8 @@ class Judge:
                     break
                 # The ninth root of ln(x) grows by the same factor each time.
                 v = [self.f(q + s * Q(1, 10 ** k)) for k in (100, 10000, 1000000)]
+                # Fractions that long are not exact any more: ln(x - 30) has no value then. Beside 6^55 it is seen only this close.
+                if UNKNOWN in v: v = [self.f(q + s * Q(1, 10 ** k)) for k in (200, 1000, 5000)]
                 if None not in v and UNKNOWN not in v:
                     a, b, c = (abs(w) for w in v)
                     if a > 0 and b > 1.3 * a and c > .95 * b * b / a: return True

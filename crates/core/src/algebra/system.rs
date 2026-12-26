@@ -216,7 +216,7 @@ fn through(mut list: Vec<Sum>, vs: &[K]) -> Option<Found> {
                 continue;
             };
             // x to the power of π is 0 for x = 0, but a formula with ln(x) has no value there.
-            if s.known[i].1.is_zero() && base_of(&Sum::kernel(k)).is_some() {
+            if s.known[i].1.is_zero() && !bases_of(&Sum::kernel(k)).is_empty() {
                 return None;
             }
             let f = Frac::of(kernel(k).as_ref().clone()).sub(&s.known[i].1)?.n;

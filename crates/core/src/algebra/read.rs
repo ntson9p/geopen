@@ -88,7 +88,28 @@ pub fn sign_of(v: &Frac) -> Option<i32> {
             };
             Some(one(&v.n)? * if v.d.is_one() { 1 } else { one(&v.d)? })
         }
-        0 => None,
+        // tanh(20) − 1 is −e⁻²⁰/cosh(20), and arctan(10²⁰) − π/2 is −arctan(10⁻²⁰).
+        0 => {
+            let w = v.map(&mut |k, e| {
+                let k = match &*kernel(k) {
+                    Kernel::Fn(f @ (Func::Sinh | Func::Cosh | Func::Atan), u) if u[0].is_fixed() && u[0].interval()?.mig() > 1.0 => {
+                        let s = Rat::int(u[0].interval()?.sign().into());
+                        if *f != Func::Atan {
+                            let (a, b) = (exp(&u[0], &[])?, exp(&u[0].neg(), &[])?);
+                            if *f == Func::Sinh { a.sub(&b)? } else { a.add(&b)? }.scale(&half())
+                        } else {
+                            Frac::of(Kernel::Pi).scale(&half()).scale(&s).sub(&Frac::of(Kernel::Fn(Func::Atan, vec![Frac::int(1).div(&u[0])?])))?
+                        }
+                    }
+                    _ => return Frac::power_of(k, e),
+                };
+                k.pow(e.n.try_into().ok().filter(|_| e.d == 1)?)
+            }).filter(|w| w != v)?;
+            match w.interval()?.sign() {
+                0 => None,
+                s => Some(s),
+            }
+        }
         s => Some(s),
     }
 }
@@ -126,10 +147,10 @@ pub fn surely(s: &Sum, conds: &[Cond]) -> Sign {
         let sign = match &*kernel(k) {
             Kernel::Pi | Kernel::Base(_) => Sign::Pos,
             // x to the power of π is 0 at 0.
-            Kernel::Exp(_) => match base_of(&Sum::kernel(k)).and_then(|b| b.n.mul(&b.d)) {
-                Some(b) if surely(&b, conds) != Sign::Pos => Sign::NonNeg,
-                _ => Sign::Pos,
-            },
+            Kernel::Exp(u) => {
+                let above = |b: &Frac| b.n.mul(&b.d).is_some_and(|b| surely(&b, conds) == Sign::Pos);
+                if super::write::bases(u).iter().all(|b| above(&b.0)) { Sign::Pos } else { Sign::NonNeg }
+            }
             Kernel::Abs(_) => Sign::NonNeg,
             Kernel::Root(n, _) if n % 2 == 0 => Sign::NonNeg,
             Kernel::Root(_, u) => surely(u, conds),
@@ -632,6 +653,25 @@ fn denested(u: &Frac) -> Option<Frac> {
     let (p, q) = (part(a.add(&r))?, part(a.sub(&r))?);
     if b.sign() > 0 { p.add(&q) } else { p.sub(&q) }
 }
+/// Do the conditions say that none of the factors is 0?
+fn is_not_0(s: &Sum, conds: &[Cond]) -> bool {
+    let of = |f: &Sum| conds.iter().any(|c| matches!(c, Cond::NonZero(q) | Cond::Pos(q) if q.primitive() == f.primitive())) || surely(f, conds) == Sign::Pos;
+    !conds.is_empty() && (of(s) || factors(s).is_some_and(|f| f.1.iter().all(|f| of(&f.0))))
+}
+/// Roots of roots in simpler parts where a derivative has a value: the one of √(x √(x + 1)) has none at −1, so ⁴√(x + 1) √x
+/// may stand in it.
+pub fn roots_apart(u: &Frac, conds: &[Cond]) -> Option<Frac> {
+    let nested = |k: K| matches!(&*kernel(k), Kernel::Root(n, s) if n % 2 == 0 && s.kernels().iter().any(|k| matches!(&*kernel(*k), Kernel::Root(..))));
+    if !u.kernels().into_iter().any(nested) {
+        return Some(u.clone());
+    }
+    let mut conds = conds.to_vec();
+    conds.extend(factors(&u.d)?.1.into_iter().map(|f| Cond::NonZero(f.0)));
+    u.map(&mut |k, e| match &*kernel(k) {
+        Kernel::Root(n, s) if nested(k) => root(*n, &Frac::sum(s.clone()), &conds)?.pow(e.n.try_into().ok().filter(|_| e.d == 1)?),
+        _ => Frac::power_of(k, e),
+    })
+}
 /// The root of a formula. What is a power comes out of it: √(8x²) = 2√2 · |x|.
 fn plain_root(n: u32, u: &Frac, conds: &[Cond]) -> Option<Frac> {
     let e = Power::new(1, n.into())?;
@@ -642,14 +682,25 @@ fn plain_root(n: u32, u: &Frac, conds: &[Cond]) -> Option<Frac> {
     let (c, f) = factors(&under)?;
     // √(e²ˣ) = eˣ, and roots of roots
     let mut out = Frac::int(1);
-    let mut c = c;
     let mut rest: Vec<(Sum, i64)> = vec![];
-    for (f, p) in f {
+    // √(√a · b) is ⁴√a · √b only if b is not negative where a is 0: with a value there, √(√(x + 1)·x) is 0 at −1, but √x has none.
+    let safe = |i: usize, zero: Option<&Sum>| {
+        if !even || f.len() == 1 && c.sign() > 0 || surely(&f[i].0, conds) == Sign::Pos || zero.is_some_and(|z| is_not_0(z, conds)) {
+            return true;
+        }
+        let others = f.iter().enumerate().filter(|o| o.0 != i && surely(&o.1.0, conds) != Sign::Pos).try_fold(Sum::rat(Rat::int(c.sign().into())), |s, (_, (f, p))| {
+            if p.d == 1 { s.mul(&f.pow(p.n.try_into().ok()?)?) } else { None }
+        });
+        others.is_some_and(|o| surely(&o, conds).at_least_0() || zero.is_some_and(|z| fits_at(z, &o)))
+    };
+    let mut c = c.clone();
+    for (i, (f, p)) in f.iter().enumerate() {
+        let (f, p) = (f.clone(), *p);
         let k = if let [(m, _)] = &f.0[..] && let [(k, _)] = m[..] { Some(k) } else { None };
         let x = k.map(kernel);
         match (k, x.as_deref()) {
-            (Some(k), Some(Kernel::Exp(_) | Kernel::Base(_))) => out = out.mul(&Frac::power_of(k, p.mul(e)?)?)?,
-            (_, Some(Kernel::Root(m, v))) if m % 2 == 0 || !even || surely(v, conds).at_least_0() => {
+            (Some(k), Some(Kernel::Exp(_) | Kernel::Base(_))) if p.d > 1 || safe(i, None) => out = out.mul(&Frac::power_of(k, p.mul(e)?)?)?,
+            (_, Some(Kernel::Root(m, v))) if (m % 2 == 0 || !even || surely(v, conds).at_least_0()) && safe(i, Some(v)) => {
                 out = out.mul(&root(m * n, &Frac::sum(v.clone()), conds)?.pow(p.n.try_into().ok()?)?)?;
             }
             _ if p.d > 1 => return None,
@@ -751,13 +802,10 @@ fn size_of(f: &Sum) -> Option<Sum> {
     }
 }
 /// What must be positive so that a power is not 0: x for x to the power of π
-pub fn base_of(f: &Sum) -> Option<Frac> {
+pub fn bases_of(f: &Sum) -> Vec<Frac> {
     match &f.0[..] {
-        [(m, _)] if m.len() == 1 => match &*kernel(m[0].0) {
-            Kernel::Exp(u) => super::write::under_log(u).map(|p| p.1).filter(|b| !b.is_fixed()),
-            _ => None,
-        },
-        _ => None,
+        [(m, _)] if m.len() == 1 && let Kernel::Exp(u) = &*kernel(m[0].0) => super::write::bases(u).into_iter().map(|b| b.0).collect(),
+        _ => vec![],
     }
 }
 impl Reader {
@@ -796,8 +844,8 @@ impl Reader {
             // |x| ≠ 0 is x ≠ 0.
             if let Some(s) = size_of(&f) {
                 self.nonzero(&Frac::sum(s))?;
-            } else if let Some(b) = base_of(&f) {
-                self.positive(&b)?;
+            } else if let v @ [_, ..] = &bases_of(&f)[..] {
+                v.iter().try_for_each(|b| self.positive(b))?;
             } else if let [(m, _)] = &f.0[..]
                 && let [(k, _)] = m[..]
                 && let Kernel::Root(_, s) = &*kernel(k)
@@ -866,10 +914,16 @@ impl Reader {
         }
         let mut even = vec![];
         for (f, e) in list {
-            if let Some(b) = base_of(&f) {
+            let bases = bases_of(&f);
+            for b in &bases {
                 if strict {
-                    self.positive(&b)?;
+                    self.positive(b)?;
+                } else if surely(&b.n.mul(&b.d)?, &self.conds) != Sign::Pos {
+                    // xᵖ is 0 at 0 for a positive p.
+                    even.push(b.n.mul(&b.d)?);
                 }
+            }
+            if !bases.is_empty() {
                 continue;
             }
             match surely(&f, &self.conds) {

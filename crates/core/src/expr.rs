@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::algebra::check::letters;
 use crate::algebra::command::{Fail, answer, number};
-use crate::algebra::int::Rat;
+use crate::algebra::int::{Int, Rat};
 use crate::function::{Fun, check, doubt};
 use crate::math::*;
 use crate::ops::{Kind, Op, Out, cmd_name, eval, find_cmd, out_kind, wants_index};
@@ -794,7 +794,7 @@ impl Expr {
             Expr::Ref(i) => (s.name(*i).into(), 9),
             Expr::Lambda(e) => (e.show(s), 0),
             Expr::Letter(c) => (c.to_string(), 9),
-            Expr::Big(r) if r.is_whole() => (r.to_string(), if r.sign() < 0 { 4 } else { 9 }),
+            Expr::Big(r) if let Some(t) = r.decimal() => (t, if r.sign() < 0 { 4 } else { 9 }),
             Expr::Big(r) => (format!("{} / {}", r.n, r.d), 5),
             Expr::Near(v) => (show_num(*v), if *v < 0.0 { 4 } else { 9 }),
             Expr::Call(i, d, e) => (format!("{}{}({})", s.name(*i), "'".repeat(*d as usize), e.show(s)), 9),
@@ -926,9 +926,27 @@ pub fn show_num(v: f64) -> String {
     format!("{v}")
 }
 
+/// The number that was typed, if the one of the machine is another one: 9007199254740993 would be 9007199254740992.
+fn all_digits(t: &str, v: f64) -> Result<Option<Rat>, ()> {
+    let (m, e) = t.split_once(['e', 'E']).map_or((t, Ok(0)), |(m, e)| (m, e.parse::<i64>()));
+    let (a, b) = m.split_once('.').unwrap_or((m, ""));
+    let digits = [a, b].concat();
+    let digits = digits.trim_start_matches('0');
+    // Every number with 15 digits is another one for the machine.
+    if digits.is_empty() || v.is_normal() && digits.trim_end_matches('0').len() <= 15 {
+        return Ok(None);
+    }
+    let e = e.map_err(|_| ())?.checked_sub(b.len() as i64).filter(|e| e.abs() <= 1000 && digits.len() <= 1000).ok_or(())?;
+    let (n, p) = (Int::parse(digits).ok_or(())?, Int::of(10).pow(e.unsigned_abs() as u32));
+    let r = if e < 0 { Rat::new(n, p) } else { Rat::whole(n.mul(&p)) };
+    Ok((crate::algebra::read::decimal(v).as_ref() != Some(&r)).then_some(r))
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Tok {
     Num(f64),
+    /// A number with more digits than those of the machine have
+    Big(Arc<Rat>),
     Name(String),
     Str(String),
     Sym(char),
@@ -1097,7 +1115,11 @@ fn lex(src: &str) -> Result<Vec<Tok>, Error> {
             }
             let t: String = c[s..i].iter().collect();
             match t.parse::<f64>() {
-                Ok(v) if v.is_finite() => out.push(Tok::Num(v)),
+                Ok(v) if v.is_finite() => out.push(match all_digits(&t, v) {
+                    Ok(None) => Tok::Num(v),
+                    Ok(Some(r)) => Tok::Big(Arc::new(r)),
+                    Err(()) => return err("syntax", t),
+                }),
                 _ => return err("syntax", t),
             }
         } else if let Some(n) = name_len(&c[i..]) {
@@ -1357,7 +1379,7 @@ fn place_end(t: &[Tok], from: usize) -> Result<usize, Error> {
         i = match t.get(i) {
             Some(Tok::Sym('(')) => closed_at(t, i).unwrap_or(t.len()),
             Some(Tok::Sym('∞')) => i + 1,
-            Some(Tok::Num(_)) => i + 1 + usize::from(matches!(t.get(i + 1), Some(Tok::Name(n)) if matches!(&n[..], "pi" | "π"))),
+            Some(Tok::Num(_) | Tok::Big(_)) => i + 1 + usize::from(matches!(t.get(i + 1), Some(Tok::Name(n)) if matches!(&n[..], "pi" | "π"))),
             Some(Tok::Name(_)) => i + 1,
             _ => return err("syntax", "lim"),
         };
@@ -1577,6 +1599,7 @@ impl Parser<'_> {
             Tok::End => Ok(()),
             Tok::Name(n) => err("syntax", n.clone()),
             Tok::Num(n) => err("syntax", show_num(*n)),
+            Tok::Big(r) => err("syntax", r.to_string()),
             Tok::Str(s) => err("syntax", s.clone()),
             Tok::Sym('∞') => err("infinity", ""),
             Tok::Sym(c) => err("syntax", sign(*c)),
@@ -1650,7 +1673,7 @@ impl Parser<'_> {
             // 3x 4y, a 2^x and (x + 1) 2, but not 10 000
             } else if matches!(self.peek(), Tok::Name(_) | Tok::Sym('(' | '√' | '∛'))
                 || self.peek() == &Tok::Sym('|') && self.bars == 0
-                || matches!(self.peek(), Tok::Num(_)) && !matches!(self.i.checked_sub(1).and_then(|i| self.t.get(i)), Some(Tok::Num(_)))
+                || matches!(self.peek(), Tok::Num(_) | Tok::Big(_)) && !matches!(self.i.checked_sub(1).and_then(|i| self.t.get(i)), Some(Tok::Num(_) | Tok::Big(_)))
             {
                 a = Expr::Bin('*', Box::new(a), Box::new(self.power()?));
                 self.grow(high)?;
@@ -1680,6 +1703,7 @@ impl Parser<'_> {
             self.grow(0)?;
             return Ok(match e {
                 Expr::Num(v) => Expr::Num(-v),
+                Expr::Big(r) => Expr::Big(Arc::new(r.neg())),
                 // `-30°` is a value like `30°`.
                 Expr::Deg(v) if matches!(*v, Expr::Num(_)) => {
                     let Expr::Num(v) = *v else { return err("syntax", "°") };
@@ -1740,6 +1764,7 @@ impl Parser<'_> {
         self.high = 0;
         match t {
             Tok::Num(v) => Ok(Expr::Num(v)),
+            Tok::Big(r) => Ok(Expr::Big(r)),
             Tok::Sym('(') => {
                 let mut v = self.args()?;
                 let angle = |e: &Expr| e.kind(self.s) == Ok(Kind::Angle);

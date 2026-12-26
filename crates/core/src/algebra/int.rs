@@ -604,6 +604,27 @@ impl Rat {
         };
         near(&self.n).div(near(&self.d))
     }
+    /// Written with a decimal point, if it ends: 1/8 is 0.125.
+    pub fn decimal(&self) -> Option<String> {
+        if self.is_whole() {
+            return Some(self.n.to_string());
+        }
+        let (mut d, mut places) = (self.d.clone(), 0);
+        for p in [2, 5] {
+            let mut k = 0;
+            while let Some(q) = d.div_exact(&Int::of(p)) {
+                (d, k) = (q, k + 1);
+            }
+            places = places.max(k);
+        }
+        if !d.is_one() {
+            return None;
+        }
+        let n = self.n.abs().mul(&Int::of(10).pow(places as u32)).div_exact(&self.d)?.to_string();
+        let n = format!("{n:0>w$}", w = places + 1);
+        let (a, b) = n.split_at(n.len() - places);
+        Some(format!("{}{a}.{b}", if self.sign() < 0 { "-" } else { "" }))
+    }
     pub fn bits(&self) -> usize {
         self.n.bits() + self.d.bits()
     }

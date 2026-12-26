@@ -775,12 +775,15 @@ mod tests {
         let x = Expr::Var(0);
         let at = |e: &Expr, v: f64| check::with(e, &x, &Expr::Near(v));
         let k = s.k.clone();
-        let said = |v: f64| {
+        let among = |v: f64, most: i32| {
             let e = at(&s.e, v);
             let Some(k) = &k else { return plainly(&e, v.abs() < 1.5) };
-            let all: Vec<_> = (-60..=60).map(|n| plainly(&check::with(&e, k, &Expr::Num(f64::from(n))), true)).collect();
+            let all: Vec<_> = (-most..=most).map(|n| plainly(&check::with(&e, k, &Expr::Num(f64::from(n))), true)).collect();
             if all.contains(&Some(true)) { Some(true) } else if all.contains(&None) { None } else { Some(false) }
         };
+        let said = |v| among(v, 60);
+        // tan(2e^π x) = 1/4 has more solutions than those.
+        let surely = |v, b| k.is_none() || among(v, 1000) == Some(b);
         let (mut leaves, mut zeros) = (vec![], vec![]);
         check::change(e, &mut |e| {
             if let Expr::Bin(o @ ('≡' | '≠' | '<' | '>' | '≤' | '≥'), l, r) = e {
@@ -807,6 +810,7 @@ mod tests {
                 && a != b
                 // Plain numbers can become too large, and 1/(1/0) is no 0. So this one is asked, too.
                 && seen(&leaves, v)
+                && surely(v, b)
             {
                 return Some(format!("{b} at {v}"));
             }
@@ -843,11 +847,19 @@ mod tests {
                     }
                     None
                 });
-                // cot(x) (x − x) has no value at π, but at the number of the machine beside it.
-                let turn = Expr::Bin('*', Box::new(Expr::Num((a / step).round() / 24.0)), Box::new(Expr::Pi));
-                let hole = hole || ((a / step).round() * step - a).abs() < 1e-9 && matches!(command::recall(crate::ops::Op::Simplify, vec![check::with(f, &Expr::Var(0), &turn)]), Err(command::Fail::Undefined));
+                // cot(x) (x − x) has no value at π, but at the number of the machine beside it. 1/cot(x) − x has none at 0, and
+                // is far too small beside it.
+                let tiny = value(f, a).is_some_and(|w| w.abs() < 1e-15);
+                let hole = hole || [(Expr::Pi, step), (Expr::E, std::f64::consts::E / 24.0)].into_iter().any(|(unit, step)| {
+                    let n = (a / step).round();
+                    let c = Expr::Bin('*', Box::new(Expr::Num(n / 24.0)), Box::new(unit));
+                    (n * step - a).abs() < if tiny { 0.02 } else { 1e-9 } && matches!(command::recall(crate::ops::Op::Simplify, vec![check::with(f, &Expr::Var(0), &c)]), Err(command::Fail::Undefined))
+                });
+                // e^(e/x) arcsin(x³) has no value at 0, and just before that it is −10⁻²⁴⁵.
+                let twelfth = (a * 12.0).round() / 12.0;
+                let hole = hole || (twelfth - a).abs() < 0.02 && empty(twelfth) && value(f, a).is_some_and(|w| w.abs() < 1e-200);
                 let hole = hole || beside || flat(there) || flat((a / step).round() * step);
-                if !hole && near(a) && near(b) && plainly(&at(e, a), true) != Some(false) && said(a) == Some(false) {
+                if !hole && near(a) && near(b) && plainly(&at(e, a), true) != Some(false) && said(a) == Some(false) && surely(a, false) {
                     return Some(format!("{a} is missing"));
                 }
             }

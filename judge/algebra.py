@@ -127,13 +127,14 @@ def solutions(c, t, k, op, right, lo, hi, xs):
                 # As far as the number is known
                 digits = len(m[1]) if (m := re.search(r"\.(\d+)$", s[2])) else 11
                 step = max(1e-11 * (1 + abs(float(z))), 10.0 ** (1 - digits)) if abs(z) > 1e-9 else 1e-9 * abs(float(z))
-                # x ≈ 2.000000000000008, right next to a pole
-                if digits > 12: step = 10.0 ** -digits
-                a, b = (g(z + w * arb(step)) for w in (-1, 1))
-                if None in (a, b) or UNKNOWN in (a, b) or not a * b > 0 or min(abs(float(a)), abs(float(b))) < 1e-9: continue
-                # A graph like |x² − 2| touches the axis.
-                m = g(z)
-                if m is None or m is not UNKNOWN and abs(float(m)) > 0.02 * min(abs(float(a)), abs(float(b))): return "wrong", "no solution", s
+                def none(step):
+                    a, b = (g(z + w * arb(step)) for w in (-1, 1))
+                    if None in (a, b) or UNKNOWN in (a, b) or not a * b > 0 or min(abs(float(a)), abs(float(b))) < 1e-9: return False
+                    # A graph like |x² − 2| touches the axis.
+                    m = g(z)
+                    return m is None or m is not UNKNOWN and abs(float(m)) > 0.02 * min(abs(float(a)), abs(float(b)))
+                # x ≈ 2.000000000000008 can be right next to a pole, and ∛(3x − 5)² is steep beside 1.666666666667.
+                if none(step) and none(step * 100) and not (digits > 12 and not none(10.0 ** -digits)): return "wrong", "no solution", s
     p = q = None
     for i, x in enumerate(xs):
         y = q

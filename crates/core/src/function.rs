@@ -442,6 +442,8 @@ impl Code<'_> {
     fn num(&mut self, e: &Expr) {
         let from = self.ops.len();
         match e {
+            // 0.30000000000000004 as it was typed, and not the number of the machine that is closest to it
+            Expr::Num(v) if v.is_finite() && Q::typed(*v, 15).is_none() && let Some(r) = crate::algebra::read::decimal(*v) => self.ops.push(Op::Con(r.interval(), r.q())),
             Expr::Num(v) => self.ops.push(Op::num(*v)),
             Expr::Big(r) => self.ops.push(Op::Con(r.interval(), r.q())),
             Expr::Near(v) => self.ops.push(Op::measured(*v, 0.0)),

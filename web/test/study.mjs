@@ -234,6 +234,29 @@ test("the study data for a page of its own", async (t) => {
   eq((await t.g((g) => g.study("s"))).max, [["−1", "2"]]);
 });
 
+test("a study can be undone, done again, saved and loaded, and it goes with its function", async (t) => {
+  await t.run("f(x) = x^3 - 3x");
+  await t.run("s = Study(f)");
+  const max = () => t.g((g) => g.study("s")?.max ?? null);
+  const top = [["−1", "2"]];
+  eq(await max(), top);
+  await t.g((g) => g.undo());
+  eq([await max(), await t.defs()], [null, { f: "x^3 - 3 * x" }]);
+  await t.g((g) => g.redo());
+  eq(await max(), top);
+  // Another function under the same name, and back
+  await t.run("f(x) = 4 - x^2");
+  eq(await max(), [["0", "4"]]);
+  await t.g((g) => g.undo());
+  eq(await max(), top);
+  await t.g((g) => g.delete("f"));
+  eq(await t.defs(), {});
+  await t.g((g) => g.undo());
+  eq([await max(), await t.defs()], [top, { f: "x^3 - 3 * x", s: "Study(f)" }]);
+  await t.g((g) => g.load(g.save()));
+  eq(await max(), top);
+});
+
 test("a reader may look at a study", async (t) => {
   await t.run("f(x) = x^2\nStudy(f)");
   await t.g((g) => g.setAttribute("readonly", ""));

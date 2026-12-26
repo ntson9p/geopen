@@ -45,30 +45,46 @@ pub fn into_sum(s: &Sum, v: K, by: &Frac, r: &mut Reader) -> Option<Frac> {
         let mut t = Frac::rat(c.clone());
         for &(k, e) in m {
             let f = if k == v {
-                by.pow(whole(e)?)?
+                match whole(e) {
+                    Some(n) => by.pow(n)?,
+                    // |x|^1.5 with something else in the place of |x|
+                    None => {
+                        if e.d % 2 == 0 {
+                            r.not_negative(by)?;
+                        }
+                        root(e.d.try_into().ok()?, by, &r.conds)?.pow(e.n.try_into().ok()?)?
+                    }
+                }
             } else if !has(k, v) {
                 Frac::power_of(k, e)?
             } else {
                 match &*kernel(k) {
-                    Kernel::Exp(u) => match super::write::under_log(u) {
+                    Kernel::Exp(u) => {
                         // x to the power of π is e to the power of π ln(x), but it is 0 at 0.
-                        Some((_, b, w)) if depends(&b, v) => {
-                            // x^(x + 3) is x^x · x³ here. That x^x has no value at 0 says nothing about it.
-                            let part = depends(&w, v);
-                            let (b, w) = (into(&b, v, by, r)?, into(&w, v, by, r)?);
+                        let mut nothing = None;
+                        for (b, w) in super::write::bases(u).into_iter().filter(|b| depends(&b.0, v)) {
+                            let b = into(&b, v, by, r)?;
                             if b.is_zero() || b.is_fixed() && sign_of(&b)? == 0 {
-                                if sign_of(&w)? <= 0 {
-                                    r.nowhere |= !part;
-                                    return None;
-                                }
-                                Frac::int(0)
-                            } else {
-                                r.positive(&b)?;
-                                exp(&w.mul(&ln(&b)?)?.scale(&e.rat()), &r.conds)?
+                                nothing = Some(w);
+                                break;
                             }
                         }
-                        _ => exp(&into(u, v, by, r)?.scale(&e.rat()), &r.conds)?,
-                    },
+                        if let Some(w) = nothing {
+                            // x^(x + 3) is x^x · x³ here. That x^x has no value at 0 says nothing about it.
+                            let part = depends(&w, v);
+                            if sign_of(&into(&w, v, by, r)?)? <= 0 {
+                                r.nowhere |= !part;
+                                return None;
+                            }
+                            Frac::int(0)
+                        } else if let Some((_, b, w)) = super::write::under_log(u).filter(|p| depends(&p.1, v)) {
+                            let (b, w) = (into(&b, v, by, r)?, into(&w, v, by, r)?);
+                            r.positive(&b)?;
+                            exp(&w.mul(&ln(&b)?)?.scale(&e.rat()), &r.conds)?
+                        } else {
+                            exp(&into(u, v, by, r)?.scale(&e.rat()), &r.conds)?
+                        }
+                    }
                     Kernel::Root(n, s) => {
                         let u = into_sum(s, v, by, r)?;
                         if n % 2 == 0 {
@@ -537,6 +553,32 @@ fn of_one(f: &Sum, v: K, depth: u32) -> Option<Vec<One>> {
     {
         return fits(again(&z)?);
     }
+    // (2 − x)^π = 5 (2 − x)² is y^π = 5 y² with y = 2 − x.
+    let bases: Vec<Frac> = kinds.iter().filter_map(|k| match &**k {
+        Kernel::Exp(u) => super::write::under_log(u).map(|p| p.1).filter(|b| depends(b, v)),
+        _ => None,
+    }).collect();
+    let own = Frac::sum(Sum::kernel(v));
+    if let Some(b) = bases.first()
+        && !bases.contains(&own)
+        && b.d.is_one()
+        && let parts = b.n.along(v)
+        && let Some((Power::ONE, a)) = parts.last()
+        && a.is_fixed()
+        && (parts.len() == 1 || parts.len() == 2 && parts[0].0.n == 0)
+    {
+        let a = Frac::sum(a.clone());
+        let c = b.sub(&a.mul(&own)?)?;
+        let back = |y: &Frac| y.sub(&c)?.div(&a);
+        let mut out = vec![];
+        for z in again(&into_sum(f, v, &back(&own)?, &mut Reader::default())?.n)? {
+            if z.step.is_some() {
+                return None;
+            }
+            add(&mut out, one(back(&z.at)?))?;
+        }
+        return Some(out);
+    }
     // x^√2 = 3x: only two powers of x, one of them with an exponent that is no fraction
     if let [a, b] = &f.0[..]
         && let (Some((p, a)), Some((q, b))) = (as_power(a, v), as_power(b, v))
@@ -817,10 +859,10 @@ fn invert(k: K, c: &Frac, v: K, depth: u32) -> Option<Vec<One>> {
     };
     let one = Frac::int(1);
     match &*kernel(k) {
-        Kernel::Exp(u) if sign == 0 => match super::write::under_log(u) {
+        Kernel::Exp(u) if sign == 0 => {
             // x to the power of π is 0 at 0.
-            Some((_, b, w)) if depends(&b, v) => {
-                let mut out = vec![];
+            let mut out = vec![];
+            for (b, w) in super::write::bases(u).into_iter().filter(|b| depends(&b.0, v)) {
                 for z in solve(&b, c)? {
                     if z.step.as_ref().is_some_and(|t| !repeats(&w, v, t)) {
                         return None;
@@ -831,10 +873,9 @@ fn invert(k: K, c: &Frac, v: K, depth: u32) -> Option<Vec<One>> {
                         _ => {}
                     }
                 }
-                Some(out)
             }
-            _ => Some(vec![]),
-        },
+            Some(out)
+        }
         Kernel::Exp(u) => if sign > 0 { solve(u, &ln(c)?) } else { Some(vec![]) },
         Kernel::Root(n, s) => if sign < 0 && n % 2 == 0 { Some(vec![]) } else { solve(&Frac::sum(s.clone()), &c.pow(*n as i32)?) },
         Kernel::Abs(s) => {

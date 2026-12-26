@@ -175,7 +175,7 @@ pub struct Jet<const C: usize = MAX> {
     con: bool,
 }
 
-const FREE: u8 = u8::MAX;
+pub const FREE: u8 = u8::MAX;
 
 /// What a condition can be in an interval
 #[derive(Clone, Copy, Debug)]

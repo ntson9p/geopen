@@ -238,7 +238,7 @@ fn isolated(k: K, n: i64, op: char, c: &Frac, v: K, known: &[Cond], leads: &mut 
                 out.extend(joined(inner(&s, turned(op), &c.neg(), known)?, inner(&s, op, &c, known)?, '∨')?);
             }
         }
-        Kernel::Exp(u) if base_of(&Sum::kernel(k)).is_none() => {
+        Kernel::Exp(u) if bases_of(&Sum::kernel(k)).is_empty() => {
             if let Some(conds) = with(&|r| r.positive(&c))? {
                 out.extend(inner(u, op, &ln(&c)?, &conds)?);
             }

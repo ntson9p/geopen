@@ -18,7 +18,7 @@ use crate::formula::Tape;
 use crate::function::{Fun, with_doubt};
 use crate::interval::I;
 use crate::graph::tears;
-use crate::limits::{Lim, Point};
+use crate::limits::{Lim, Place, Point, look};
 use crate::rational::Q;
 
 /// What was found
@@ -105,6 +105,18 @@ fn close_to_true(e: &Expr) -> bool {
         _ => false,
     }
 }
+/// Is every power of a negative number one with a whole exponent? With ln(0) = −∞, (−2)^ln(0) would be 0.
+fn whole_powers(e: &Expr) -> bool {
+    let mut all = true;
+    super::check::change(e, &mut |e| {
+        if let Expr::Bin('^', a, b) = e {
+            let of = |e: &Expr| e.eval(&Nobody).number().unwrap_or(f64::NAN);
+            all &= of(a) >= 0.0 || of(b).is_finite() && of(b).fract() == 0.0;
+        }
+        None
+    });
+    all
+}
 /// Solves an equation, an inequality, or several with ∧ and ∨ between them, for `x`.
 pub fn solve(e: &Expr, x: &Expr) -> Result<Solved, Why> {
     let bases = doubtful(e, std::slice::from_ref(x));
@@ -115,7 +127,7 @@ pub fn solve(e: &Expr, x: &Expr) -> Result<Solved, Why> {
     // Whole numbers for which a base is negative
     for n in -20i32..=20 {
         let at = |e: &Expr| super::check::with(e, x, &Expr::Num(f64::from(n)));
-        if bases.iter().any(|b| at(b).eval(&Nobody).number().is_some_and(|v| v < 0.0)) && close_to_true(&at(e)) {
+        if bases.iter().any(|b| at(b).eval(&Nobody).number().is_some_and(|v| v < 0.0)) && whole_powers(&at(e)) && close_to_true(&at(e)) {
             return Err(Why::Hard);
         }
     }
@@ -289,12 +301,15 @@ fn signed(s: &Sum, conds: &[Cond], v: K, range: Option<&(Frac, Frac)>) -> Option
                 Kernel::Abs(s) => above(signed(s, conds, v, range)?),
                 Kernel::Root(_, s) => signed(s, conds, v, range),
                 // x^π is 0 at 0, although it is written with a logarithm.
-                Kernel::Exp(u) if let Some((_, b, w)) = super::write::under_log(u) && depends(&b, v) => {
-                    let (n, d) = (signed(&w.n, conds, v, range)?, signed(&w.d, conds, v, range)?);
-                    let up = n.more.with(&d.more, |a, b| a == b)?.with(&n.zero.with(&d.zero, |a, b| a || b)?, |a, z| a && !z)?;
-                    Some(Signed { more: all(true), zero: signed(&b.n, conds, v, range)?.zero.with(&up, |a, b| a && b)? })
+                Kernel::Exp(u) => {
+                    let mut zero = all(false);
+                    for (b, w) in super::write::bases(u).iter().filter(|b| depends(&b.0, v)) {
+                        let (n, d) = (signed(&w.n, conds, v, range)?, signed(&w.d, conds, v, range)?);
+                        let up = n.more.with(&d.more, |a, b| a == b)?.with(&n.zero.with(&d.zero, |a, b| a || b)?, |a, z| a && !z)?;
+                        zero = zero.with(&signed(&b.n, conds, v, range)?.zero.with(&up, |a, b| a && b)?, |a, b| a || b)?;
+                    }
+                    Some(Signed { more: all(true), zero })
                 }
-                Kernel::Exp(_) => Some(Signed { more: all(true), zero: all(false) }),
                 _ => None,
             },
             _ => None,
@@ -453,7 +468,7 @@ pub(super) fn is_zero_at(s: &Sum, v: K, p: &Frac) -> bool {
 fn rough(s: Option<&Sum>, f: &Fun, p: I) -> Frac {
     let s = s.map_or(Sum(vec![]), Sum::primitive);
     let single = |x: I| {
-        let j = f.tape.jet(x, 1);
+        let j = f.tape.jet(x, 2);
         j.def && j.der(1).is_finite() && !j.der(1).has(0.0)
     };
     let old = seen_so_far(|m| m.places.iter().find(|m| !s.is_zero() && m.1.lo <= p.hi && p.lo <= m.1.hi && (m.0 == s || m.0 == s.neg()) && single(m.1.or(p))).map(|m| m.2.clone()));
@@ -661,6 +676,17 @@ fn equation(l: &Expr, r: &Expr, x: &Expr, v: K, k: &Expr) -> Result<Solved, Why>
             _ if p.p.q.known() && p.sure => Some(Frac::rat(Rat::of(p.p.q).ok_or(Why::Hard)?)),
             _ => u.as_ref().and_then(|u| recognized(&u.n, v, &rd.conds, p.p.i).filter(|c| p.sure || is_single(&u.n, v, c, p.p.i))),
         };
+        if at.is_none() && !p.sure {
+            // Only a place where the engine cannot tell. For x (arcsin(1/x) + x) this is 0, where there is no value at all.
+            let no_zero = |d: i32| {
+                let s = look(&f.tape, Place::Beside(p.p, d));
+                s.sure && (s.lim == Lim::Undefined || s.sign != 0)
+            };
+            if p.p.q.known() && with_doubt(|| f.on(p.p, 0)) == (None, false) && no_zero(-1) && no_zero(1) {
+                continue;
+            }
+            return Err(Why::Hard);
+        }
         parts.push(at.as_ref().map_or_else(|| bin('≈', x.clone(), Expr::Near(p.p.i.known())), |z| written(x, z)));
         exact.extend(at);
     }
@@ -1533,7 +1559,7 @@ fn two_kinds(f: &Sum, a: K, b: K, v: K, turn: Option<K>, depth: u32) -> Option<V
         // a²ˣ = bˣ⁺¹ is 2x·ln(a) = (x + 1)·ln(b).
         (Kernel::Exp(_), Kernel::Exp(_)) if let [s, t] = &f.0[..] => {
             let mut rd = Reader::default();
-            for base in [a, b].iter().filter_map(|k| base_of(&Sum::kernel(*k))) {
+            for base in [a, b].iter().flat_map(|k| bases_of(&Sum::kernel(*k))) {
                 if depends(&base, v) {
                     return None;
                 }
@@ -1658,9 +1684,9 @@ pub fn formulas(f: &Sum, v: K, turn: Option<K>, depth: u32) -> Option<Vec<Way>> 
             }
             Some(match &*kernel(k) {
                 // x² to the power of a is 0 for x = 0 and a > 0, but aˣ is never 0.
-                Kernel::Exp(_) if c.is_zero() && let Some(b) = base_of(&Sum::kernel(k)) => {
-                    if !depends(&b, v) {
-                        rd.positive(&b)?;
+                Kernel::Exp(_) if c.is_zero() && let bases @ [_, ..] = &bases_of(&Sum::kernel(k))[..] => {
+                    if !bases.iter().any(|b| depends(b, v)) {
+                        bases.iter().try_for_each(|b| rd.positive(b))?;
                         rd.nowhere = true;
                     }
                     return None;
