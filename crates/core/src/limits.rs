@@ -465,28 +465,30 @@ impl Walk {
     }
     /// The limit, as far as it is known. Never fails, and never guesses.
     fn limit(&self, a: &Near) -> Lim {
+        self.shown(a).unwrap_or(if a.u.is_some() { Lim::Unknown } else { a.lim })
+    }
+    /// The limit that the coefficients show
+    fn shown(&self, a: &Near) -> Option<Lim> {
         let first = a.c.first().copied().unwrap_or(ZERO);
-        let sure = first == ZERO || !first.has(0.0) && !a.range(self.eps).has(0.0);
+        let sure = || first == ZERO || !first.has(0.0) && !a.range(self.eps).has(0.0);
         if let Some(u) = &a.u {
             return match u.range(self.eps).sign() {
-                -1 => Lim::At(ZERO),
-                1 if sure => Lim::Pole(first.sign()),
-                _ => Lim::Unknown,
+                -1 => Some(Lim::At(ZERO)),
+                1 if sure() => Some(Lim::Pole(first.sign())),
+                _ => None,
             };
         }
         if a.is_zero() || a.lo > 0 {
-            Lim::At(ZERO)
+            Some(Lim::At(ZERO))
         } else if a.lo == 0 && a.fixed() {
-            Lim::At(first)
-        } else if a.lo < 0 && sure {
-            Lim::Pole(first.sign())
+            Some(Lim::At(first))
         } else {
-            a.lim
+            (a.lo < 0 && sure()).then(|| Lim::Pole(first.sign()))
         }
     }
     /// Keeps a limit only if the coefficients do not show it anyway.
     fn known(&self, r: Near) -> Near {
-        if self.limit(&Near { lim: Lim::Unknown, ..r.clone() }) == Lim::Unknown { r } else { Near { lim: Lim::Unknown, least: 0.0, ..r } }
+        if self.shown(&r).is_none() { r } else { Near { lim: Lim::Unknown, least: 0.0, ..r } }
     }
     /// The terms of a series that grow beyond all bounds, and their sign
     fn growing(&mut self, a: Near) -> Result<Option<(Near, i32)>, Fail> {
@@ -566,8 +568,8 @@ impl Walk {
             (x, y) => x.clone().or(y.clone()),
         };
         let mut c = vec![ZERO; a.c.len() + b.c.len() - 1];
-        for (i, x) in a.c.iter().enumerate() {
-            for (j, y) in b.c.iter().enumerate() {
+        for (i, x) in a.c.iter().enumerate().filter(|x| *x.1 != ZERO) {
+            for (j, y) in b.c.iter().enumerate().filter(|y| *y.1 != ZERO) {
                 c[i + j] = c[i + j].add(x.mul(*y));
             }
         }
@@ -611,7 +613,7 @@ impl Walk {
         let mut c = vec![];
         for i in 0..n {
             let t = r[i].div(b.c[0]);
-            for (j, y) in b.c.iter().enumerate().skip(1) {
+            for (j, y) in b.c.iter().enumerate().skip(1).filter(|y| t != ZERO && *y.1 != ZERO) {
                 r[i + j] = r[i + j].sub(t.mul(*y));
             }
             c.push(t);
@@ -637,6 +639,39 @@ impl Walk {
         };
         let least = if a.least > 0.0 && b.u.is_none() { a.least / b.values(self.eps).mag() * (1.0 - 1e-12) } else { 0.0 };
         Ok(self.known(Near { u, q, lim, least, ..Near::series(lo, c, end) }.tidy(self.eps)))
+    }
+    /// `g₀ + g₁ w + … + gₙ wⁿ`, where `w` vanishes at the point and all but the last factor are fixed numbers. The usual
+    /// case of the sums in [`Walk::smooth`], and the reason why it is written without the other parts of a series: speed.
+    fn powers(&self, g: &[I], last: I, w: &Near) -> Option<Near> {
+        if w.u.is_some() || w.lo < 1 || g.iter().chain(&w.c).chain([&last]).any(|c| !c.is_finite()) {
+            return None;
+        }
+        let (mut r, mut end) = (vec![last], 0);
+        for g in g.iter().rev() {
+            let zeros = r.iter().take_while(|c| **c == ZERO).count();
+            if zeros == r.len() {
+                (r, end) = (vec![*g], i32::MAX);
+                continue;
+            }
+            let mut p = vec![ZERO; w.lo as usize + r.len() + w.c.len() - 1];
+            for (i, x) in r.iter().enumerate().skip(zeros).filter(|x| *x.1 != ZERO) {
+                for (y, p) in w.c.iter().zip(&mut p[i + w.lo as usize..]).filter(|y| *y.0 != ZERO) {
+                    *p = p.add(x.mul(*y));
+                }
+            }
+            p[0] = *g;
+            end = later(end, w.lo).min(later(w.end, zeros as i32));
+            // From the first one on that is no fixed number, one interval says as much as many.
+            let first = p.iter().take_while(|c| **c == ZERO).count();
+            let most = (first + TERMS).min((end as usize).saturating_add(1)).max(first + 1);
+            if p.len() > most {
+                let rest = Near::series(0, p.split_off(most - 1), 0).range(self.eps);
+                p.push(rest);
+                end = end.min(most as i32 - 1);
+            }
+            r = p;
+        }
+        Some(Near::series(0, r, end).tidy(self.eps))
     }
     /// A function of the values `u`, which stay where the function is smooth: its Taylor series
     /// with the rest from all values
@@ -676,6 +711,9 @@ impl Walk {
         if !ok(&all, n) {
             return Err(Fail::Closer);
         }
+        if let Some(r) = self.powers(&here.c[..n], all.c[n], &w) {
+            return Ok(Near { q, ..r });
+        }
         let w = Near { q: None, ..w };
         let mut r = Near::any(0, all.c[n]);
         for k in (0..n).rev() {
@@ -703,7 +741,7 @@ impl Walk {
             }
             return match s {
                 1 if e.lo > 0.0 => {
-                    let least = unary(op, &Jet::num(I::at(v.least), 1)).c[0].lo;
+                    let least = unary(op, &Jet::<2>::num(I::at(v.least), 1)).c[0].lo;
                     Ok(Near { least: if least > 0.0 { least } else { 0.0 }, ..Near::wild(ALL, v.lim) })
                 }
                 1 => Ok(Near::wild(I::new(0.0, f64::INFINITY), Lim::At(ZERO))),
@@ -718,7 +756,7 @@ impl Walk {
                 if all.lo < 0.0 && !odd {
                     return Err(Fail::Closer);
                 }
-                return Ok(Near::wild(unary(op, &Jet::num(all, 1)).c[0], Lim::At(ZERO)));
+                return Ok(Near::wild(unary(op, &Jet::<2>::num(all, 1)).c[0], Lim::At(ZERO)));
             }
             v => v?,
         };
@@ -845,7 +883,7 @@ impl Walk {
             let s = self.sign(v)?;
             return Ok(Near { q: Exact::num(Q::int(s.into())), ..Near::num(I::at(f64::from(s))) });
         }
-        let f = |x: I| unary(op, &Jet::x(x, 1)).c[0];
+        let f = |x: I| unary(op, &Jet::<2>::x(x, 1)).c[0];
         if v.far() {
             self.rough = true;
             return self.add(v, &Near::any(0, I::new(-1.0, 1.0)));
@@ -980,6 +1018,7 @@ impl Walk {
     }
 
     fn run(&mut self, t: &Tape, x: &Near) -> Res {
+        t.looked();
         // A value that does not exist is no harm in a piece that is not used.
         let mut st: Vec<(Res, usize)> = vec![];
         let mut tr: Vec<(Result<bool, Fail>, usize)> = vec![];

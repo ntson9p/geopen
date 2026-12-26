@@ -466,6 +466,11 @@ fn rewritten(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
                 if first.is_some() {
                     step = 1;
                 }
+                // Where max(sin(x), ln(x)) changes from one to the other cannot be told, but that it does.
+                let first = first.or_else(|| {
+                    let r = alone(|| super::derive::by_cases(&e, &x, step))?;
+                    judged(compare(&e, step as u8, &r, &x, &[]), r).ok()
+                });
                 let a = match first.map_or_else(|| slope(&e, step), Ok) {
                     // |x| sin(x) has a slope at 0, but its formula has a gap there.
                     Err(Fail::Hard) if let Some(p) = in_pieces(&e) => {
@@ -524,6 +529,10 @@ fn in_pieces(f: &Expr) -> Option<Expr> {
             _ => return None,
         };
         any = true;
+        // max(2, 3)
+        if letters(&c).is_empty() && let Value::Bool(yes) = c.eval(&super::check::Nobody) {
+            return Some(if yes { a } else { b });
+        }
         Some(Expr::Cmd(Op::If, Kind::Num, vec![c, a, b]))
     });
     lift(&e, &mut LONGEST.clone()).ok().filter(|_| any)

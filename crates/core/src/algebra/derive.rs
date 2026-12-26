@@ -93,12 +93,77 @@ fn inside(k: K, v: K) -> Option<Inner> {
 
 /// The `n`-th derivative with respect to a letter
 pub fn derivative(e: &Expr, v: &Expr, n: u32) -> Option<Expr> {
-    let x = match v {
-        Expr::Var(i) => number_of(Kernel::Var(*i)),
-        Expr::Letter(c) => number_of(Kernel::Letter((**c).into())),
-        _ => return None,
+    parted(e, v, letter_of(v)?, n)
+}
+fn letter_of(v: &Expr) -> Option<K> {
+    match v {
+        Expr::Var(i) => Some(number_of(Kernel::Var(*i))),
+        Expr::Letter(c) => Some(number_of(Kernel::Letter((**c).into()))),
+        _ => None,
+    }
+}
+/// The `n`-th derivative of a formula with one `max(u, w)` or `min(u, w)`: that of the formula with u where u > w, and with w
+/// where u < w
+pub fn by_cases(e: &Expr, v: &Expr, n: u32) -> Option<Expr> {
+    let mut found: Vec<Expr> = vec![];
+    super::check::change(e, &mut |e| {
+        if matches!(e, Expr::Fn(Func::Min | Func::Max, _)) && !found.contains(e) {
+            found.push(e.clone());
+        }
+        None
+    });
+    let [m @ Expr::Fn(f, p)] = &found[..] else { return None };
+    let [u, w] = &p[..] else { return None };
+    let (above, below) = if *f == Func::Max { ('>', '<') } else { ('<', '>') };
+    let of = |op, by| Some((bin(op, u.clone(), w.clone()), derivative(&with(e, m, by), v, n)?));
+    opposite(vec![of(above, u)?, of(below, w)?], (u, w), letter_of(v)?)
+}
+/// Does a formula change without jumps along x, wherever it has a value? These are its conditions.
+fn no_jumps(e: &Expr, x: K) -> Option<Vec<Cond>> {
+    let mut r = Reader::default();
+    let f = r.read(e)?;
+    let calm = [&f.n, &f.d].iter().all(|s| s.kernels().iter().all(|k| !has(*k, x) || continuous(*k, x)));
+    calm.then_some(r.conds)
+}
+/// Two pieces: one where u > w, the other where u < w. If neither u nor w jumps, no piece touches the other one.
+fn opposite(parts: Vec<(Expr, Expr)>, (u, w): (&Expr, &Expr), x: K) -> Option<Expr> {
+    // ln(x) > 2 is only true where ln(x) has a value, so that x > 0 needs not be said again.
+    let known = [no_jumps(u, x)?, no_jumps(w, x)?].concat();
+    let said = |more: &Expr| super::zeros::region(x, &known, None).zip(truth(more, x, None).ok()).and_then(|(a, b)| a.with(&b, |a, b| a && !b)).is_some_and(|s| s.is_empty());
+    let mut out = vec![];
+    for (c, d) in parts {
+        let (c, d) = match &d {
+            Expr::Cmd(Op::If, _, p) if let [more, d] = &p[..] && !matches!(d, Expr::Cmd(..)) => (if said(more) { c } else { bin('∧', c, more.clone()) }, d.clone()),
+            // One piece with pieces of its own would be hard to read.
+            Expr::Cmd(..) => return None,
+            _ => (c, d),
+        };
+        out.extend([c, d]);
+    }
+    Some(Expr::Cmd(Op::If, crate::ops::Kind::Num, out))
+}
+/// The same for a function which already has two such pieces, like {cos(x), sin(x) > ln(x); 1/x, sin(x) < ln(x)}
+fn apart(e: &Expr, v: &Expr, x: K, n: u32) -> Option<Expr> {
+    let Expr::Cmd(Op::If, _, p) = e else { return None };
+    let [c, a, d, b] = &p[..] else { return None };
+    let list = |c: &Expr| {
+        let (mut todo, mut out) = (vec![c.clone()], vec![]);
+        while let Some(c) = todo.pop() {
+            match c {
+                Expr::Bin('∧', a, b) => todo.extend([*b, *a]),
+                Expr::Bin('<', a, b) => out.push((*b, *a)),
+                Expr::Bin('>', a, b) => out.push((*a, *b)),
+                _ => return None,
+            }
+        }
+        Some(out)
     };
-    parted(e, v, x, n)
+    let (first, second) = (list(c)?, list(d)?);
+    let (u, w) = first.iter().find(|(u, w)| second.iter().any(|s| s.0 == *w && s.1 == *u))?;
+    for e in first.iter().chain(&second).flat_map(|c| [&c.0, &c.1]) {
+        no_jumps(e, x)?;
+    }
+    opposite(vec![(c.clone(), derivative(a, v, n)?), (d.clone(), derivative(b, v, n)?)], (u, w), x)
 }
 /// The derivative of a formula without pieces
 fn smooth(e: &Expr, x: K, n: u32) -> Option<Expr> {
@@ -177,8 +242,34 @@ fn by_rules(e: &Expr, x: K, n: u32, depth: u32) -> Option<Expr> {
             let r = bin('/', top, bin('^', v, Expr::Num(k + 1.0)));
             if sign { minus(r) } else { r }
         }
+        // (uᵏ)′ = k uᵏ⁻¹ u′ and (eᵘ)′ = u′ eᵘ
+        Expr::Bin('^', u, k) if let Expr::Num(k) = **k && k.fract() == 0.0 && k >= 2.0 => {
+            let below = if k == 2.0 { (**u).clone() } else { bin('^', (**u).clone(), Expr::Num(k - 1.0)) };
+            chain(times(Expr::Num(k), below), of(u)?)
+        }
+        Expr::Bin('^', b, u) if **b == Expr::E => chain(e.clone(), of(u)?),
+        Expr::Fn(f, v) if let [u] = &v[..] => {
+            let fun = |f: Func| Expr::Fn(f, vec![u.clone()]);
+            let (one, two) = (Expr::Num(1.0), Expr::Num(2.0));
+            let outer = match f {
+                Func::Abs => bin('/', fun(Func::Abs), u.clone()),
+                Func::Sqrt => bin('/', one, times(two, e.clone())),
+                Func::Exp => e.clone(),
+                Func::Ln => bin('/', one, u.clone()),
+                Func::Sin => fun(Func::Cos),
+                Func::Cos => minus(fun(Func::Sin)),
+                Func::Tan => bin('/', one, bin('^', fun(Func::Cos), two)),
+                Func::Atan => bin('/', one.clone(), bin('+', bin('^', u.clone(), two), one)),
+                _ => return None,
+            };
+            chain(outer, of(u)?)
+        }
         _ => return None,
     })
+}
+/// The slope of the outer function times that of the inner one
+fn chain(outer: Expr, inner: Expr) -> Expr {
+    if inner == Expr::Num(0.0) { inner } else { shortest(times(inner, outer)) }
 }
 /// The shorter one of the derivative at once and the one by the rules
 fn slope(e: &Expr, x: K, n: u32, depth: u32) -> Option<Expr> {
@@ -233,7 +324,7 @@ fn parted(e: &Expr, v: &Expr, x: K, n: u32) -> Option<Expr> {
         let part = |(i, a): (usize, &Expr)| if i % 2 == 1 || i + 1 == p.len() { parted(a, v, x, n) } else { Some(a.clone()) };
         return Some(Expr::Cmd(Op::If, *k, p.iter().enumerate().map(part).collect::<Option<_>>()?));
     }
-    joined(e, v, x, n)
+    joined(e, v, x, n).or_else(|| apart(e, v, x, n))
 }
 fn parts(c: &Cond) -> Vec<K> {
     match c {

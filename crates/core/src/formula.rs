@@ -5,11 +5,24 @@
 
 use crate::interval::*;
 use crate::rational::Q;
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
 /// How many coefficients there can be
 pub const MAX: usize = 16;
+
+thread_local! {
+    static WORK: Cell<u64> = const { Cell::new(0) };
+}
+/// How much was calculated so far, in units that take about a nanosecond on a fast computer. Limits for the work are
+/// written in these and not in seconds, so that every machine finds the same.
+pub fn work() -> u64 {
+    WORK.get()
+}
+fn worked(n: usize) {
+    WORK.set(WORK.get().wrapping_add(n as u64));
+}
 
 /// Steps for a machine with a stack: `x 2 ^ 1 +`
 #[derive(Clone, Debug, PartialEq)]
@@ -101,12 +114,13 @@ impl Op {
     }
 }
 
-/// The values of a formula on an interval
+/// The values of a formula on an interval. There is room for `C` coefficients: most of the time only few are asked for,
+/// and carrying the others around takes longer than calculating.
 #[derive(Clone, Copy, Debug)]
-pub struct Jet {
+pub struct Jet<const C: usize = MAX> {
     /// `c[k]` contains the k-th derivative divided by `k!`, wherever that exists. All are empty
     /// if the formula has no value anywhere in the interval.
-    pub c: [I; MAX],
+    pub c: [I; C],
     pub n: usize,
     /// Surely defined everywhere in the interval
     pub def: bool,
@@ -134,22 +148,22 @@ struct Tri {
 }
 
 #[allow(clippy::should_implement_trait)]
-impl Jet {
-    pub fn num(v: I, n: usize) -> Jet {
-        let mut c = [ZERO; MAX];
+impl<const C: usize> Jet<C> {
+    pub fn num(v: I, n: usize) -> Jet<C> {
+        let mut c = [ZERO; C];
         c[0] = v;
         let j = Jet { c, n, def: true, cont: true, smooth: FREE, nz: false, con: true };
         if v.is_empty() { j.none() } else { j }
     }
     /// The variable itself
-    pub fn x(v: I, n: usize) -> Jet {
+    pub fn x(v: I, n: usize) -> Jet<C> {
         let mut j = Jet::num(v, n);
         j.c[1] = if v.is_empty() { NONE } else { ONE };
         j.con = false;
         j
     }
-    pub fn none(mut self) -> Jet {
-        self.c = [NONE; MAX];
+    pub fn none(mut self) -> Jet<C> {
+        self.c = [NONE; C];
         Jet { def: false, cont: true, smooth: 0, nz: true, con: false, ..self }
     }
     pub fn is_none(&self) -> bool {
@@ -162,31 +176,31 @@ impl Jet {
     pub fn der(&self, k: usize) -> I {
         self.c[k].scale((1..=k).map(|v| v as f64).product())
     }
-    fn with(&self, o: &Jet, c: [I; MAX]) -> Jet {
+    fn with<const D: usize>(&self, o: &Jet<D>, c: [I; C]) -> Jet<C> {
         Jet {
             c, n: self.n, def: self.def && o.def, cont: self.cont && o.cont, smooth: self.smooth.min(o.smooth), nz: false,
             con: self.con && o.con,
         }
     }
     /// Nothing is known about the derivatives from the `from`-th on.
-    fn unknown(mut self, from: usize) -> Jet {
-        self.c[from.min(MAX)..].iter_mut().for_each(|c| *c = ALL);
+    fn unknown(mut self, from: usize) -> Jet<C> {
+        self.c[from.min(C)..].iter_mut().for_each(|c| *c = ALL);
         self.con = false;
         self
     }
-    fn first(mut self, v: I) -> Jet {
+    fn first(mut self, v: I) -> Jet<C> {
         let w = self.c[0].and(v);
         if !w.is_empty() {
             self.c[0] = w;
         }
         self
     }
-    fn neg(&self) -> Jet {
+    fn neg(&self) -> Jet<C> {
         let mut r = *self;
         r.c[..self.n].iter_mut().for_each(|c| *c = c.neg());
         r
     }
-    fn add(&self, o: &Jet) -> Jet {
+    fn add(&self, o: &Jet<C>) -> Jet<C> {
         if self.is_none() || o.is_none() {
             return self.none();
         }
@@ -200,12 +214,12 @@ impl Jet {
         }
         self.with(o, c)
     }
-    fn mul(&self, o: &Jet) -> Jet {
+    fn mul(&self, o: &Jet<C>) -> Jet<C> {
         if self.is_none() || o.is_none() {
             return self.none();
         }
         // Nothing but 0, not only at one place like sign(x)
-        let zero = |j: &Jet| j.con && j.c[0] == ZERO && j.cont && j.smooth == FREE;
+        let zero = |j: &Jet<C>| j.con && j.c[0] == ZERO && j.cont && j.smooth == FREE;
         if self.def && o.def && (zero(self) || zero(o)) {
             // 0 · arccos x has no derivative at 1, where it ends.
             let smooth = if self.smooth.min(o.smooth) == 0 { 0 } else { FREE };
@@ -224,11 +238,11 @@ impl Jet {
         }
         Jet { nz: self.nonzero() && o.nonzero(), ..self.with(o, c) }
     }
-    fn div(&self, o: &Jet) -> Jet {
+    fn div(&self, o: &Jet<C>) -> Jet<C> {
         if self.is_none() || o.is_none() || o.c[0] == ZERO {
             return self.none();
         }
-        let mut c = [ZERO; MAX];
+        let mut c = [ZERO; C];
         for k in 0..self.n {
             let s = if o.con { self.c[k] } else { (1..=k).fold(self.c[k], |s, j| s.sub(o.c[j].mul(c[k - j]))) };
             c[k] = s.div(o.c[0]);
@@ -238,8 +252,8 @@ impl Jet {
     }
     /// `g` contains the coefficients of a function at the values of this one. The result has
     /// those of both, one after the other.
-    fn then(&self, g: &[I]) -> Jet {
-        let mut c = [ZERO; MAX];
+    fn then(&self, g: &[I]) -> Jet<C> {
+        let mut c = [ZERO; C];
         if self.con {
             c[0] = g[0];
             return self.with(self, c);
@@ -255,10 +269,10 @@ impl Jet {
         }
         self.with(self, c)
     }
-    fn pow(&self, n: u32) -> Jet {
+    fn pow(&self, n: u32) -> Jet<C> {
         let u = self.c[0];
         if n == 2 && !self.is_none() {
-            let mut c = [ZERO; MAX];
+            let mut c = [ZERO; C];
             c[0] = u.powi(2);
             for k in 1..if self.con { 1 } else { self.n } {
                 c[k] = (0..k.div_ceil(2)).fold(ZERO, |s, j| s.add(self.c[j].mul(self.c[k - j]))).scale(2.0);
@@ -268,7 +282,7 @@ impl Jet {
             }
             return Jet { nz: self.nonzero(), ..self.with(self, c) };
         }
-        let mut g = [ZERO; MAX];
+        let mut g = [ZERO; C];
         // `n over k`, which is exact as long as it fits
         let mut b = ONE;
         for (k, g) in (0..=n).zip(&mut g[..self.n]) {
@@ -278,13 +292,13 @@ impl Jet {
         if self.is_none() { self.none() } else { Jet { nz: n == 0 || self.nonzero(), ..self.then(&g) } }
     }
     /// A power with a fixed exponent. At 0 the higher derivatives can be infinite.
-    fn real(&self, e: I) -> Jet {
+    fn real(&self, e: I) -> Jet<C> {
         let x = self.c[0].and(I::new(0.0, f64::INFINITY));
         // 0 to the power of −1 has no value.
         if x.is_empty() || x == ZERO && e.lo <= 0.0 {
             return self.none();
         }
-        let mut g = [ZERO; MAX];
+        let mut g = [ZERO; C];
         let mut b = ONE;
         for (k, g) in g[..self.n].iter_mut().enumerate() {
             let j = I::at(k as f64);
@@ -298,7 +312,7 @@ impl Jet {
         // Below 0 there is nothing: at the end of the domain, there is no derivative.
         Jet { def: self.def && self.c[0].lo >= 0.0 && e.lo > 0.0, smooth: 0, ..r }
     }
-    fn root(&self, n: u32) -> Jet {
+    fn root(&self, n: u32) -> Jet<C> {
         let x = self.c[0];
         let r = |v: f64| {
             let v = I::at(v);
@@ -321,30 +335,37 @@ impl Jet {
         }
         // On both sides of 0 it rises, at 0 infinitely fast.
         let y = I::new(-r(-x.lo).hi, r(x.hi).hi);
-        let mut g = [ALL; MAX];
+        let mut g = [ALL; C];
         (g[0], g[1]) = (y, ONE.div(y.powi(n - 1).scale(f64::from(n))));
         Jet { nz: self.nonzero(), smooth: 0, ..self.then(&g) }
     }
-    fn exp(&self) -> Jet {
+    /// `j · c[j]`: the derivative, moved by one place
+    fn slope(&self) -> [I; C] {
+        let mut w = self.c;
+        (2..self.n).filter(|&j| self.c[j] != ZERO).for_each(|j| w[j] = w[j].scale(j as f64));
+        w
+    }
+    fn exp(&self) -> Jet<C> {
         if self.is_none() {
             return self.none();
         }
-        let mut c = [ZERO; MAX];
+        let mut c = [ZERO; C];
         c[0] = self.c[0].exp();
         if !self.con {
+            let w = self.slope();
             for k in 1..self.n {
-                let s = (1..=k).fold(ZERO, |s, j| s.add(self.c[j].mul(c[k - j]).scale(j as f64)));
+                let s = (1..=k).filter(|&j| w[j] != ZERO).fold(ZERO, |s, j| s.add(w[j].mul(c[k - j])));
                 c[k] = s.div(I::at(k as f64));
             }
         }
         Jet { nz: true, ..self.with(self, c) }
     }
-    fn ln(&self, ten: bool) -> Jet {
+    fn ln(&self, ten: bool) -> Jet<C> {
         let x = self.c[0].and(I::new(0.0, f64::INFINITY));
         if x.is_empty() || x.hi <= 0.0 {
             return self.none();
         }
-        let mut c = [ZERO; MAX];
+        let mut c = [ZERO; C];
         c[0] = x.ln();
         if !self.con {
             for k in 1..self.n {
@@ -361,17 +382,17 @@ impl Jet {
         if self.c[0].lo > 0.0 { r } else { Jet { def: false, smooth: 0, ..r } }
     }
     /// Sine and cosine, or the hyperbolic ones
-    fn waves(&self, hyp: bool) -> (Jet, Jet) {
+    fn waves(&self, hyp: bool) -> (Jet<C>, Jet<C>) {
         if self.is_none() {
             return (self.none(), self.none());
         }
         let u = self.c[0];
-        let (mut s, mut c) = ([ZERO; MAX], [ZERO; MAX]);
+        let (mut s, mut c) = ([ZERO; C], [ZERO; C]);
         (s[0], c[0]) = if hyp { (u.sinh(), u.cosh()) } else { (u.sin(), u.cos()) };
         if !self.con {
+            let w = self.slope();
             for k in 1..self.n {
-                for j in 1..=k {
-                    let w = self.c[j].scale(j as f64);
+                for (j, w) in w.iter().enumerate().take(k + 1).skip(1).filter(|w| *w.1 != ZERO) {
                     s[k] = s[k].add(w.mul(c[k - j]));
                     let t = w.mul(s[k - j]);
                     c[k] = if hyp { c[k].add(t) } else { c[k].sub(t) };
@@ -382,7 +403,7 @@ impl Jet {
         }
         (self.with(self, s), Jet { nz: hyp, ..self.with(self, c) })
     }
-    fn tan(&self) -> Jet {
+    fn tan(&self) -> Jet<C> {
         let (s, c) = self.waves(false);
         let r = s.div(&c);
         if c.c[0].has(0.0) || self.is_none() || self.c[0].width() > 3.0 {
@@ -393,21 +414,22 @@ impl Jet {
         r.first(I::at(u.lo).sin().div(I::at(u.lo).cos()).or(I::at(u.hi).sin().div(I::at(u.hi).cos())))
     }
     /// The function whose value is `c0` and whose derivative is `self' · s`
-    fn integrate(&self, c0: I, s: &Jet) -> Jet {
-        let mut c = [ZERO; MAX];
+    fn integrate(&self, c0: I, s: &Jet<C>) -> Jet<C> {
+        let mut c = [ZERO; C];
         c[0] = c0;
         if s.is_none() {
             return self.with(self, c).unknown(1);
         }
         if !self.con {
+            let w = self.slope();
             for k in 1..self.n {
-                let t = (1..=k).fold(ZERO, |t, j| t.add(self.c[j].mul(s.c[k - j]).scale(j as f64)));
+                let t = (1..=k).filter(|&j| w[j] != ZERO).fold(ZERO, |t, j| t.add(w[j].mul(s.c[k - j])));
                 c[k] = t.div(I::at(k as f64));
             }
         }
         self.with(self, c)
     }
-    fn asin(&self) -> Jet {
+    fn asin(&self) -> Jet<C> {
         let x = self.c[0].and(I::new(-1.0, 1.0));
         if x.is_empty() {
             return self.none();
@@ -415,32 +437,33 @@ impl Jet {
         let r = self.integrate(x.asin(), &Jet::num(ONE, self.n).add(&self.pow(2).neg()).real(I::at(-0.5)));
         if self.c[0].mag() < 1.0 { r } else { Jet { def: self.def && self.c[0].mag() <= 1.0, smooth: 0, ..r } }
     }
-    fn acos(&self) -> Jet {
+    fn acos(&self) -> Jet<C> {
         let r = self.asin().neg();
         if r.is_none() { r } else { Jet { c: { let mut c = r.c; c[0] = self.c[0].acos(); c }, ..r } }
     }
-    fn atan(&self) -> Jet {
+    fn atan(&self) -> Jet<C> {
         if self.is_none() { self.none() } else { self.integrate(self.c[0].atan(), &Jet::num(ONE, self.n).div(&Jet::num(ONE, self.n).add(&self.pow(2)))) }
     }
-    fn tanh(&self) -> Jet {
+    fn tanh(&self) -> Jet<C> {
         if self.is_none() {
             return self.none();
         }
         // t' = 1 − t²
-        let (mut t, mut w) = ([ZERO; MAX], [ZERO; MAX]);
+        let (mut t, mut w) = ([ZERO; C], [ZERO; C]);
         t[0] = self.c[0].tanh();
         // Far out this is much smaller than the rounding errors of t².
         w[0] = ONE.sub(t[0].powi(2)).and(I::new(0.0, 1.0)).and(ONE.div(self.c[0].cosh().powi(2)));
         if !self.con {
+            let u = self.slope();
             for k in 1..self.n {
-                let s = (1..=k).fold(ZERO, |s, j| s.add(self.c[j].mul(w[k - j]).scale(j as f64)));
+                let s = (1..=k).filter(|&j| u[j] != ZERO).fold(ZERO, |s, j| s.add(u[j].mul(w[k - j])));
                 t[k] = s.div(I::at(k as f64));
                 w[k] = (0..=k).fold(ZERO, |s, j| s.sub(t[j].mul(t[k - j])));
             }
         }
         Jet { nz: self.nonzero(), ..self.with(self, t) }
     }
-    fn abs(&self) -> Jet {
+    fn abs(&self) -> Jet<C> {
         let x = self.c[0];
         if self.is_none() {
             return self.none();
@@ -456,7 +479,7 @@ impl Jet {
         r.unknown(2)
     }
     /// A function with steps. `edge` tells whether a step can be at one of the ends.
-    fn step(&self, f: fn(f64) -> f64, edge: fn(f64) -> bool) -> Jet {
+    fn step(&self, f: fn(f64) -> f64, edge: fn(f64) -> bool) -> Jet<C> {
         if self.is_none() {
             return self.none();
         }
@@ -468,13 +491,13 @@ impl Jet {
         }
         if edge(x.lo) || edge(x.hi) { Jet { smooth: 0, ..r } } else { r }
     }
-    fn max(&self, o: &Jet) -> Jet {
+    fn max(&self, o: &Jet<C>) -> Jet<C> {
         let (a, b) = (self.c[0], o.c[0]);
         if self.is_none() || o.is_none() {
             return self.none();
         }
         let flags = self.with(o, self.c);
-        let pick = |j: &Jet, smooth: u8| Jet { def: flags.def, cont: flags.cont, smooth, ..*j };
+        let pick = |j: &Jet<C>, smooth: u8| Jet { def: flags.def, cont: flags.cont, smooth, ..*j };
         if a.lo > b.hi {
             return pick(self, flags.smooth);
         }
@@ -487,18 +510,18 @@ impl Jet {
         r.unknown(2)
     }
     /// Everything that one of the two can be
-    fn or(&self, o: &Jet) -> Jet {
+    fn or(&self, o: &Jet<C>) -> Jet<C> {
         let mut c = self.c;
         (0..self.n).for_each(|k| c[k] = c[k].or(o.c[k]));
         Jet { c, n: self.n, def: self.def && o.def, cont: false, smooth: 0, nz: self.nonzero() && o.nonzero(), con: false }
     }
     /// The `d`-th derivative of a function as a function of its own
-    pub fn shifted(&self, d: usize) -> Jet {
+    pub fn shifted(&self, d: usize) -> Jet<C> {
         if d == 0 || self.is_none() {
             return *self;
         }
         let mut r = *self;
-        for k in 0..MAX {
+        for k in 0..C {
             // (k+1)(k+2) … (k+d)
             r.c[k] = if k + d < self.n { self.c[k + d].scale((k + 1..=k + d).map(|v| v as f64).product()) } else { ALL };
         }
@@ -507,27 +530,33 @@ impl Jet {
         Jet { def: r.def && ok, cont: r.cont && ok, smooth: if self.smooth == FREE { FREE } else { self.smooth.saturating_sub(d as u8) }, ..r }
     }
 
+    /// With room for more or fewer coefficients. Nothing is known about those that are not there.
+    fn sized<const D: usize>(&self) -> Jet<D> {
+        let mut c = [if self.is_none() { NONE } else { ALL }; D];
+        c.iter_mut().zip(&self.c[..self.n]).for_each(|(c, v)| *c = *v);
+        Jet { c, n: self.n.min(D), def: self.def, cont: self.cont, smooth: self.smooth, nz: self.nz, con: self.con }
+    }
     /// Only the first `n` coefficients
-    pub fn cut(self, n: usize) -> Jet {
+    pub fn cut(self, n: usize) -> Jet<C> {
         Jet { n, ..self }
     }
 
     /// Quotient of two functions that are both 0 at a point `p` of the interval. `n` and `d` are
     /// their values there. `N(x) = (x-p)^m n(x)`, and the coefficients of `n` are those of `N`,
     /// moved by `m` places. `p` itself, where the quotient has no value, does not count.
-    fn div_at(&self, o: &Jet, n: &Jet, d: &Jet) -> Jet {
-        let zeros = |j: &Jet| {
+    fn div_at(&self, o: &Jet<C>, n: &Jet<C>, d: &Jet<C>) -> Jet<C> {
+        let zeros = |j: &Jet<C>| {
             let size = j.c[1..j.n].iter().fold(0.0f64, |m, c| if c.is_finite() { m.max(c.mag()) } else { m });
             j.c[..j.n].iter().take_while(|c| **c == ZERO || c.has(0.0) && c.mag() < 1e-12 * size).count()
         };
         let m = zeros(d);
-        let fine = |j: &Jet| j.def && j.cont && usize::from(j.smooth) >= m;
+        let fine = |j: &Jet<C>| j.def && j.cont && usize::from(j.smooth) >= m;
         if m == 0 || m + 1 >= self.n || zeros(n) < m || !fine(self) || !fine(o) {
             return self.div(o);
         }
-        let mv = |j: &Jet| {
+        let mv = |j: &Jet<C>| {
             let mut r = *j;
-            (0..MAX).for_each(|k| r.c[k] = if k + m < j.n { j.c[k + m] } else { ALL });
+            (0..C).for_each(|k| r.c[k] = if k + m < j.n { j.c[k + m] } else { ALL });
             Jet { nz: false, con: false, ..r }
         };
         mv(self).div(&mv(o))
@@ -542,6 +571,32 @@ pub struct Tape {
     pub cost: usize,
     /// Can it have gaps or jumps at all?
     pub torn: bool,
+    weight: Weight,
+}
+
+/// How long the steps of a formula take, in the units of [`work`], without the functions that are called: once, for
+/// every pair of coefficients, and for a look beside a point
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Weight {
+    once: usize,
+    pair: usize,
+    look: usize,
+}
+impl Weight {
+    /// Measured
+    fn of(op: &Op) -> Weight {
+        let (once, pair, look) = match op {
+            Op::Mul => (20, 6, 2000),
+            Op::Div => (20, 18, 5000),
+            Op::Pow(_) => (40, 18, 9000),
+            Op::Exp | Op::Ln | Op::Log10 => (30, 18, 20_000),
+            Op::Sin | Op::Cos | Op::Sinh | Op::Cosh => (60, 36, 20_000),
+            Op::Tan | Op::Tanh | Op::Asin | Op::Acos | Op::Atan => (80, 50, 40_000),
+            Op::Root(_) | Op::Real(..) | Op::Power => (150, 80, 25_000),
+            _ => (25, 1, 300),
+        };
+        Weight { once, pair, look }
+    }
 }
 
 /// Formulas beyond this have no value: functions that call each other can grow without limits.
@@ -551,8 +606,9 @@ impl Tape {
     pub fn new(ops: Vec<Op>) -> Tape {
         let cost = ops.iter().map(|o| if let Op::Call(t, _) = o { t.cost } else { 1 }).fold(0, usize::saturating_add);
         if cost > COSTLY {
-            return Tape { ops: vec![Op::Con(NONE, Q::NONE)], cost: 1, torn: true };
+            return Tape::new(vec![Op::Con(NONE, Q::NONE)]);
         }
+        let weight = ops.iter().map(Weight::of).fold(Weight::default(), |s, w| Weight { once: s.once + w.once, pair: s.pair + w.pair, look: s.look + w.look });
         let whole = |o: &Op| match o {
             Op::X | Op::Add | Op::Sub | Op::Mul | Op::Neg | Op::Pow(_) | Op::Exp | Op::Sin | Op::Cos | Op::Atan => true,
             Op::Sinh | Op::Cosh | Op::Tanh | Op::Abs | Op::Min | Op::Max => true,
@@ -561,7 +617,7 @@ impl Tape {
             Op::Call(t, 0) => !t.torn,
             _ => false,
         };
-        Tape { torn: !ops.iter().all(whole), cost, ops }
+        Tape { torn: !ops.iter().all(whole), cost, weight, ops }
     }
     /// `y = m x + b`
     pub fn line(m: f64, b: f64) -> Tape {
@@ -577,22 +633,39 @@ impl Tape {
         Tape::new(all)
     }
 
+    /// Counts the work of a look at this formula, see [`crate::limits`].
+    pub(crate) fn looked(&self) {
+        worked(self.weight.look);
+    }
+
     /// The first `n` coefficients everywhere in `x`
     pub fn jet(&self, x: I, n: usize) -> Jet {
-        self.run([Jet::x(x, n)])[0]
+        self.jets([x], n)[0]
     }
     /// The same near a point `p` where a quotient can be 0/0
     pub fn near(&self, x: I, p: I, n: usize) -> Jet {
-        self.run([Jet::x(x.or(p), n), Jet::x(p, n)])[0]
+        self.jets([x.or(p), p], n)[0]
     }
     /// The values in an interval
     pub fn range(&self, x: I) -> I {
-        self.jet(x, 1).c[0]
+        self.run([Jet::<2>::x(x, 1)])[0].c[0]
+    }
+    fn jets<const M: usize>(&self, x: [I; M], n: usize) -> [Jet; M] {
+        fn run<const C: usize, const M: usize>(t: &Tape, x: [I; M], n: usize) -> [Jet; M] {
+            t.run(x.map(|x| Jet::<C>::x(x, n))).map(|j| j.sized())
+        }
+        match n {
+            0..=2 => run::<2, M>(self, x, n),
+            3..=4 => run::<4, M>(self, x, n),
+            5..=8 => run::<8, M>(self, x, n),
+            _ => self.run(x.map(|x| Jet::x(x, n))),
+        }
     }
 
-    fn run<const M: usize>(&self, x: [Jet; M]) -> [Jet; M] {
+    fn run<const C: usize, const M: usize>(&self, x: [Jet<C>; M]) -> [Jet<C>; M] {
         let n = x[0].n;
-        let mut st: Vec<[Jet; M]> = Vec::with_capacity(8);
+        worked(M * (self.weight.once + self.weight.pair * (n * n - 1)));
+        let mut st: Vec<[Jet<C>; M]> = Vec::with_capacity(8);
         let mut tr: Vec<[Tri; M]> = vec![];
         for op in &self.ops {
             match op {
@@ -638,7 +711,7 @@ impl Tape {
                 Op::Call(t, d) => {
                     let Some(a) = st.pop() else { break };
                     let d = usize::from(*d);
-                    let g = t.run(a.map(|a| Jet::x(a.c[0], (n + d).min(MAX))));
+                    let g = t.jets(a.map(|a| a.c[0]), (n + d).min(MAX));
                     st.push(std::array::from_fn(|i| {
                         let g = Jet { n, ..g[i].shifted(d) };
                         if a[i].is_none() || g.is_none() { a[i].none() } else { let r = a[i].then(&g.c); let f = r.with(&g, r.c); Jet { con: r.con, ..f } }
@@ -656,12 +729,13 @@ impl Tape {
     /// The value at a fraction, if that is a fraction too, and whether something happens there
     /// that can tear the graph: a division by 0, a condition that changes, the end of a domain.
     pub fn exact(&self, x: Q) -> (Q, bool) {
+        worked(self.ops.len() * 60);
         let (mut st, mut tr, mut torn): (Vec<Q>, Vec<Option<bool>>, bool) = (vec![], vec![], false);
         // Of numbers that are no fractions like √3: does it surely exist (1), and is it not 0 (2)?
         let mut is: Vec<u8> = vec![];
         // And between which numbers are they? That is enough to compare them with others.
-        let mut js: Vec<Jet> = vec![];
-        let order = |a: Q, b: Q, i: &Jet, j: &Jet| match a.cmp(b) {
+        let mut js: Vec<Jet<2>> = vec![];
+        let order = |a: Q, b: Q, i: &Jet<2>, j: &Jet<2>| match a.cmp(b) {
             None if i.def && j.def && i.c[0].hi < j.c[0].lo => Some(Ordering::Less),
             None if i.def && j.def && i.c[0].lo > j.c[0].hi => Some(Ordering::Greater),
             c => c,
@@ -753,7 +827,7 @@ impl Tape {
                 _ => {
                     let (Some(a), Some(m), Some(k)) = (st.pop(), is.pop(), js.pop()) else { break };
                     j = match op {
-                        Op::Call(t, d) => if k.is_none() { k } else { Tape::jet(t, k.c[0], usize::from(*d) + 1).shifted(usize::from(*d)) },
+                        Op::Call(t, d) => if k.is_none() { k } else { Tape::jet(t, k.c[0], usize::from(*d) + 1).shifted(usize::from(*d)).cut(1).sized() },
                         _ => unary(op, &k),
                     };
                     some = match op {
@@ -1048,6 +1122,7 @@ impl Tape {
 
     /// The plain value, as every other program calculates it. Not a number where it has none.
     pub fn val(&self, x: f64) -> f64 {
+        worked(self.ops.len() * 5);
         let mut st: Vec<f64> = Vec::with_capacity(8);
         let mut tr: Vec<Option<bool>> = vec![];
         for op in &self.ops {
@@ -1148,7 +1223,7 @@ impl Tri {
     }
 }
 
-fn compare(op: &Op, a: &Jet, b: &Jet) -> Tri {
+fn compare<const C: usize>(op: &Op, a: &Jet<C>, b: &Jet<C>) -> Tri {
     let (x, y) = (a.c[0], b.c[0]);
     if a.is_none() || b.is_none() {
         return Tri { t: false, f: false, def: false, edge: true };
@@ -1161,15 +1236,15 @@ fn compare(op: &Op, a: &Jet, b: &Jet) -> Tri {
     };
     // Where a side jumps, the condition can change without a common value, also right beside the interval:
     // `ceil(x) < 1.5` at 1.
-    let jumps = |j: &Jet| !j.cont || j.smooth == 0;
+    let jumps = |j: &Jet<C>| !j.cont || j.smooth == 0;
     Tri { t, f, def: a.def && b.def, edge: edge || jumps(a) || jumps(b) }
 }
 
 /// The value of the first pair whose condition is true
-fn choose<const M: usize>(st: &[[Jet; M]], tr: &[[Tri; M]], i: usize, k: usize) -> Jet {
-    let mut out: Option<Jet> = None;
+fn choose<const C: usize, const M: usize>(st: &[[Jet<C>; M]], tr: &[[Tri; M]], i: usize, k: usize) -> Jet<C> {
+    let mut out: Option<Jet<C>> = None;
     let (mut def, mut edge, mut open) = (true, false, true);
-    let take = |v: &Jet, out: &mut Option<Jet>| *out = Some(out.map_or(*v, |o| o.or(v)));
+    let take = |v: &Jet<C>, out: &mut Option<Jet<C>>| *out = Some(out.map_or(*v, |o| o.or(v)));
     for (t, v) in tr.iter().zip(st).map(|(t, v)| (t[i], &v[i])) {
         edge |= t.edge;
         def &= t.def;
@@ -1199,7 +1274,7 @@ fn choose<const M: usize>(st: &[[Jet; M]], tr: &[[Tri; M]], i: usize, k: usize) 
     r
 }
 
-fn two(op: &Op, a: &Jet, b: &Jet) -> Jet {
+fn two<const C: usize>(op: &Op, a: &Jet<C>, b: &Jet<C>) -> Jet<C> {
     match op {
         Op::Add => a.add(b),
         Op::Sub => a.add(&b.neg()),
@@ -1210,14 +1285,14 @@ fn two(op: &Op, a: &Jet, b: &Jet) -> Jet {
         _ => power(a, b),
     }
 }
-fn power(a: &Jet, b: &Jet) -> Jet {
+fn power<const C: usize>(a: &Jet<C>, b: &Jet<C>) -> Jet<C> {
     let x = a.c[0].and(I::new(0.0, f64::INFINITY));
     let e = b.c[0];
     if a.is_none() || b.is_none() || x.is_empty() || x.hi <= 0.0 && e.hi <= 0.0 {
         return a.none();
     }
     // 0 to the power of a positive number is 0. Like √x at 0, the power can have an end or a tip there.
-    let at_0 = |r: Jet| Jet { def: a.def && b.def && a.c[0].lo >= 0.0 && e.lo > 0.0, cont: a.cont && b.cont, smooth: 0, nz: false, con: false, ..r };
+    let at_0 = |r: Jet<C>| Jet { def: a.def && b.def && a.c[0].lo >= 0.0 && e.lo > 0.0, cont: a.cont && b.cont, smooth: 0, nz: false, con: false, ..r };
     if x.hi <= 0.0 {
         return at_0(Jet::num(ZERO, a.n).unknown(1));
     }
@@ -1229,12 +1304,12 @@ fn power(a: &Jet, b: &Jet) -> Jet {
     if a.c[0].lo <= 0.0 { at_0(r) } else { r }
 }
 
-pub fn unary(op: &Op, a: &Jet) -> Jet {
+pub fn unary<const C: usize>(op: &Op, a: &Jet<C>) -> Jet<C> {
     let r = step(op, a);
     // A number stays a number, also where the function itself has a corner, an end or a jump.
     if a.con && a.def && a.cont && a.smooth == FREE && r.def { Jet { nz: r.nz, ..Jet::num(r.c[0], a.n) } } else { r }
 }
-fn step(op: &Op, a: &Jet) -> Jet {
+fn step<const C: usize>(op: &Op, a: &Jet<C>) -> Jet<C> {
     let whole = |v: f64| v.fract() == 0.0;
     match op {
         Op::Neg => a.neg(),

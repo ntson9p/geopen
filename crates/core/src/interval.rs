@@ -43,11 +43,28 @@ fn dn(v: f64, e: f64) -> f64 {
 fn up(v: f64, e: f64) -> f64 {
     if e <= 0.0 { v } else { v.next_up() }
 }
+/// The next number of the machine below, or above, for numbers other than 0 that are not among the largest or smallest ones
+#[inline(always)]
+fn step(v: f64, low: bool) -> f64 {
+    let b = v.to_bits();
+    f64::from_bits(if (v > 0.0) == low { b - 1 } else { b + 1 })
+}
 /// The end of the machine's numbers, for a result that is too large only because of its size
 fn large(v: f64, low: bool) -> f64 {
     if (v > 0.0) == low { f64::MAX.copysign(v) } else { v }
 }
+#[inline(always)]
 fn sum(a: f64, b: f64, low: bool) -> f64 {
+    let s = a + b;
+    if s.abs() < 1e300 && a.abs() < 1e300 {
+        // A sum that is 0 has no error.
+        let e = sum_err(a, b, s);
+        return if e == 0.0 || (e > 0.0) == low { s } else { step(s, low) };
+    }
+    sum_slow(a, b, low)
+}
+#[cold]
+fn sum_slow(a: f64, b: f64, low: bool) -> f64 {
     let s = a + b;
     if s.is_nan() {
         return if low { f64::NEG_INFINITY } else { f64::INFINITY };
@@ -62,7 +79,16 @@ fn sum(a: f64, b: f64, low: bool) -> f64 {
 fn safe(a: f64, b: f64, p: f64) -> bool {
     p.abs() > 1e-240 && p.abs() < 1e300 && a.abs() < 1e290 && b.abs() < 1e290
 }
+#[inline(always)]
 fn mul(a: f64, b: f64, low: bool) -> f64 {
+    let p = a * b;
+    if safe(a, b, p) {
+        let e = mul_err(a, b, p);
+        return if e == 0.0 || (e > 0.0) == low { p } else { step(p, low) };
+    }
+    mul_slow(a, b, low)
+}
+fn mul_slow(a: f64, b: f64, low: bool) -> f64 {
     // Also 0 · ∞: the end is not reached, products with it are 0.
     if a == 0.0 || b == 0.0 {
         return 0.0;
@@ -71,8 +97,20 @@ fn mul(a: f64, b: f64, low: bool) -> f64 {
     if p.is_infinite() {
         return if a.is_finite() && b.is_finite() { large(p, low) } else { p };
     }
-    let e = if safe(a, b, p) { mul_err(a, b, p) } else { f64::NAN };
-    signed(a, b, if low { dn(p, e) } else { up(p, e) })
+    signed(a, b, if low { p.next_down() } else { p.next_up() })
+}
+/// A quotient of numbers other than 0
+#[inline(always)]
+fn quotient(a: f64, b: f64, low: bool) -> f64 {
+    let v = a / b;
+    // Exact if multiplying gives the dividend back
+    if safe(v, b, a) {
+        return if v * b == a && mul_err(v, b, a) == 0.0 { v } else { step(v, low) };
+    }
+    if v.is_infinite() {
+        return if a.is_finite() { large(v, low) } else { v };
+    }
+    signed(a, b, if low { v.next_down() } else { v.next_up() })
 }
 /// Rounding never takes a product or quotient to the other side of 0.
 fn signed(a: f64, b: f64, v: f64) -> f64 {
@@ -162,6 +200,9 @@ impl I {
         if self.is_empty() || o.is_empty() {
             return NONE;
         }
+        if self == ZERO || o == ZERO {
+            return ZERO;
+        }
         // The signs tell which ends give the lowest and the highest product. Comparing rounded
         // products would not be enough: two can be equal and only one of them rounded up.
         let (a, b, c, d) = (self.lo, self.hi, o.lo, o.hi);
@@ -201,6 +242,20 @@ impl I {
         if o.lo < 0.0 && o.hi > 0.0 {
             return if self == ZERO { ZERO } else { ALL };
         }
+        if self == ZERO {
+            return ZERO;
+        }
+        if (o.lo > 0.0 || o.hi < 0.0) && o.mag() < f64::INFINITY {
+            // As for products, the signs tell which ends give the lowest and the highest quotient.
+            let (far, near) = if o.lo > 0.0 { (o.hi, o.lo) } else { (o.lo, o.hi) };
+            let (a, b) = if o.lo > 0.0 { (self.lo, self.hi) } else { (self.hi, self.lo) };
+            let q = |a: f64, small: bool, low: bool| if a == 0.0 { 0.0 } else { quotient(a, if small { far } else { near }, low) };
+            return I { lo: q(a, (a > 0.0) == (o.lo > 0.0), true), hi: q(b, (b > 0.0) != (o.lo > 0.0), false) };
+        }
+        self.div_slow(o)
+    }
+    /// Beside 0 and infinity
+    fn div_slow(self, o: I) -> I {
         let q = |a: f64, b: f64, low: bool| {
             if a == 0.0 {
                 return 0.0;
@@ -215,16 +270,7 @@ impl I {
                     false => 0.0,
                 };
             }
-            let v = a / b;
-            if v.is_infinite() {
-                return if a.is_finite() { large(v, low) } else { v };
-            }
-            // Exact if multiplying gives the dividend back
-            if safe(v, b, a) && v * b == a && mul_err(v, b, a) == 0.0 {
-                v
-            } else {
-                signed(a, b, if low { v.next_down() } else { v.next_up() })
-            }
+            quotient(a, b, low)
         };
         let c = [(self.lo, o.lo), (self.lo, o.hi), (self.hi, o.lo), (self.hi, o.hi)];
         I {
@@ -244,7 +290,7 @@ impl I {
             let (mut out, mut sq, mut n) = (ONE, I::at(x.abs()), n);
             loop {
                 if n & 1 == 1 {
-                    out = out.mul(sq);
+                    out = if out == ONE { sq } else { out.mul(sq) };
                 }
                 n >>= 1;
                 if n == 0 {

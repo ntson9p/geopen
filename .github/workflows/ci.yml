@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main, exact-algebra]
+    branches: [main, function-study]
   pull_request:
 permissions:
   contents: read

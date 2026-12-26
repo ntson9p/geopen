@@ -12,10 +12,30 @@ pub struct Q {
 
 fn gcd(a: i128, b: i128) -> i128 {
     let (mut a, mut b) = (a.unsigned_abs(), b.unsigned_abs());
-    while b != 0 {
+    if a == 1 || b == 1 {
+        return 1;
+    }
+    loop {
+        if b == 0 {
+            return a.max(1) as i128;
+        }
+        // Processors divide short numbers much faster.
+        if let (Ok(mut a), Ok(mut b)) = (u64::try_from(a), u64::try_from(b)) {
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            return i128::from(a.max(1));
+        }
         (a, b) = (b, a % b);
     }
-    a.max(1) as i128
+}
+/// `a / g`, where g > 0 divides a
+fn part(a: i128, g: i128) -> i128 {
+    match (i64::try_from(a), i64::try_from(g)) {
+        (_, Ok(1)) => a,
+        (Ok(a), Ok(g)) => i128::from(a / g),
+        _ => a / g,
+    }
 }
 
 #[allow(clippy::should_implement_trait)]
@@ -29,8 +49,15 @@ impl Q {
         if d == 0 || n == i128::MIN || d == i128::MIN {
             return Q::NONE;
         }
-        let g = gcd(n, d) * d.signum();
-        Q { n: n / g, d: d / g }
+        let g = gcd(n, d);
+        Q { n: part(n, g) * d.signum(), d: part(d.abs(), g) }
+    }
+    /// The same for two numbers without a common divisor, where d > 0
+    fn short(n: Option<i128>, d: Option<i128>) -> Q {
+        match (n, d) {
+            (Some(n), Some(d)) if n != i128::MIN => Q { n, d },
+            _ => Q::NONE,
+        }
     }
     pub fn int(n: i128) -> Q {
         Q { n, d: 1 }
@@ -89,9 +116,16 @@ impl Q {
         if !self.known() || !o.known() {
             return Q::NONE;
         }
+        if self.n == 0 || o.n == 0 {
+            return if self.n == 0 { o } else { self };
+        }
         let g = gcd(self.d, o.d);
-        let (a, b) = (self.n.checked_mul(o.d / g), o.n.checked_mul(self.d / g));
-        Q::new(a.zip(b).and_then(|(a, b)| a.checked_add(b)), self.d.checked_mul(o.d / g))
+        let (c, d) = (part(self.d, g), part(o.d, g));
+        let (a, b) = (self.n.checked_mul(d), o.n.checked_mul(c));
+        let Some(n) = a.zip(b).and_then(|(a, b)| a.checked_add(b)).filter(|n| *n != i128::MIN) else { return Q::NONE };
+        // Only divisors of g can be left: c and d have none in common with their own numerator and each other.
+        let h = if n == 0 { return Q::ZERO } else { gcd(n, g) };
+        Q::short(Some(part(n, h)), c.checked_mul(part(o.d, h)))
     }
     pub fn sub(self, o: Q) -> Q {
         self.add(o.neg())
@@ -100,8 +134,11 @@ impl Q {
         if !self.known() || !o.known() {
             return Q::NONE;
         }
+        if self.n == 0 || o.n == 0 {
+            return Q::ZERO;
+        }
         let (g, h) = (gcd(self.n, o.d), gcd(o.n, self.d));
-        Q::new((self.n / g).checked_mul(o.n / h), (self.d / h).checked_mul(o.d / g))
+        Q::short(part(self.n, g).checked_mul(part(o.n, h)), part(self.d, h).checked_mul(part(o.d, g)))
     }
     pub fn div(self, o: Q) -> Q {
         if o.n == 0 { Q::NONE } else { self.mul(Q { n: o.d * i128::from(o.sign()), d: o.n.abs() }) }
@@ -155,7 +192,7 @@ impl Q {
             let f = v as f64;
             if f.abs() < 1.7e38 && f as i128 == v { I::at(f) } else { I::new(f.next_down(), f.next_up()) }
         };
-        if self.known() { num(self.n).div(num(self.d)) } else { crate::interval::ALL }
+        if self.d == 1 { num(self.n) } else if self.known() { num(self.n).div(num(self.d)) } else { crate::interval::ALL }
     }
     /// The simplest fraction in an interval, if there is a short one
     pub fn within(i: I) -> Q {
@@ -224,6 +261,36 @@ mod tests {
         assert!(!big.mul(big).known() && !big.add(big).add(big).known() && !Q::frac(1, i128::MAX).add(Q::frac(1, i128::MAX - 1)).known());
         assert_eq!(q(1, 3).cmp(q(2, 6)), Some(std::cmp::Ordering::Equal));
         assert!(Q::frac(1, 3).interval().width() < 2e-16 && Q::int(1 << 90).interval().width() == 0.0);
+    }
+
+    /// Sums and products are always in lowest terms, and right.
+    #[test]
+    fn random_fractions() {
+        let mut s = 0x2545_f491_4f6c_dd1du64;
+        let mut dice = || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s
+        };
+        let slow = |mut a: i128, mut b: i128| {
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            a.abs()
+        };
+        for _ in 0..20_000 {
+            let mut one = || {
+                let (bits, v) = (dice() % 36 + 2, dice());
+                Q::frac(i128::from(v % (1 << bits)) - (1 << (bits - 1)), i128::from((v >> 7) % (1 << bits) + 1) * if v & 1 == 0 { 1 } else { 1 << 24 })
+            };
+            let (a, b) = (one(), one());
+            for (r, n, d) in [(a.add(b), a.n * b.d + b.n * a.d, a.d * b.d), (a.mul(b), a.n * b.n, a.d * b.d)] {
+                assert!(r.known() && r.d > 0 && slow(r.n, r.d) == 1, "{a:?} {b:?} {r:?}");
+                let g = slow(n, d);
+                assert_eq!((r.n, r.d), (n / g, d / g), "{a:?} {b:?}");
+            }
+        }
     }
 
     #[test]
