@@ -111,7 +111,7 @@ const MOST: u64 = 300_000_000;
 /// The most work for a command with this function, or for the drawing with it, and which command that is
 fn speed(f: &str, n: &[f64]) -> (u64, String) {
     let mut worst = (0, String::new());
-    let all = ALGEBRA.iter().chain(EXACT).chain(LIMITS).map(|c| (*c).into()).chain(commands()).chain(["Area(f, -2, 3)", "Solve(f(x) > 0)", "Intersect(f, x)"].map(String::from));
+    let all = ALGEBRA.iter().chain(EXACT).chain(LIMITS).map(|c| (*c).into()).chain(commands()).chain(["Area(f, -2, 3)", "Solve(f(x) > 0)", "Intersect(f, x)", "Study(f)", "Study(f, -2, 3)"].map(String::from));
     for c in [String::new()].into_iter().chain(all) {
         let mut e = Engine::new();
         e.resize(0, 800.0, 600.0);

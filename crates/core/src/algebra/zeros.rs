@@ -281,7 +281,17 @@ fn powers(list: Vec<Frac>, step: i64) -> Option<Vec<Frac>> {
 
 /// All places where a formula is 0. None if they cannot be found exactly. The formula must not be 0 everywhere.
 pub fn zeros(s: &Sum, v: K) -> Option<Vec<One>> {
-    deeper(s, v, 0)
+    let left = super::left();
+    let old = seen_so_far(|m| m.zeros.iter().rev().find(|z| z.1 == v && z.0 == *s).map(|z| z.2.clone()));
+    match old {
+        Some(Ok(z)) => return Some(z),
+        // With about as many steps, they are not found again.
+        Some(Err(steps)) if left <= steps + steps / 4 => return None,
+        _ => {}
+    }
+    let r = super::attempt(super::STEPS / 2, || deeper(s, v, 0));
+    seen_so_far(|m| m.zeros.push((s.clone(), v, r.clone().ok_or(left))));
+    r
 }
 fn deeper(s: &Sum, v: K, depth: u32) -> Option<Vec<One>> {
     match some(s, v, depth)? {

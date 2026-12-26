@@ -8,6 +8,9 @@ use std::rc::Rc;
 use super::int::{Int, Rat};
 use super::poly::{self, Poly};
 use super::spend;
+use super::solve::{Parts, PartsOf};
+use super::zeros::One;
+use crate::calculus::Spot;
 use crate::expr::{Expr, Func};
 use crate::interval::{I, ONE, PI_I};
 
@@ -45,7 +48,7 @@ struct Entry {
 
 thread_local! {
     static TABLE: RefCell<Vec<Entry>> = const { RefCell::new(vec![]) };
-    static SEEN: RefCell<Seen> = const { RefCell::new(Seen { signs: vec![], places: vec![] }) };
+    static SEEN: RefCell<Seen> = const { RefCell::new(Seen { signs: vec![], places: vec![], spots: vec![], zeros: vec![], parts: vec![] }) };
 }
 /// The sign of a formula at some places, from left to right, and before, between and after them. None where it has no value
 #[derive(Clone)]
@@ -54,12 +57,17 @@ pub struct Signs {
     pub on: Vec<Option<i32>>,
     pub open: Vec<Option<i32>>,
 }
-/// What the engine has found out: the signs of a formula between two numbers, and the places that are known only by their
-/// digits, each with a formula that is 0 there.
+/// What was found out: the signs of a formula between two numbers, and the places that are known only by their digits, each
+/// with a formula that is 0 there. f′ > 0, f′ < 0 and f′ = 0 ask the same questions.
 #[derive(Default)]
 pub struct Seen {
     pub signs: Vec<(Expr, [u64; 2], Option<Signs>)>,
     pub places: Vec<(Sum, I, Frac)>,
+    /// Where the engine sees 0 between two numbers
+    pub spots: Vec<(Expr, [u64; 2], Rc<Vec<Spot>>)>,
+    /// All zeros of a formula. If they were not found: how many steps there were for that
+    pub zeros: Vec<(Sum, K, Result<Vec<One>, usize>)>,
+    pub(super) parts: Vec<(PartsOf, Result<Rc<Parts>, usize>)>,
 }
 pub fn seen_so_far<T>(f: impl FnOnce(&mut Seen) -> T) -> T {
     SEEN.with_borrow_mut(f)
@@ -374,7 +382,9 @@ impl Sum {
     pub fn pow(&self, mut n: u32) -> Option<Sum> {
         if let [(m, c)] = &self.0[..] {
             let m = m.iter().map(|p| Some((p.0, p.1.mul(Power::int(n.into()))?))).collect::<Option<_>>()?;
-            spend(c.bits() * n as usize / 16)?;
+            // The last step squares a number half as long.
+            let words = c.bits().saturating_mul(n as usize) / 32;
+            spend(words * 2 + words.saturating_mul(words) / 100)?;
             return Sum(vec![(m, c.pow(n.try_into().ok()?))]).reduce();
         }
         let (mut out, mut sq) = (Sum::one(), self.clone());

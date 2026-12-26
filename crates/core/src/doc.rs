@@ -918,7 +918,8 @@ impl Doc {
             fine.then_some(t)
         });
         let typed = arguments(src).filter(|t| t.1.len() == args.len());
-        let example = tries.into_iter().find_map(|(op, i, new)| {
+        // It is only a suggestion, so all tries together get half of the work of a command.
+        let example = crate::formula::up_to(crate::algebra::ALL / 2, || tries.into_iter().find_map(|(op, i, new)| {
             // As it was typed, if there is nothing else around it
             let own = typed.as_ref().and_then(|(name, a)| {
                 let mut a: Vec<String> = a.iter().map(|s| s.to_string()).collect();
@@ -926,7 +927,7 @@ impl Doc {
                 works(format!("{name}({})", a.join(", ")))
             });
             own.or_else(|| works(crate::expr::show_cmd(op, &[&args[..i], &new[..], &args[i..]].concat(), self)))
-        });
+        }));
         example.map_or_else(|| src.into(), |t| format!("{src}\u{1f}{t}"))
     }
 

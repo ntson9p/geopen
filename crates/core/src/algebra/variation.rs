@@ -171,6 +171,9 @@ fn why(w: Why) -> Fail {
 
 /// The study of `f`, on the whole axis or on a range with both of its ends. In `f`, `x` is the only letter.
 pub fn study(f: &Expr, x: &Expr, range: Option<(Expr, Expr)>) -> Result<Study, Fail> {
+    crate::formula::up_to(super::ALL, || studied(f, x, range))
+}
+fn studied(f: &Expr, x: &Expr, range: Option<(Expr, Expr)>) -> Result<Study, Fail> {
     if letters(f).iter().any(|l| l != x) {
         return Err(Fail::Unknown);
     }

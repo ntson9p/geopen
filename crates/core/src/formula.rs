@@ -14,6 +14,10 @@ pub const MAX: usize = 16;
 
 thread_local! {
     static WORK: Cell<u64> = const { Cell::new(0) };
+    /// The work after which everything is given up
+    static UNTIL: Cell<u64> = const { Cell::new(u64::MAX) };
+    /// What [`owe`] has added inside of the innermost [`up_to`]
+    static OWED: Cell<u64> = const { Cell::new(0) };
 }
 /// How much was calculated so far, in units that take about a nanosecond on a fast computer. Limits for the work are
 /// written in these and not in seconds, so that every machine finds the same.
@@ -22,6 +26,43 @@ pub fn work() -> u64 {
 }
 pub(crate) fn worked(n: usize) {
     WORK.set(WORK.get().wrapping_add(n as u64));
+}
+/// Has all of it been too much work?
+pub(crate) fn is_over() -> bool {
+    work() >= UNTIL.get()
+}
+/// May this much be done? If that would be too much, everything is given up.
+pub(crate) fn may(n: usize) -> bool {
+    let is = work().saturating_add(n as u64) < UNTIL.get();
+    if !is {
+        UNTIL.set(0);
+    }
+    is
+}
+/// Runs many calculations one after the other, which are given up when all of them together have been too much work.
+pub(crate) fn up_to<T>(most: u64, f: impl FnOnce() -> T) -> T {
+    let (until, owed) = (UNTIL.get(), OWED.replace(0));
+    let own = until.min(work() + most);
+    UNTIL.set(own);
+    let r = f();
+    // What was given up because of the limit around this one is over for all that comes after it, too.
+    let given_up = UNTIL.get() == 0 && own == until;
+    UNTIL.set(if given_up { 0 } else { until });
+    owe(OWED.replace(owed));
+    r
+}
+/// The result and how much work it is, no matter what was known already. This is only for the inside of [`up_to`].
+pub(crate) fn worth<T>(f: impl FnOnce() -> T) -> (T, u64) {
+    let before = (work(), OWED.get());
+    let r = f();
+    (r, work() - before.0 + OWED.get() - before.1)
+}
+/// Something was known already. It counts as if it were done again: what is given up must not depend on what was asked before.
+pub(crate) fn owe(work: u64) {
+    if UNTIL.get() < u64::MAX {
+        UNTIL.set(UNTIL.get().saturating_sub(work));
+        OWED.set(OWED.get() + work);
+    }
 }
 
 /// Steps for a machine with a stack: `x 2 ^ 1 +`

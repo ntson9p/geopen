@@ -67,11 +67,19 @@ const MOST: f64 = 50.0;
 
 /// Command, arguments, and whether there was little time
 type Question = (Op, Vec<Expr>, bool);
+struct Known {
+    q: Question,
+    r: Result<Answer, Fail>,
+    /// How much work it was to find it
+    worth: u64,
+    /// When it was used last
+    last: u64,
+}
 /// The last answers. The same question comes again whenever something else in the figure changes.
 #[derive(Default)]
 struct Memory {
-    /// Question, answer and when it was used last, by a short number for the question
-    known: HashMap<u64, (Question, Result<Answer, Fail>, u64)>,
+    /// By a short number for the question
+    known: HashMap<u64, Known>,
     now: u64,
 }
 /// More answers than this are not kept.
@@ -93,21 +101,21 @@ fn short(q: &Question) -> u64 {
     h.0.finish()
 }
 impl Memory {
-    fn get(&mut self, i: u64, q: &Question) -> Option<Result<Answer, Fail>> {
+    fn get(&mut self, i: u64, q: &Question) -> Option<(Result<Answer, Fail>, u64)> {
         self.now += 1;
-        let k = self.known.get_mut(&i).filter(|k| k.0 == *q)?;
-        k.2 = self.now;
-        Some(k.1.clone())
+        let k = self.known.get_mut(&i).filter(|k| k.q == *q)?;
+        k.last = self.now;
+        Some((k.r.clone(), k.worth))
     }
-    fn put(&mut self, i: u64, q: Question, a: Result<Answer, Fail>) {
+    fn put(&mut self, i: u64, q: Question, r: Result<Answer, Fail>, worth: u64) {
         if self.known.len() >= KEPT {
             // The half that was not used for the longest time goes.
-            let mut t: Vec<u64> = self.known.values().map(|k| k.2).collect();
+            let mut t: Vec<u64> = self.known.values().map(|k| k.last).collect();
             let middle = t.len() / 2;
             let middle = *t.select_nth_unstable(middle).1;
-            self.known.retain(|_, k| k.2 >= middle);
+            self.known.retain(|_, k| k.last >= middle);
         }
-        self.known.insert(i, (q, a, self.now));
+        self.known.insert(i, Known { q, r, worth, last: self.now });
     }
 }
 
@@ -183,8 +191,9 @@ pub fn range(args: &[Expr], s: &dyn Scope) -> Option<usize> {
 pub(super) fn recall(op: Op, v: Vec<Expr>) -> Result<Answer, Fail> {
     let key = (op, v, super::is_brief() || crate::calculus::is_brief());
     let i = short(&key);
-    if let Some(r) = MEMORY.with_borrow_mut(|m| m.get(i, &key)) {
-        return r;
+    if let Some((r, worth)) = MEMORY.with_borrow_mut(|m| m.get(i, &key)) {
+        crate::formula::owe(worth);
+        return if crate::formula::is_over() { Err(Fail::Hard) } else { r };
     }
     // In `x ≈ 1.50` it is said already.
     let alone = op == Op::Solve && key.1.iter().flat_map(letters).all(|l| Some(&l) == letters(&key.1[0]).first());
@@ -194,7 +203,8 @@ pub(super) fn recall(op: Op, v: Vec<Expr>) -> Result<Answer, Fail> {
         !key.1.iter().flat_map(letters).any(|l| l != x)
     };
     let said = |e: &Expr| alone || op == Op::Solve && any(e, |e| matches!(e, Expr::Bin('≈', ..)));
-    let mut r = run(op, &key.1).map(|a| Answer { sure: a.sure && (!key.1.iter().any(is_measured) || said(&a.e)), ..a });
+    let (r, worth) = crate::formula::up_to(super::ALL, || crate::formula::worth(|| run(op, &key.1)));
+    let mut r = r.map(|a| Answer { sure: a.sure && (!key.1.iter().any(is_measured) || said(&a.e)), ..a });
     if r.as_ref().is_ok_and(|a| too_large(&a.e)) {
         r = Err(Fail::Hard);
     }
@@ -203,7 +213,11 @@ pub(super) fn recall(op: Op, v: Vec<Expr>) -> Result<Answer, Fail> {
     {
         a.e = decimals(&a.e);
     }
-    MEMORY.with_borrow_mut(|m| m.put(i, key, r.clone()));
+    // As a part of something larger, it may have had less than it needs.
+    if crate::formula::is_over() {
+        return Err(Fail::Hard);
+    }
+    MEMORY.with_borrow_mut(|m| m.put(i, key, r.clone(), worth));
     r
 }
 

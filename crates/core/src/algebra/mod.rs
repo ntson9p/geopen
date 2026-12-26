@@ -32,6 +32,9 @@ const STEPS: usize = 2_000_000;
 /// About how much work (see [`crate::formula::work`]) one step is
 const STEP: usize = 33;
 
+/// The work after which it is given up in any case, together with everything that the engine of graphs has done for it
+pub(crate) const ALL: u64 = 180_000_000;
+
 thread_local! {
     static LEFT: Cell<usize> = const { Cell::new(0) };
     static MOST: Cell<usize> = const { Cell::new(STEPS) };
@@ -51,11 +54,16 @@ pub(crate) fn is_brief() -> bool {
 /// Counts the steps of a calculation. None if there were too many.
 pub(crate) fn spend(n: usize) -> Option<()> {
     // What is too much is not done, so it counts as nothing.
-    LEFT.set(LEFT.get().checked_sub(n.max(1))?);
+    let left = LEFT.get().checked_sub(n.max(1)).filter(|_| crate::formula::may(n.max(1) * STEP))?;
+    LEFT.set(left);
     crate::formula::worked(n.max(1) * STEP);
     Some(())
 }
 
+/// How many steps can still be done
+pub(crate) fn left() -> usize {
+    LEFT.get()
+}
 /// The result of a calculation and how many steps it took
 pub(crate) fn measured<T>(f: impl FnOnce() -> T) -> (T, usize) {
     let left = LEFT.get();
@@ -86,7 +94,7 @@ pub(crate) fn alone<T>(f: impl FnOnce() -> T) -> T {
 /// The same with several times as many steps
 pub(crate) fn within<T>(times: usize, f: impl FnOnce() -> T) -> T {
     let before = LEFT.replace(times * MOST.get());
-    let r = form::with_table(f);
+    let r = crate::formula::up_to(ALL, || form::with_table(f));
     LEFT.set(before);
     r
 }

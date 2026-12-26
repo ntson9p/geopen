@@ -8,7 +8,7 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-use crate::formula::{Jet, Op, Tape, work};
+use crate::formula::{Jet, Op, Tape, is_over, work};
 use crate::graph::{Special, Tears, tears};
 use crate::interval::*;
 use crate::limits::{Lim, Place, Point, Side, look, look_in, mass};
@@ -607,7 +607,7 @@ pub fn brief<T>(f: impl FnOnce() -> T) -> T {
     shared(8, f)
 }
 /// The same with only a part of the work, for one of several
-fn shared<T>(parts: u64, f: impl FnOnce() -> T) -> T {
+pub fn shared<T>(parts: u64, f: impl FnOnce() -> T) -> T {
     let before = SHARE.replace(SHARE.get() * parts);
     let r = f();
     SHARE.set(before);
@@ -630,8 +630,9 @@ impl<'a> Hunt<'a> {
     fn stops(&mut self, enough: u64) -> bool {
         let many = self.out.list.len() > MANY;
         self.out.crowd |= many;
-        self.out.all &= !many && work() <= enough;
-        many || work() > enough
+        let over = work() > enough || is_over();
+        self.out.all &= !many && !over;
+        many || over
     }
 
     /// The `k`-th derivative and the one after it in an interval, much narrower than from the
@@ -671,7 +672,7 @@ impl<'a> Hunt<'a> {
                 let x = end + d * (f64::from(i) * -0.04).exp2();
                 let s = self.sign(x, self.d);
                 dark = if s == 0 { dark + 1 } else { 0 };
-                if x == end || x <= a || x >= b || dark > 20 {
+                if x == end || x <= a || x >= b || dark > 20 || is_over() {
                     break;
                 }
                 if s * last.0 < 0 {
@@ -922,7 +923,8 @@ impl<'a> Hunt<'a> {
             todo.push((m, r));
             todo.push((l, m));
         }
-        self.out.crowd |= work() > enough && self.crowded(a, b);
+        // Why there are some missing is only for somebody who has time for it.
+        self.out.crowd |= work() > enough && !is_over() && !is_brief() && self.crowded(a, b);
         for x in std::mem::take(&mut self.rest) {
             if self.stops(enough) {
                 break;

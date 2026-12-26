@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use crate::formula::{Jet, MAX, Op, Tape, unary, work, worked};
+use crate::formula::{Jet, MAX, Op, Tape, is_over, unary, work, worked};
 use crate::interval::*;
 use crate::rational::Q;
 
@@ -1340,7 +1340,7 @@ fn closer(t: &Tape, at: Place, size: f64, tol: f64, log: bool, tries: &mut usize
     let mut k = 0;
     let last = if log { 3 * LAST } else { LAST };
     let start = work();
-    while k <= last && m <= FINEST && work() - start < LONGEST {
+    while k <= last && m <= FINEST && work() - start < LONGEST && !is_over() {
         *tries += 1;
         // Distance, or 1/x far out
         let d = size * 0.0625f64.powi(k);

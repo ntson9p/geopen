@@ -1,6 +1,8 @@
 //! Equations, inequalities and systems. The solutions come from algebra; the engine for graphs, which can prove that
 //! there are no others, looks at each of them.
 
+use std::rc::Rc;
+
 use super::check::{Chance, Nobody};
 use super::deep::vanishes;
 use super::form::*;
@@ -10,7 +12,7 @@ use super::simplify::{forms, letter, all, bin, cond, equals, name, neat, only, t
 use super::spend;
 use super::write::{Writer, cost};
 use super::zeros::*;
-use crate::calculus::{Spot, Spots, bound, spots};
+use crate::calculus::{Spot, Spots, bound, shared, spots};
 use crate::expr::{Expr, Func};
 use crate::formula::Tape;
 use crate::function::{Fun, with_doubt};
@@ -256,10 +258,18 @@ fn by_engine(l: &Expr, r: &Expr, u: &Frac, conds: &[Cond], test: Test, v: K, ran
     Ok(set)
 }
 /// Where a sum is above 0 (which says nothing where it is 0 or has no value), and where it is 0
-struct Signed {
+pub(super) struct Signed {
     more: Set,
     zero: Set,
 }
+/// Where a quotient has values, if its lower part is not 0, and the signs of both of its parts
+pub(super) struct Parts {
+    there: Set,
+    n: Signed,
+    d: Signed,
+}
+/// The quotient, its conditions, its letter and the range
+pub(super) type PartsOf = (Frac, Vec<Cond>, K, Option<(Frac, Frac)>);
 /// The sign of a product from those of its factors, each of which may be easy alone. Only where all of `conds` hold, it has to be
 /// right.
 fn signed(s: &Sum, conds: &[Cond], v: K, range: Option<&(Frac, Frac)>) -> Option<Signed> {
@@ -308,7 +318,38 @@ fn anew(l: &Expr, r: &Expr, v: K, p: &Frac) -> Option<i32> {
 /// (2 cos³x + 4 cos²x + sin x − 2)/(cos x + 1)², but that of the upper part it can. And only so, a zero of x³ − eˣ that is known
 /// by its digits is the same place for |x³ − eˣ| and its derivative.
 fn by_parts(l: &Expr, r: &Expr, u: &Frac, conds: &[Cond], test: Test, v: K, range: Option<&(Frac, Frac)>) -> Option<Set> {
-    // Where there are values
+    let (key, left) = ((u.clone(), conds.to_vec(), v, range.cloned()), super::left());
+    let p = match seen_so_far(|m| m.parts.iter().rev().find(|p| p.0 == key).map(|p| p.1.clone())) {
+        Some(Ok(p)) => p,
+        // With about as many steps, they are not found again.
+        Some(Err(steps)) if left <= steps + steps / 4 => return None,
+        _ => {
+            let p = parts(u, conds, v, range).map(Rc::new);
+            seen_so_far(|m| m.parts.push((key, p.clone().ok_or(left))));
+            p?
+        }
+    };
+    let Parts { there, n, d } = &*p;
+    if vanishes(u) {
+        let all = test.of(0);
+        return there.with(there, |a, _| a && all);
+    }
+    let set = n.more.with(&d.more, |a, b| a == b)?.with(&n.zero, |more, zero| test.of(if zero { 0 } else if more { 1 } else { -1 }))?;
+    let set = set.with(&d.zero, |a, z| a && !z)?.with(there, |a, b| a && b)?;
+    // x^(π − 1) is 0 at 0, but as x^π/x it has no value there. So it is read again with this number.
+    let mut lost = d.zero.with(there, |a, b| a && b)?;
+    if lost.is_empty() {
+        return Some(set);
+    }
+    if !lost.is_thin() || lost.step.is_some() {
+        return None;
+    }
+    for (p, on) in lost.at.iter().zip(&mut lost.on).filter(|p| *p.1) {
+        *on = test.of(anew(l, r, v, p)?);
+    }
+    set.with(&lost, |a, b| a || b)
+}
+fn parts(u: &Frac, conds: &[Cond], v: K, range: Option<&(Frac, Frac)>) -> Option<Parts> {
     let mut there = Set { at: vec![], on: vec![], open: vec![true], step: None };
     for (i, c) in conds.iter().enumerate() {
         let (Cond::NonZero(s) | Cond::NonNeg(s) | Cond::Pos(s)) = c else { return None };
@@ -320,25 +361,10 @@ fn by_parts(l: &Expr, r: &Expr, u: &Frac, conds: &[Cond], test: Test, v: K, rang
         };
         there = there.with(&s?, |a, b| a && b)?;
     }
-    if vanishes(u) {
-        let all = test.of(0);
-        return there.with(&there, |a, _| a && all);
-    }
-    let (n, d) = (signed(&u.n, conds, v, range)?, signed(&u.d, conds, v, range)?);
-    let set = n.more.with(&d.more, |a, b| a == b)?.with(&n.zero, |more, zero| test.of(if zero { 0 } else if more { 1 } else { -1 }))?;
-    let set = set.with(&d.zero, |a, z| a && !z)?.with(&there, |a, b| a && b)?;
-    // x^(π − 1) is 0 at 0, but as x^π/x it has no value there. So it is read again with this number.
-    let mut lost = d.zero.with(&there, |a, b| a && b)?;
-    if lost.is_empty() {
-        return Some(set);
-    }
-    if !lost.is_thin() || lost.step.is_some() {
-        return None;
-    }
-    for (p, on) in lost.at.iter().zip(&mut lost.on).filter(|p| *p.1) {
-        *on = test.of(anew(l, r, v, p)?);
-    }
-    set.with(&lost, |a, b| a || b)
+    // If it is 0 everywhere, the parts do not matter.
+    let of = |s: &Sum| if vanishes(u) { Some(Signed { more: there.clone(), zero: there.clone() }) } else { signed(s, conds, v, range) };
+    let (n, d) = (of(&u.n)?, of(&u.d)?);
+    Some(Parts { there, n, d })
 }
 fn seen(f: &Fun, u: &Frac, conds: &[Cond], v: K, from: f64, to: f64) -> Option<Signs> {
     let (s, t) = with_doubt(|| (spots(&f.tape, 0, from, to), tears(&f.tape, from, to, (to - from) * 1e-5))).0;
@@ -446,11 +472,17 @@ fn closest(z: &One, i: I) -> Option<Frac> {
 /// Does the engine find a number for which the answer is another one?
 fn disagrees(set: &Set, l: &Expr, r: &Expr, test: Test, v: K, range: Option<&(Frac, Frac)>) -> bool {
     let to = |e: &Expr| super::check::with(e, &name(v), &Expr::Var(0));
-    let f = Fun::new(&bin('-', to(l), to(r)), &Nobody);
+    let e = bin('-', to(l), to(r));
+    let f = Fun::new(&e, &Nobody);
     // Every place where the engine is sure to see 0 has to be there, and what is between two of them is looked at below.
     let (from, to) = range.and_then(|(a, b)| Some((a.interval()?.lo, b.interval()?.hi))).filter(|r| r.0.abs().max(r.1.abs()) < 1e9).unwrap_or((-10.0, 10.0));
-    let zeros = with_doubt(|| spots(&f.tape, 0, from, to)).0;
-    for p in zeros.list.iter().filter(|p| p.sure) {
+    let key = [from.to_bits(), to.to_bits()];
+    let zeros = seen_so_far(|s| s.spots.iter().find(|s| s.0 == e && s.1 == key).map(|s| s.2.clone())).unwrap_or_else(|| {
+        let list = Rc::new(with_doubt(|| shared(4, || spots(&f.tape, 0, from, to))).0.list);
+        seen_so_far(|s| s.spots.push((e, key, list.clone())));
+        list
+    });
+    for p in zeros.iter().filter(|p| p.sure) {
         let edge = set.at.iter().zip(&set.on).find(|(at, _)| {
             let near = closest(&One { at: (*at).clone(), step: set.step.clone() }, p.p.i).and_then(|a| a.interval());
             near.is_some_and(|a| a.lo <= p.p.i.hi && p.p.i.lo <= a.hi)
@@ -477,7 +509,7 @@ fn disagrees(set: &Set, l: &Expr, r: &Expr, test: Test, v: K, range: Option<&(Fr
             add(r);
         }
     }
-    for w in zeros.list.windows(2) {
+    for w in zeros.windows(2) {
         if let Some(r) = exact((0.5 * (w[0].p.i.hi + w[1].p.i.lo) * 1024.0).round() / 1024.0) {
             add(r);
         }

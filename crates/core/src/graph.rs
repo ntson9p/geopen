@@ -4,7 +4,7 @@
 //! Places where a graph can be torn (poles, jumps, missing points, ends of the domain) are looked
 //! for first. What the graph does beside them comes from [`crate::limits`].
 
-use crate::formula::{Jet, Tape, work};
+use crate::formula::{Jet, Tape, is_over, work};
 use crate::interval::*;
 use crate::limits::*;
 use crate::rational::Q;
@@ -213,7 +213,7 @@ pub fn tears(t: &Tape, a: f64, b: f64, px: f64) -> Tears {
         _ => list.push(I::new(l, r)),
     };
     let start = work();
-    let spent = || work() - start;
+    let spent = || if is_over() { TORN + 1 } else { work() - start };
     let mut todo = vec![(a, b)];
     while let Some((l, r0)) = todo.pop() {
         r.evals += 1;
@@ -331,6 +331,7 @@ fn refine(t: &Tape, g: I, size: f64, budget: &mut usize, list: &mut Vec<Special>
     let mut todo = vec![g];
     let (old, px) = (list.len(), size / 2.0);
     let mut seen: Option<Special> = None;
+    let start = work();
     while let Some(g) = todo.pop() {
         if list.len() - old > 4 && list[list.len() - 1].p.i.hi - list[old].p.i.lo < NARROW * px {
             // Dust: this would go on for every number of the machine.
@@ -379,10 +380,10 @@ fn refine(t: &Tape, g: I, size: f64, budget: &mut usize, list: &mut Vec<Special>
             // As narrow as numbers get. Perhaps one of them is the place itself.
             let mut v = g.lo;
             let mut s = Special::new(t, Point { i: g, q: Q::NONE }, size);
-            // Around 0 there are far more numbers than anybody can try.
+            // Around 0 there are far more numbers than anybody can try, and each can be a lot of work: sin(x/cos(x)) beside π/2
             let (mut left, mut found) = (40, false);
             while v <= g.hi && !s.firm() {
-                if left == 0 {
+                if left == 0 || work() - start > TORN / 4 || is_over() {
                     s.doubt = true;
                     break;
                 }
