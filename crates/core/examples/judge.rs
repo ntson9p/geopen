@@ -56,11 +56,21 @@ const ALGEBRA: &[&str] = &[
     "Solve(f(x) <= 1/2, 0, 3)", "Solve(f(x) = x)",
 ];
 const LIMITS: &[&str] = &["Limit(f, 0)", "Limit(f, 1)", "Limit(f, -1/2)", "Limit(f, pi)", "Limit(f, ∞)", "Limit(f, -∞)"];
+/// One side of a condition. 1… is a decimal number that is close to 1, but not 1: it gets its zeros, so that the judge can tell.
+fn side(e: &Expr, d: &Doc) -> String {
+    let t = e.show(d);
+    let n = if let Expr::Bin('+', n, _) = e { n } else { e };
+    if !matches!(n, Expr::Near(_)) || t.contains('.') {
+        return t;
+    }
+    let n = t.find(|c: char| !c.is_ascii_digit() && c != '-' && c != '(').unwrap_or(t.len());
+    format!("{}.{:012}{}", &t[..n], 0, &t[n..])
+}
 /// An answer as a list for JSON: ["∨", a, b], ["≡", "x", "sqrt(2)"], ["if", condition, a, …], or a formula as text
 fn tree(e: &Expr, d: &Doc) -> String {
     match e {
         Expr::Bin(o @ ('∨' | '∧'), a, b) => format!("[\"{o}\",{},{}]", tree(a, d), tree(b, d)),
-        Expr::Bin(o @ ('≡' | '≈' | '≠' | '<' | '>' | '≤' | '≥'), a, b) => format!("[\"{o}\",{:?},{:?}]", a.show(d), b.show(d)),
+        Expr::Bin(o @ ('≡' | '≈' | '≠' | '<' | '>' | '≤' | '≥'), a, b) => format!("[\"{o}\",{:?},{:?}]", side(a, d), side(b, d)),
         Expr::Bool(b) => b.to_string(),
         Expr::Cmd(Op::If, _, v) => format!("[\"if\",{}]", v.iter().map(|e| tree(e, d)).collect::<Vec<_>>().join(",")),
         e if let Some(s) = e.infinite() => format!("\"{}\"", if s > 0 { "oo" } else { "-oo" }),
