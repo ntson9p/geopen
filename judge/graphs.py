@@ -38,25 +38,12 @@ def near_graph(g, c, sx, sy, px, py):
     # Right beside a simple place, a graph can climb steeply, or have a tip: closer than any number of the machine
     for q in {Fraction(q).limit_denominator(10 ** 9) for q in rs if abs(q - X0 - px / sx) * sx <= LIMIT}:
         for s in (-1, 1):
-            def off(k):
+            last = None
+            for k in [*range(1, 40), 100, 1000, 10000, 100000, 1000000]:
                 y = value(g(place(q) + arb(s) / arb(sx) * arb(10) ** -k))
-                return None if y is None else (Y1 - y) * sy - py
-            hits = lambda y, last: y is not None and (abs(y) <= LIMIT or last is not None and last * y < 0)
-            ks, ys = [*range(1, 40), 100, 1000, 10000, 100000, 1000000], []
-            for k in ks:
-                ys.append(off(k))
-                if hits(ys[-1], ys[-2] if len(ys) > 1 else None): return True
-            # The tip of |ln(x - 2) + 20| is between two of these places.
-            for i in range(1, 38):
-                if None in ys[i - 1:i + 2] or abs(ys[i]) > min(abs(ys[i - 1]), abs(ys[i + 1])): continue
-                a, b = arb(ks[i - 1]), arb(ks[i + 1])
-                for _ in range(60):
-                    u, w = (2 * a + b) / 3, (a + 2 * b) / 3
-                    p, r = off(u), off(w)
-                    if hits(p, ys[i]) or hits(r, ys[i]): return True
-                    if p is None or r is None: break
-                    if abs(p) < abs(r): b = w
-                    else: a = u
+                y = None if y is None else (Y1 - y) * sy - py
+                if y is not None and (abs(y) <= LIMIT or last is not None and last * y < 0): return True
+                last = y
     G = lambda q: value(g(arb(X0) + q / arb(sx)))
     for N in (6, 80, 900):
         prev, most, last = None, (0, 0, 0), None
@@ -82,7 +69,29 @@ def near_graph(g, c, sx, sy, px, py):
             if prev is not None: most = max(most, (abs(qy - prev[1]), prev[0], qx))
             last, prev = prev, (qx, qy)
     if most[0] > 4 * LIMIT and steep(G, sy, Y1, py, *map(arb, most[1:])): return True
-    return spike(G, sy, Y1, py, arb(px - LIMIT), arb(px + LIMIT)) or slow(g, c, sx, sy, px, py)
+    return spike(G, sy, Y1, py, arb(px - LIMIT), arb(px + LIMIT)) or slow(g, c, sx, sy, px, py) or thin(g, c, sx, sy, px, py)
+
+def thin(g, c, sx, sy, px, py):
+    """|ln(x - 2) + 20| comes down to 0 and climbs again within 10^-7 of the pole at 2."""
+    X0, Y1 = c["view"][0], c["view"][3]
+    for q in {Fraction(X0 + px / sx).limit_denominator(n) for n in (1, 10, 100, 1000)}:
+        if abs(float(q) - X0 - px / sx) * sx > LIMIT: continue
+        for s in (-1, 1):
+            def off(k):
+                y = value(g(place(q) + arb(s) / arb(sx) * arb(10) ** -k))
+                return None if y is None else (Y1 - y) * sy - py
+            v = [off(k) for k in range(1, 40)]
+            for i in range(1, 38):
+                if None in v[i - 1:i + 2] or abs(v[i]) > min(abs(v[i - 1]), abs(v[i + 1])): continue
+                a, b = arb(i), arb(i + 2)
+                for _ in range(40):
+                    u, w = (2 * a + b) / 3, (a + 2 * b) / 3
+                    p, r = off(u), off(w)
+                    if p is None or r is None: break
+                    if min(abs(p), abs(r)) <= LIMIT or p * r < 0: return True
+                    if abs(p) < abs(r): b = w
+                    else: a = u
+    return False
 
 def slow(g, c, sx, sy, px, py):
     """ln(20 x + 1) / 400 gets to -15 at a distance of e^-6000 from -0.05, and ln(-ln(x)) to 16 at e^-e^16."""

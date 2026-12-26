@@ -366,7 +366,13 @@ impl Work {
             let end = |a: &Frac| ranged && order(a, p) == Some(0);
             let ends = self.ends.as_ref().map_or([false; 2], |(a, b)| [end(a), end(b)]);
             let on = |side: usize| m.sides[side].is_some() || ends[side] && !matches!(self.look(p, 2 * side as i32 - 1), Some(Lim::Undefined));
-            if slope == Slope::None && m.joined && on(0) && on(1) {
+            // If it jumps right there, like {10, x ≤ 3; 1.5} from −2 to 3, it has no derivative at the end either.
+            let jumps = |side: usize| ends[side] && match (self.look(p, 2 * side as i32 - 1), m.y.as_ref().map(|y| y.i)) {
+                (Some(Lim::At(a)), Some(b)) => a.and(b).is_empty(),
+                (Some(Lim::Pole(_)), _) => true,
+                _ => false,
+            };
+            if slope == Slope::None && m.joined && on(0) && on(1) && !jumps(0) && !jumps(1) {
                 // Another place right beside it could be taken for this one.
                 let close = |q: &Frac| q.interval().zip(p.interval()).is_none_or(|(a, b)| (a.mid() - b.mid()).abs() < 1e-12 * (1.0 + b.mag()));
                 if m.x.rough && [i.checked_sub(1).and_then(|i| at.get(i)), at.get(i + 1)].into_iter().flatten().any(close) {
