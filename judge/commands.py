@@ -323,7 +323,8 @@ class Judge:
             x = Q(v[0]) if len(repr(v[0])) > 14 else Q(repr(v[0]))
             e = max(abs(x) * Q(1, 10 ** 10), Q(1, 10 ** 11))
             near = min((abs(v[0] - w[0][0]) for w in listed if w[0] is not None and w[0] is not v), default=1)
-            e = min(e, Q(near) / 1000) if near else e
+            # 6^(x + 2) - cbrt(x - 9) has two extrema within 10^-13 of 9: no number of the machine is closer to them than half of an ulp.
+            e = max(min(e, Q(near) / 1000), min(2 * Q(math.ulp(v[0])), Q(near) / 3)) if near else e
             y = self.f(x)
             if k == 0 and y is not None and y is not UNKNOWN and y == 0: continue
             # A cube root is steep where it turns: there a place known to 11 decimals is too far away for its value.

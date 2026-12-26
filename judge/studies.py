@@ -128,7 +128,7 @@ class Study:
                 v = [self.at(x.v + s * d) for s in (-1, 0, 1)]
                 if None in v or UNKNOWN in v: return
                 s, bend = (v[2] - v[0]) / (2 * d), abs(v[2] - 2 * v[1] + v[0]) / d
-                if abs(s) > 1e-3 * (1 + bend) and abs(s) > 0.5 * bend: raise Wrong("slope is not 0", c, float(s))
+                if abs(s) > 1e-3 * (1 + bend) and abs(s) > 0.5 * bend and not self.turns(x): raise Wrong("slope is not 0", c, float(s))
             return
         if y is None or y is UNKNOWN: return
         def by(side, k):
@@ -149,6 +149,14 @@ class Study:
         now = "none" if not smooth else "0" if zero else "any"
         if now != c["slope"]: raise Wrong("slope", now, c)
         self.notes.append("slope " + now)
+
+    def turns(self, x):
+        """Does the slope have both signs within the digits that are shown? 6^(x + 2) - cbrt(x - 9) turns twice within 10^-13 of 9."""
+        v = [algebra.formula(self.slope, x.v + s * x.r / 2 ** k) for s in (-1, 1) for k in range(12)]
+        v = [w for w in v if w is not None and w is not UNKNOWN]
+        if not any(w > 0 for w in v) or not any(w < 0 for w in v): return False
+        self.notes.append("turns within the digits")
+        return True
 
     def arrows(self):
         for i, way in enumerate(self.s["spans"]):
