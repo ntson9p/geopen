@@ -1,4 +1,4 @@
-"""Judges limits against Arb: how do the values go on, up to 10^-3000 from the place and with thousands of digits?
+"""Judges limits against Arb: how do the values go on, up to 10^-30000 from the place or as far away as 10^30000, and with thousands of digits?
 
 wrong:   the values do not go there
 lost:    "there is no limit", but the values go to one
@@ -9,7 +9,7 @@ import algebra, truth
 from truth import UNKNOWN
 
 class Late(Exception): pass
-NEAR, FAR = (30, 100, 300, 1000, 3000), (3, 10, 30, 100, 300, 1000, 3000)
+NEAR, FAR = (30, 100, 300, 1000, 3000, 10000, 30000), (3, 10, 30, 100, 300, 1000, 3000, 10000, 30000)
 # sin(pi/x) is 0 at each 10^-k.
 BY = ("1", "0.8131", "0.73", "0.5507", "0.3719", "0.2913")
 
@@ -23,7 +23,8 @@ def values(f, place, side, end):
     a, out = place(arb(0)) if place else arb(0), []
     for k in NEAR if place else FAR:
         if time.time() > end: raise Late
-        if k == 3000: yield out
+        # x^0.01 - 10^-20 is positive up to 10^-2000.
+        if k in (3000, 10000): yield out
         ctx.prec = 14 * k + 400 if place else 24 * k + 400
         if place: a = place(arb(0))
         d = [arb(b) * arb(10) ** (-k if place else k) for b in BY]
@@ -41,8 +42,10 @@ def smallest(l): return functools.reduce(lambda a, b: a if a < b else b, l)
 def grows(rows, s):
     """Do they grow beyond all bounds, with this sign? ln(ln(x)) grows by the same each time."""
     r = [[v * s for v in r] for r in rows[-3:]]
-    if not all(bool(v > 0) for v in r[-1]) or not all(bool(smallest(b) > largest(a)) for a, b in zip(r, r[1:])): return False
+    if not all(bool(smallest(b) > largest(a)) for a, b in zip(r, r[1:])): return False
     a, b, c = (largest(l) for l in r)
+    # ln(ln(x)) - 20 is still negative.
+    if not all(bool(v > 0) for v in r[-1]) and not bool((c - b) * 10 > (b - a) * 8 > arb(1)): return False
     return bool(c > arb(10) ** 9) or bool((c - b) * 2 > b - a)
 def goes(rows, z, rough):
     """Do they go to this number?"""
@@ -70,7 +73,7 @@ def verdict(rows, said, sure):
     if len(rows) < 3: return None, "cannot be judged"
     # No values there, or only here and there
     if any(v is None for r in rows[-2:] for v in r): return (None, "none") if no else (("wrong", said, "no values"), None)
-    if any(v is None or v is UNKNOWN for v in rows[-3]): return None, "cannot be judged"
+    if any(v is None or v is UNKNOWN for r in rows[-3:] for v in r): return None, "cannot be judged"
     last = [v.str(12, radius=False) for v in rows[-1]]
     if no: return (("lost", last), None) if settles(rows) or grows(rows, 1) or grows(rows, -1) else (None, "none")
     if said in ("oo", "-oo"): return (None, "infinite") if grows(rows, 1 if said == "oo" else -1) else (("wrong", said, last), None)

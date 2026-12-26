@@ -1352,7 +1352,8 @@ impl Doc {
             return None;
         }
         if let (true, Value::Num(w)) = (n.op.is_algebra(), self.value(id)) {
-            let a = answer(n.op, &n.args, self).ok().filter(|a| a.sure)?;
+            // A limit that was only measured has no other text than its digits.
+            let a = answer(n.op, &n.args, self).ok().filter(|a| a.sure && !matches!(a.e, Expr::Near(_)))?;
             return exact_number(&a.e, w.v, self.digits, usize::MAX, self)?;
         }
         crate::algebra::brief(|| if n.kind == Kind::Function { self.exact_formula(n) } else { self.exact_value(n) })

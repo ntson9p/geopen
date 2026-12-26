@@ -325,7 +325,7 @@ mod tests {
                     (Ok(_), Err(Fail::Undefined)) if to.iter().any(|to| limit::seen(&put_in(&f), to).is_some_and(|s| s.sure && s.lim == crate::limits::Lim::Undefined)) => true,
                     (Ok(a), Ok(b)) => match (a.e.infinite(), b.e.infinite()) {
                         // A number that was only measured has no exact value to compare.
-                        (None, None) if matches!(b.e, Expr::Num(_)) => limit::number(&put_in(&a.e)).zip(limit::number(&b.e)).is_some_and(|(a, b)| (a.mid() - b.mid()).abs() <= 1e-9 * (1.0 + b.mag())),
+                        (None, None) if matches!(b.e, Expr::Num(_) | Expr::Near(_)) => limit::number(&put_in(&a.e)).zip(limit::number(&b.e)).is_some_and(|(a, b)| (a.mid() - b.mid()).abs() <= 1e-9 * (1.0 + b.mag())),
                         (None, None) => command::alike(&put_in(&a.e), &b.e) != Verdict::Other,
                         (a, b) => a == b,
                     },

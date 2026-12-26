@@ -159,6 +159,9 @@ def judge(c):
                 # sin(x)/sin(x) has no value at pi. No number is pi, so it is asked for itself.
                 w = arb.pi() * round(float(z) * 24 / math.pi) / 24
                 if abs(float(z - w)) < 1e-12 and t.raw(w) is None: return True
+                # 1/ln((3x + 4)^2) comes close to 0 at -4/3, where the logarithm has no value.
+                w = arb(round(float(z) * 60)) / 60
+                if abs(float(z - w)) < 1e-12 and (t.f(w) is None or t.f(w) is UNKNOWN): return True
                 # ln(abs(tan(x) - 2)) grows without end, and no slower the closer it gets.
                 near = [t.raw(z + arb(10) ** -k) for k in (12, 18, 24)]
                 if None not in near and abs(near[1] - near[2]) > 0.9 * abs(near[0] - near[1]) and abs(near[0] - near[1]) > 1e-6: return True

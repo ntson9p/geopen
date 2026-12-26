@@ -428,7 +428,7 @@ impl Engine {
             return err("readOnly", src);
         }
         let line = 1.6 * self.set.font as f64 / self.v2.sy();
-        self.edit(|d| {
+        let ids = self.edit(|d| {
             let before = d.next_id();
             let (ids, _) = d.define_with_sliders(src, None)?;
             corners(d, &ids);
@@ -447,7 +447,18 @@ impl Engine {
                 d.update(&[id]);
             }
             Ok(ids)
-        })
+        })?;
+        self.notice = ids.last().and_then(|&i| self.no_limit(i));
+        Ok(ids)
+    }
+    /// Why there is no limit, if this should have been one
+    fn no_limit(&self, id: Id) -> Option<Error> {
+        let n = self.doc.get(id).filter(|n| n.op.is_limit() && !self.doc.value(id).is_defined())?;
+        match self.doc.limit_text(n.op, &n.args) {
+            None => err::<()>("limitless", "").err(),
+            Some(t) if t.starts_with('?') => err::<()>("sides", "").err(),
+            _ => None,
+        }
     }
     pub fn redefine(&mut self, id: Id, src: &str) -> Result<(), Error> {
         self.edit(|d| d.define_with_sliders(src, Some(id)).map(|_| ()))
@@ -1282,13 +1293,9 @@ impl Engine {
         }
         if !made.is_empty() && made.iter().all(|&i| !self.doc.value(i).is_defined()) {
             // It exists, but there is nothing to see until something moves.
-            let limit = made.last().and_then(|&i| self.doc.get(i)).filter(|n| n.op.is_limit());
-            match limit.map(|n| self.doc.limit_text(n.op, &n.args)) {
-                None => self.notice = err::<()>("undefined", "").err(),
-                Some(None) => self.notice = err::<()>("limitless", "").err(),
-                Some(Some(t)) if t.starts_with('?') => self.notice = err::<()>("sides", "").err(),
-                _ => {}
-            }
+            let last = *made.last().unwrap_or(&0);
+            let limit = self.doc.get(last).is_some_and(|n| n.op.is_limit());
+            self.notice = if limit { self.no_limit(last) } else { err::<()>("undefined", "").err() };
         }
         if let Some(p) = std::mem::take(&mut self.picks).into_iter().next() {
             self.record(p.before);
@@ -1842,7 +1849,8 @@ impl Engine {
             && matches!(v, Value::Num(_))
             && let Some(t) = self.doc.exact_text(n.id)
         {
-            return format!("{t} ≈ {s}");
+            // ∞ is only ∞.
+            return if t == s { t } else { format!("{t} ≈ {s}") };
         }
         let s = if v.is_defined() { s } else { self.doc.limit_text(n.op, &n.args).unwrap_or(s) };
         if self.doc.in_doubt(n.id) && !matches!(v, Value::Text { .. }) { format!("≈ {s}") } else { s }

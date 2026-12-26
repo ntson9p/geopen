@@ -42,8 +42,8 @@ const ALL: i64 = i64::MAX;
 const FLAT: i64 = 1 << 20;
 /// Beyond this order, nothing is calculated.
 const FAR: i64 = 1 << 40;
-/// The highest power m for x = sᵐ
-const FINEST: i64 = 36;
+/// The highest power m for x = sᵐ, for x^0.001
+const FINEST: i64 = 1000;
 
 /// Why there is no series
 #[derive(Debug)]
@@ -1208,10 +1208,22 @@ pub fn likely(f: &Expr, to: &To, lim: Lim) -> bool {
         Some(r)
     };
     let (Some(a), Some(b), Some(c)) = (row(2.0), row(5.0), row(8.0)) else { return false };
-    match lim {
+    // x^0.1 − 100 is negative up to 10^20.
+    let distant = [30.0, 100.0, 200.0].into_iter().filter(|_| is_wide(to)).filter_map(&mut row).all(|r| match lim {
+        Lim::At(l) => r.1 <= c.1 + 1e-9 * (1.0 + l.mag()),
+        _ => r.0 >= c.1,
+    });
+    distant && match lim {
         // 1/ln(x) is among the slowest: 1/6, 1/13, 1/20.
         Lim::At(l) => c.1 <= 1e-9 * (1.0 + l.mag()) || c.1 <= 0.2 * (1.0 + l.mag()) && c.1 < 0.75 * b.1 && b.1 < 0.6 * a.1,
         _ => c.0 > b.1 && b.0 > a.1,
+    }
+}
+/// Can numbers of the machine be 10^±200 away from it, or as close to it?
+fn is_wide(to: &To) -> bool {
+    match to {
+        To::Far(_) => true,
+        To::Beside(a, _) => *a == Expr::Num(0.0),
     }
 }
 /// Do the values come closer and closer to the limit? This is no proof, but algebra has one, and only a mistake is looked for.
@@ -1234,7 +1246,13 @@ fn nearer(f: &Expr, to: &To, end: &End, limit: Option<I>) -> Option<bool> {
     let gaps: Vec<f64> = (1..=8).filter_map(at).collect();
     let (first, last) = (gaps.first()?, gaps.iter().copied().fold(f64::INFINITY, f64::min));
     let falls = gaps.windows(2).filter(|w| w[1] < w[0]).count();
-    (gaps.len() > 3 && (last < 1e-4 || falls + 1 >= gaps.len() && last < 0.6 * first)).then_some(true)
+    if gaps.len() > 3 && (last < 1e-4 || falls + 1 >= gaps.len() && last < 0.6 * first) {
+        return Some(true);
+    }
+    // (∛x − 1/1000)/x is positive up to 10^-9.
+    let far: Vec<Option<f64>> = [16, 32, 64, 128, 256].into_iter().filter(|_| is_wide(to)).map(at).skip_while(|v| v.is_none()).collect();
+    let far = far.into_iter().collect::<Option<Vec<f64>>>()?;
+    (far.len() > 2 && far.windows(2).all(|w| w[1] <= w[0]) && far.last() < Some(&1e-4)).then_some(true)
 }
 
 #[cfg(test)]
@@ -1288,6 +1306,7 @@ mod tests {
             ("(x^x+x)/4^x", "oo", "∞"), ("0 sqrt(sin(x))", "oo", "hard"), ("sqrt(sin(x))^2/x", "oo", "hard"), ("0 sqrt(sin(x))", "0+", "0"), ("0 ln(x)", "0+", "0"),
             ("(sqrt(x)+1)^2-2sqrt(x)-x", "oo", "1"), ("a^2 x", "oo", "hard"), ("(x-2/3)(-a^2)^x", "oo", "?"), ("x/(a^2+x^2)", "0", "hard"), ("a^2/(a^2+x^2)", "0", "hard"), ("5x/x^a", "-1-", "hard"), ("x^log(6/a)", "-oo", "hard"), ("sin(a x)/sin(b x)", "0", "a/b"), ("(a x^2+x)/(b x^2+x)", "0", "1"), ("(a x^2+x)/(b x+x^2)", "0", "1/b"), ("(a x^2+b x)/(b x+x^2)", "0", "hard"), ("a x", "oo", "hard"),
             ("(a x+1)/(b x+2)", "oo", "a/b"), ("(1+a/x)^x", "oo", "e^a"), ("(a^x-1)/x", "0", "ln(a)"), ("sqrt(x^2+a x)-x", "oo", "a/2"),
+            ("(x^0.01-0.001)/x", "0+", "−∞"), ("x-1000x^0.99", "oo", "∞"), ("(x^0.999-1)/(x^0.001-1)", "1", "999"), ("(x+1)^0.99-x^0.99", "oo", "0"),
         ] {
             let r = show(f, a);
             if r != want {

@@ -1523,7 +1523,7 @@ export class GeoPen extends Base {
       let done = false;
       this.#guard(() => ((text = this.#fig.exact(o.id)), (done = true)));
       if (!done) return;
-      if (text && !o.value.includes(" ≈ ")) r.exact.textContent = o.kind === "function" ? ` = ${text}` : `${text} ≈ `;
+      if (text && text !== o.value && !o.value.includes(" ≈ ")) r.exact.textContent = o.kind === "function" ? ` = ${text}` : `${text} ≈ `;
     }
   }
   /** A solution such as x = 1 ∨ x = 2 in words */

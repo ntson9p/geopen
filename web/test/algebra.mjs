@@ -153,3 +153,24 @@ test("what could mean two things is not guessed", async (t) => {
     eq((await t.names()).length, want, line);
   }
 });
+
+test("limits are written and answered as on paper", async (t) => {
+  await t.run("f(x) = (2x + 1)/(x - 3)\nk = Limit(f, ∞)\nl = lim(x→0) sin(3x)/x\nm = Limit(f, 3)\nn = Limit(1/x^2, 0)\nd = Limit((a^x - 1)/x, x, 0)\nw = Limit(sin(x), ∞)");
+  await quiet(t);
+  eq(await rows(t), [
+    "f(x) = (2x + 1)/(x − 3)", "k = Limit(f(x), ∞) | 2", "l = Limit(sin(3 * x) / x, x, 0) | 3", "m = Limit(f(x), 3) | ? (3⁻: −∞; 3⁺: ∞)", "n = Limit(1 / x^2, 0) | ∞",
+    "d = Limit((a^x - 1) / x, x, 0) | ln(a)", "w = Limit(sin(x), ∞) | ?",
+  ]);
+  // Why there is none
+  const say = () => t.g((g) => g.shadowRoot.querySelector(".said").textContent);
+  await type(t, "Limit(1/x, 0)");
+  ok(/two sides differ/.test(await t.g((g) => g.shadowRoot.textContent)), await say());
+  await type(t, "1/x + ∞");
+  ok((await t.el(".cmd .err").textContent()).includes("Limit(1/x, ∞)"), "∞ is no number");
+  await t.el(".cmd input").first().fill("");
+  await menu(t, 0, "Algebra…", "Limit for x → ∞");
+  eq((await rows(t)).at(-1).split(" | ")[1], "2");
+  await t.g((g) => g.setAttribute("lang", "vi"));
+  await type(t, "lim_{x→+∞} e^(1/x)");
+  eq((await rows(t)).at(-1).split(" | ")[1], "1");
+});
