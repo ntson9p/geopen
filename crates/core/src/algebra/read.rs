@@ -836,6 +836,10 @@ impl Reader {
         if super::deep::vanishes(u) {
             return self.gone();
         }
+        // (x + 1)⁻ˣ is 1/(x + 1)ˣ here, and it is 0 at −1.
+        for (f, _) in if u.d.is_one() { vec![] } else { factors(&u.d)?.1 } {
+            bases_of(&f).iter().try_for_each(|b| self.positive(b))?;
+        }
         for (f, _) in factors(&u.n)?.1 {
             // a + √(a² − b²) = 0 needs b² = 0.
             if without_root(&f).is_some_and(|d| self.known(&d).is_some()) {
@@ -1044,8 +1048,12 @@ impl Reader {
             if u.is_zero() {
                 return Some(Frac::int(0));
             }
-        } else if !matches!(surely(&u.n.mul(&u.d)?, &self.conds), Sign::Pos) {
-            if fixed {
+        } else if let sign = surely(&u.n.mul(&u.d)?, &self.conds) && sign != Sign::Pos {
+            if !fixed && sign == Sign::Neg {
+                return self.gone();
+            }
+            // (−|x|) to the power of 2ˣ has only one value, at 0, and its logarithm would be that of |x|.
+            if fixed || matches!(sign, Sign::NonPos | Sign::Zero) {
                 // 0 or a negative number with x in the exponent
                 return None;
             }

@@ -468,6 +468,34 @@ fn ready(f: &Expr) -> Result<Expr, Fail> {
     }
     Ok(f)
 }
+/// Has it values at single places at most, because x is in the exponent of a base that is never positive, like (−|x|)ˣ?
+fn is_hollow(f: &Expr, x: &Expr) -> bool {
+    use super::form::{Kernel, Sum, kernel};
+    use super::read::{Reader, Sign, surely};
+    let plain = |s: &Sum| s.kernels().iter().all(|k| matches!(&*kernel(*k), Kernel::Var(_) | Kernel::Letter(_)));
+    // (−a²)ˣ is 0 for a = 0, for all x > 0.
+    let own = |e: &Expr| letters(e).iter().all(|l| l == x);
+    let mut out = false;
+    super::check::change(f, &mut |e| {
+        if let Expr::Bin('^', a, b) = e
+            && !out
+            && letters(b).contains(x)
+        {
+            out = alone(|| {
+                let u = Reader::default().read(a)?;
+                let sign = surely(&u.n.mul(&u.d)?, &[]);
+                // −|x| is 0 at one place, but x − |x| in half of all.
+                let single = || u.n.0.len() == 1 && u.n.kernels().iter().all(|k| match &*kernel(*k) {
+                    Kernel::Abs(s) | Kernel::Root(_, s) => plain(s),
+                    k => matches!(k, Kernel::Var(_) | Kernel::Letter(_)),
+                });
+                Some(sign == Sign::Neg || sign == Sign::NonPos && own(a) && single())
+            }) == Some(true);
+        }
+        None
+    });
+    out && !any(f, |e| matches!(e, Expr::Cmd(Op::If, ..) | Expr::Fn(Func::Min | Func::Max, _)))
+}
 /// `Limit(f, a)`, `Limit(f, x, a)`, the same from one side, or with ∞ in the place of a
 fn limit(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
     use super::limit::{End, To, confirmed, differ, is_same, of_parity, seen};
@@ -586,6 +614,9 @@ fn rewritten(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
     match op {
         Op::Derivative => {
             let x = variable(&f, asked)?;
+            if is_hollow(&f, &x) {
+                return Err(Fail::Undefined);
+            }
             let n = match v.get(if asked.is_some() { 2 } else { 1 }) {
                 None => 1.0,
                 Some(n) => n.eval(&super::check::Nobody).number().ok_or(Fail::Undefined)?,

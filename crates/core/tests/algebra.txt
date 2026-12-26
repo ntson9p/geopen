@@ -1866,3 +1866,20 @@ Limit(x, x, 0.12345678901234567890)
     error syntax 9007199254740993
 save
     the same
+
+Derivative((-abs(x))^(1/x + 2^x))
+    f_1: Derivative((-abs(x))^(1 / x + 2^x))   →  ?
+Study((-abs(x))^(1/x + 2^x))
+    error novalues Study((-abs(x))^(1/x + 2^x))
+Study((-sqrt(x^2))^x)
+    error novalues Study((-sqrt(x^2))^x)
+Derivative((-x^2 - 1)^x)
+    f_2: Derivative((-x^2 - 1)^x)   →  ?
+Derivative((-a^2)^x, x)
+    error noformula Derivative((-a^2)^x, x)
+Derivative((2 - abs(x))^x)
+    f_3: Derivative((2 - abs(x))^x)   →  (2 − |x|)^x·(|x|·ln(2 − |x|) − 2ln(2 − |x|) + |x|)/(|x| − 2)
+Solve((-abs(x))^(2^x) = 0)
+    result1: Solve((-abs(x))^2^x = 0)   →  x = 0
+Derivative((x - abs(x))^(2^x))
+    error noformula Derivative((x - abs(x))^(2^x))

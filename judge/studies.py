@@ -317,6 +317,10 @@ class Study:
             z = algebra.slope(self.at, x, 1)
             r = algebra.formula(self.slope, x)
             if z is None or r is UNKNOWN: continue
+            if r is None and abs(x) > 50 and z.contains(0):
+                # cosh(x e^(-2x)) for x = -5000 is too large even for Arb.
+                self.notes.append("too large for Arb")
+                continue
             if r is None: raise Wrong("lost", "derivative", float(x))
             if not same(r, z, arb(10) ** -18): raise Wrong("derivative", float(x), float(r), float(z))
         def mirrored(g, what):
