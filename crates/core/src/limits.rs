@@ -406,11 +406,17 @@ impl Walk {
             None => part,
             Some(u) => put(&part, u),
         };
+        let t = Tape::new(part);
         if let Some(q) = &self.pin {
-            return *q == part;
+            // a − b is 0 where b − a is.
+            let turned = || {
+                let (Op::Sub, rest) = t.ops.split_last()? else { return None };
+                let (a, b) = rest.split_at(t.operand()?);
+                Some([b, a, &[Op::Sub]].concat())
+            };
+            return *q == t.ops || turned().is_some_and(|t| *q == t);
         }
         // Its sign has to change there.
-        let t = Tape::new(part);
         let step = p.mag().max(1e-300) * f64::EPSILON;
         let found = [1.0, 4.0, 16.0, 64.0, 256.0].iter().any(|k| t.range(I::at(p.lo - k * step)).sign() * t.range(I::at(p.hi + k * step)).sign() < 0);
         if found {
@@ -1516,7 +1522,17 @@ fn guess(t: &Tape, at: Place) -> Option<Side> {
     }
     // Three steps that hardly change anything any more, and less than the ones before
     let step: Vec<f64> = y.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
-    if let Some(i) = (3..step.len()).find(|&i| (i - 2..=i).all(|j| step[j] <= 1e-7 * (1.0 + y[i].abs()) && step[j] <= step[0])) {
+    let most = |s: &[f64]| s.iter().copied().fold(0.0, f64::max);
+    let noise = 8.0 * f64::EPSILON * most(&y.iter().map(|y| y.abs()).collect::<Vec<_>>());
+    // sin(x) + cosh(25) has small steps as well, but they do not get smaller.
+    let mut head = most(&step[..4]);
+    if head <= noise && let Place::Far(dir) = at {
+        // Perhaps they did before, as those of e^(−x²) + 1.
+        let near = [1.0, 1.5, 2.0, 3.0, 5.0, 8.0].map(|x| (t.val(f64::from(dir) * x) - y[0]).abs());
+        head = most(&near.iter().copied().filter(|d| d.is_finite()).collect::<Vec<_>>());
+    }
+    let settles = head > 8.0 * noise && most(&step[step.len() - 4..]) <= noise.max(1e-3 * head);
+    if settles && let Some(i) = (3..step.len()).find(|&i| (i - 2..=i).all(|j| step[j] <= 1e-7 * (1.0 + y[i].abs()) && step[j] <= step[0])) {
         let v = y[i + 1];
         let w = I::at(v).widened(8.0 * step[i] + 1e-15 * v.abs());
         return Some(Side { slant: matches!(at, Place::Far(_)).then_some((ZERO, w)), ..side(Lim::At(w)) });
@@ -1675,6 +1691,15 @@ mod tests {
         is(right(&t, 0.0), 1.0);
     }
 
+    /// Small waves far above the axis have no limit.
+    #[test]
+    fn small_waves() {
+        let far = |ops: Vec<Op>| look(&Tape::new(ops), Place::Far(1)).lim;
+        let wave = |k: f64| [Op::X, Op::Sin, n(k), Op::Mul];
+        for (k, h) in [(1.0, 25.0f64.cosh()), (1e-10, 0.0), (1e-9, 3.0), (1.0, 1e17)] {
+            assert_eq!(far([&wave(k)[..], &[n(h), Op::Add]].concat()), Lim::Unknown, "{k} sin(x) + {h}");
+        }
+    }
     #[test]
     fn far_out() {
         let far = |t: &Tape, dir: i32| look(t, Place::Far(dir));

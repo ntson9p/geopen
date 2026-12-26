@@ -197,6 +197,7 @@ Results are exact: `√2` and not 1.41. Here `f` is a function, and `a` and `b` 
 | `Limit(1/x, ∞)`, `Limit(e^x, -∞)`, `Limit((1 + 1/n)^n, ∞)` | Limit far out: 0, 0 and e. `infinity` or `oo` can be typed for ∞ |
 | `Limit(1/x, 0+)`, `Limit(1/x, 0-)`, `LimitAbove(1/x, 0)`, `LimitBelow(1/x, 0)` | One-sided limits, from above and from below: ∞ and −∞ |
 | `lim(x→0) sin(x)/x`, `lim(x->0+) ln(x)`, `lim(n→∞) (1 + x/n)^n` | The same as on paper. Everything up to the end of the line or of the bracket belongs to the limit |
+| `Study(f)`, `Study(x^3 - 3x)`, `Study(x + 2sin(x), 0, 2pi)` | Table of variation of a function, everywhere or in a range, with everything it is made of: domain, derivative and its sign, extrema, limits, asymptotes, symmetry, zeros |
 | `Solve(x^2 = 2)`, `Solve(f(x) = 1)`, `Solve(x^2 - 2)` | Solutions of an equation. Without a sign, the formula has to be 0 |
 | `Solve(a x^2 = b, x)`, `Solve(x^2 = a)` | Solutions for one letter, with the conditions for the others |
 | `Solve(T = 2pi sqrt(L/g), g)` | A formula rearranged for another letter: g = 4π²·L/T² for T > 0 and L ≠ 0 |
@@ -220,6 +221,11 @@ A limit has to be the same on both sides. If it is not, the list shows `?` and w
 `? (0⁻: −∞; 0⁺: ∞)`. A `?` there means that this side has no limit, or no values at all, like the left side of `sqrt(x)` at 0.
 `Limit(sin(x), ∞)` is a `?` alone. For a letter n that goes to ∞, `(-1)^n` and `cos(n π)` are those of whole numbers n. ∞ is not a
 number: the calculation with it, as in `1 + ∞`, has no result.
+
+A table of variation shows only what is proven. A number in it with `≈` is a decimal number, and a `?` stands for a limit that is not known
+or does not exist. A function with a period is studied for one period, and one that goes up and down for ever, like
+`x + sin(x)`, needs a range: `Study(x + sin(x), -5, 5)`. A formula with letters is studied for the values that its sliders have now.
+Functions with steps, like `floor(x)`, are not studied.
 
 A condition such as `x ≠ 1` or `a ≠ 0` belongs to the result. Outside of it, the result says nothing: `Solve(a x = 1, x)` gives
 x = 1/a for a ≠ 0. Other conditions say everything: `Solve(a x^2 = a^2, x)` gives x = −√a ∧ a > 0 ∨ x = √a ∧ a > 0 ∨ a = 0,
@@ -249,4 +255,4 @@ In the list, numbers and points are shown with their exact value, if there is a 
 
 Other spellings that are understood: `Perpendicular`, `Parallel`, `Bisector`, `Centre`, `Circumcentre`, `Incentre`, `Orthocentre`,
 `Circumcircle`, `Mirror`, `Enlarge`, `Intersection`, `CrossSection`, `RegularPolygon`, `CommonPerpendicular`, `Foot`,
-`Factorise`, `Factorize`, `Antiderivative`, `Solutions`.
+`Factorise`, `Factorize`, `Antiderivative`, `Solutions`, `VariationTable`, `TableOfVariation`.

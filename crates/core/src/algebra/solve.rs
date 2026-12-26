@@ -383,13 +383,36 @@ fn seen(f: &Fun, u: &Frac, conds: &[Cond], v: K, from: f64, to: f64) -> Option<S
             _ => return None,
         });
         if let Some((p, q, on)) = list.get(i) {
-            let known = exact.iter().find_map(|z| closest(z, *p).filter(|z| z.interval().is_some_and(|z| z.lo <= p.hi && p.lo <= z.hi))).or_else(|| recognized(&u.n, v, conds, *p));
-            set.at.push(match (known, Rat::of(*q)) {
+            // Two exact places can be so close together that both could be this one. Then the next one from the left is taken.
+            let mut known: Option<Frac> = None;
+            for z in exact.iter().filter_map(|z| closest(z, *p).filter(|z| z.interval().is_some_and(|z| z.lo <= p.hi && p.lo <= z.hi))) {
+                if set.at.last().map_or(Some(-1), |a| order(a, &z))? < 0 && known.as_ref().map_or(Some(-1), |k| order(&z, k))? < 0 {
+                    known = Some(z);
+                }
+            }
+            let at = match (known, Rat::of(*q)) {
                 (_, Some(r)) => Frac::rat(r),
                 (Some(z), _) => z,
-                _ => rough(if *on == Some(0) { Some(&u.n) } else { None }, f, *p),
-            });
+                _ => recognized(&u.n, v, conds, *p).unwrap_or_else(|| rough(if *on == Some(0) { Some(&u.n) } else { None }, f, *p)),
+            };
+            if let Some(a) = set.at.last()
+                && order(a, &at)? >= 0
+            {
+                return None;
+            }
+            set.at.push(at);
             set.on.push(*on);
+        }
+    }
+    // 1/∛x² − 10⁹ is above 0 beside its pole and below 0 a little further: what is between them was too close to be seen.
+    for t in &t.list {
+        let Some(i) = list.iter().position(|p| p.0.lo <= t.p.i.hi && t.p.i.lo <= p.0.hi) else { continue };
+        let differs = |s: &crate::limits::Side, open: Option<i32>| s.sure && match open {
+            None => s.sign != 0,
+            Some(o) => s.lim == Lim::Undefined || s.sign == -o,
+        };
+        if differs(&t.sides[0], set.open[i]) || differs(&t.sides[1], set.open[i + 1]) {
+            return None;
         }
     }
     Some(set)
@@ -597,15 +620,22 @@ fn equation(l: &Expr, r: &Expr, x: &Expr, v: K, k: &Expr) -> Result<Solved, Why>
         return Err(Why::Hard);
     }
     // Decimal numbers, but exact ones where they are known
-    let mut parts = vec![];
+    let (mut parts, mut exact): (Vec<Expr>, Vec<Frac>) = (vec![], vec![]);
     for p in &s.list {
-        let z = found.iter().find(|z| near(z, p.p.i));
-        parts.push(match z {
-            Some(z) if z.step.is_none() => written(x, &z.at),
-            _ if p.p.q.known() && p.sure => bin('≡', x.clone(), super::write::rat(&Rat::of(p.p.q).ok_or(Why::Hard)?)),
-            _ if let Some(u) = &u && let Some(c) = recognized(&u.n, v, &rd.conds, p.p.i) && (p.sure || is_single(&u.n, v, &c, p.p.i)) => written(x, &c),
-            _ => bin('≈', x.clone(), Expr::Near(p.p.i.known())),
-        });
+        let same = |z: &&One| z.at.interval().is_some_and(|i| !i.and(p.p.i).is_empty());
+        let z = found.iter().filter(|z| z.step.is_none()).find(same).or_else(|| found.iter().find(|z| near(z, p.p.i)));
+        let at = match z {
+            Some(z) if z.step.is_none() => Some(z.at.clone()),
+            _ if p.p.q.known() && p.sure => Some(Frac::rat(Rat::of(p.p.q).ok_or(Why::Hard)?)),
+            _ => u.as_ref().and_then(|u| recognized(&u.n, v, &rd.conds, p.p.i).filter(|c| p.sure || is_single(&u.n, v, c, p.p.i))),
+        };
+        parts.push(at.as_ref().map_or_else(|| bin('≈', x.clone(), Expr::Near(p.p.i.known())), |z| written(x, z)));
+        exact.extend(at);
+    }
+    // Each of them once, and all that are known exactly: else some are too close together.
+    let twice = exact.iter().enumerate().any(|(i, a)| exact[..i].iter().any(|b| order(a, b).is_none_or(|o| o == 0)));
+    if twice || found.iter().any(|z| z.step.is_none() && !exact.iter().any(|a| order(a, &z.at) == Some(0))) {
+        return Err(Why::Hard);
     }
     Ok(Solved { e: all('∨', parts).unwrap_or(Expr::Bool(false)), k: None })
 }

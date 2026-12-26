@@ -419,6 +419,8 @@ pub enum Value {
     Area(Arc<Area>),
     /// A formula with letters, or the solutions of an equation. It has no place in the figure.
     Formula(Arc<Formula>),
+    /// The table of variation of a function
+    Study(Arc<crate::table::Studied>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -477,7 +479,7 @@ impl Value {
                 && c.arc.is_none_or(|(s, w)| s.is_finite() && w.is_finite())
         };
         match self {
-            Value::Undef | Value::Bool(_) | Value::Function(_) | Value::Formula(_) => true,
+            Value::Undef | Value::Bool(_) | Value::Function(_) | Value::Formula(_) | Value::Study(_) => true,
             Value::Num(n) => n.v.is_finite() && n.at.is_none_or(V3::is_finite),
             Value::Area(a) => a.v.is_finite() && a.at.is_finite() && a.from.is_finite() && a.to.is_finite(),
             Value::Text { at, .. } => at.is_finite(),

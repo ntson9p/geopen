@@ -213,7 +213,7 @@ pub fn label_place(pr: &impl Proj, n: &Node, v: &Value) -> Option<([f64; 2], Anc
     };
     let mid = |p: V3| pr.sees(p).then(|| (pr.at(p), Anchor::Middle));
     Some(match v {
-        Value::Undef | Value::Bool(_) | Value::Formula(_) => return None,
+        Value::Undef | Value::Bool(_) | Value::Formula(_) | Value::Study(_) => return None,
         Value::Area(a) => mid(a.at)?,
         Value::Function(f) => (on_graph(pr, f, f64::INFINITY)?, Anchor::Middle),
         Value::Point(p) => near(*p, 4.0 + n.style.size as f64 * 0.8, -6.0 - n.style.size as f64 * 0.8)?,

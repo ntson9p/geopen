@@ -28,6 +28,8 @@ pub enum Kind {
     Function,
     /// The result of algebra with letters: a formula, or the solutions of an equation
     Formula,
+    /// What is known about a function: its table of variation
+    Study,
 }
 
 impl Kind {
@@ -52,6 +54,7 @@ impl Kind {
             Kind::Curve => "curve",
             Kind::Function => "function",
             Kind::Formula => "formula",
+            Kind::Study => "study",
         }
     }
 }
@@ -112,7 +115,7 @@ impl Ty {
             }
             Ty::Fx => matches!(k, K::Function | K::Line | K::Conic),
             Ty::Fn => k == K::Function,
-            Ty::X => !matches!(k, K::Num | K::Angle | K::Bool | K::Function | K::Formula),
+            Ty::X => !matches!(k, K::Num | K::Angle | K::Bool | K::Function | K::Formula | K::Study),
         }
     }
 }
@@ -143,7 +146,7 @@ ops! {
     MirrorL, MirrorP, MirrorPl, Invert, Rotate, RotateAxis, Translate, Translate2, Dilate,
     Locus, Polyline, Net,
     Root, Extremum, Inflection, AsymptoteF, Meet, TangentF, TangentAt, TangentParF,
-    Integral, AreaF, LowerSum, UpperSum, RectangleSum, TrapezoidalSum,
+    Integral, AreaF, Study, LowerSum, UpperSum, RectangleSum, TrapezoidalSum,
     Simplify, Expand, Factor, Derivative, Antiderivative, Solve, Limit, LimitBelow, LimitAbove,
 }
 
@@ -325,6 +328,8 @@ pub static CMDS: &[Cmd] = cmds! {
     "InflectionPoint" Inflection(Fx, N) Point multi;
     "InflectionPoint" Inflection(Fx, N, N, N) Point multi;
     "Integral" Integral(Fx, N, N) Num;
+    "Study" Study(Fx) Study;
+    "Study" Study(Fx, N, N) Study;
     "LowerSum" LowerSum(Fx, N, N, N) Num;
     "UpperSum" UpperSum(Fx, N, N, N) Num;
     "RectangleSum" RectangleSum(Fx, N, N, N) Num;
@@ -375,6 +380,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("Orthocentre", "Orthocenter"), ("Enlarge", "Dilate"), ("Intersection", "Intersect"), ("CrossSection", "Section"),
     ("RegularPolygon", "Polygon"), ("CommonPerp", "PerpendicularLine"), ("CommonPerpendicular", "PerpendicularLine"), ("Foot", "Projection"),
     ("Factorise", "Factor"), ("Factorize", "Factor"), ("Antiderivative", "Integral"), ("Solutions", "Solve"),
+    ("VariationTable", "Study"), ("TableOfVariation", "Study"),
 ];
 
 /// The command for algebra with this name
@@ -385,7 +391,7 @@ pub fn algebra(name: &str) -> Option<Op> {
 
 /// Is this the name of a command that came later than the first files? There, objects can have such a name.
 pub fn is_later(name: &str) -> bool {
-    algebra(name).is_some() && !CMDS.iter().any(|c| c.name.eq_ignore_ascii_case(name))
+    is_same(name, "Study") || algebra(name).is_some() && !CMDS.iter().any(|c| c.name.eq_ignore_ascii_case(name))
 }
 
 /// Is it another spelling of this command?
@@ -1690,6 +1696,8 @@ fn compute(op: Op, a: &[Value], st: [f64; 3]) -> Option<Value> {
             _ => None,
         },
         Op::Translate2 => Some(Xf::translate(p(2)? - p(1)?).apply(v(0)?)),
+        // It needs the formula, see `table::study`.
+        Op::Study => None,
         Op::Dilate => (n(1)? != 0.0).then(|| Some(Xf::dilate(p(2)?, n(1)?).apply(v(0)?)))?,
     }
 }

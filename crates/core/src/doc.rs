@@ -475,7 +475,7 @@ impl Doc {
                 None => Value::Undef,
             },
             Op::Locus => self.locus(n).unwrap_or(Value::Undef),
-            op if op.is_algebra() => same_kind(Expr::Cmd(op, n.kind, n.args.clone()).eval(self), n.kind),
+            op if op.is_algebra() || op == Op::Study => same_kind(Expr::Cmd(op, n.kind, n.args.clone()).eval(self), n.kind),
             op => {
                 let a: Vec<Value> = n.args.iter().map(|e| e.eval(self)).collect();
                 match eval(op, &a, n.st) {
@@ -843,6 +843,7 @@ impl Doc {
             Kind::Function if matches!(def.args.first(), Some(Expr::Cmd(op, ..)) if op.is_algebra()) => &["f_"],
             Kind::Function => &["f", "g", "h", "p", "q", "r", "s"],
             Kind::Formula => &["result"],
+            Kind::Study => &["study"],
             _ => &["f", "g", "h", "i", "j", "l", "m", "n"],
         };
         let long = letters.len() == 1;
@@ -872,8 +873,20 @@ impl Doc {
         for d in &r.1 {
             let mut bad = Ok(());
             let mut look = |op: Op, args: &[Expr]| {
-                if op.is_algebra() && bad.is_ok() {
+                if bad.is_err() {
+                    return;
+                }
+                if op.is_algebra() {
                     bad = answer(op, args, self).map(|_| ()).or_else(|f| f.key(op).map_or(Ok(()), |k| err(k, self.with_example(k, op, args, src))));
+                } else if op == Op::Study {
+                    bad = crate::table::study(args, self).map(|_| ()).or_else(|f| {
+                        let k = match f {
+                            Fail::Undefined => "novalues",
+                            Fail::Range => "range",
+                            _ => "nostudy",
+                        };
+                        err(k, self.with_example(k, op, args, src))
+                    });
                 }
             };
             d.args.iter().for_each(|e| e.commands(&mut look));
@@ -891,7 +904,7 @@ impl Doc {
             // The unknown of an equation is most likely the last letter.
             "which" => crate::algebra::check::names(args).into_iter().rev().map(|l| (op, 1, vec![l])).collect(),
             "nointegral" if args.len() == 1 => [(0.0, 1.0), (1.0, 2.0), (2.0, 3.0)].map(|(a, b)| (Op::Integral, 1, ends(a, b))).into(),
-            "unsolved" | "range" if args.len() < 3 => vec![(op, args.len(), ends(-5.0, 5.0))],
+            "unsolved" | "range" | "nostudy" if args.len() < 3 => vec![(op, args.len(), ends(-5.0, 5.0))],
             _ => vec![],
         };
         let works = |t: String| crate::calculus::brief(|| {
@@ -1054,14 +1067,35 @@ impl Doc {
             }
         }
         let many = defs.len() > 1;
-        Ok(defs
-            .into_iter()
-            .enumerate()
-            .map(|(i, d)| {
-                let n = name.as_ref().map(|n| if many { format!("{n}_{}", i + 1) } else { n.clone() });
-                self.add(n, d)
-            })
-            .collect())
+        let mut out = vec![];
+        for (i, d) in defs.into_iter().enumerate() {
+            let n = name.as_ref().map(|n| if many { format!("{n}_{}", i + 1) } else { n.clone() });
+            let d = self.with_graph(d, n.as_deref(), &mut out);
+            out.push(self.add(n, d));
+        }
+        Ok(out)
+    }
+    /// `Study(x^2 - 1)` makes the function first, so that it has a name and a graph.
+    fn with_graph(&mut self, mut d: Def, name: Option<&str>, made: &mut Vec<Id>) -> Def {
+        if d.op == Op::Study
+            && let Some(Expr::Lambda(e)) = d.args.first()
+        {
+            let known = match &**e {
+                Expr::Call(i, 0, a) if **a == Expr::Var(0) && self.kind(*i) == Kind::Function => Some(*i),
+                _ => None,
+            };
+            let id = known.unwrap_or_else(|| {
+                let f = Def::new(Op::Expr, Kind::Function, vec![(**e).clone()]);
+                // `f = Study(x^2)`: that name is for the table.
+                let own = self.auto_name(&f);
+                let own = if Some(&own[..]) == name { (1..).map(|i| format!("{own}_{i}")).find(|n| !self.is_taken(n, Kind::Function)) } else { Some(own) };
+                let id = self.add(own, f);
+                made.push(id);
+                id
+            });
+            d.args[0] = Expr::Ref(id);
+        }
+        d
     }
 
     /// Does anything in it depend on something that can be moved?
@@ -1108,12 +1142,13 @@ impl Doc {
             {
                 d.args.swap(0, 1);
             }
-            let once = crate::study::is_for(d.op) || matches!(d.op, Op::Intersect | Op::Integral | Op::AreaF) || d.kind == Kind::Function;
+            let once = crate::study::is_for(d.op) || matches!(d.op, Op::Intersect | Op::Integral | Op::AreaF | Op::Study) || d.kind == Kind::Function;
             let twin = |n: &Node| once && n.op == d.op && n.kind == d.kind && n.args == d.args && n.lits == d.lits;
             if let Some((n, _)) = self.iter().find(|(n, _)| twin(n)) {
                 known = Some(n.name.clone());
                 continue;
             }
+            let d = self.with_graph(d, name.as_deref(), &mut out);
             let (op, first) = (d.op, d.args.first().cloned());
             let id = self.add(name.clone(), d);
             // The same zero, found in another part of the axis
@@ -1746,6 +1781,7 @@ fn same_kind(v: Value, k: Kind) -> Value {
         Value::Curve { .. } => k == Kind::Curve,
         Value::Function(_) => k == Kind::Function,
         Value::Formula(_) => k == Kind::Formula,
+        Value::Study(_) => k == Kind::Study,
         Value::Sphere { .. } => k == Kind::Sphere,
         Value::Solid(_) => k == Kind::Solid,
         Value::Text { .. } => k == Kind::Text,

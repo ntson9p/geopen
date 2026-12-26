@@ -122,6 +122,7 @@ pub fn value(v: &Value, d: usize) -> String {
         Value::Curve { .. } => String::new(),
         Value::Function(f) => f.text.clone(),
         Value::Formula(f) => f.text.clone(),
+        Value::Study(s) => s.line(d),
         Value::Sphere { c, r } => format!(
             "{} + {} + {} = {}",
             square("x", c.x, d), square("y", c.y, d), square("z", c.z, d), number(r * r, d)
@@ -431,7 +432,7 @@ fn small(v: f64, d: usize) -> usize {
     if v != 0.0 && v.abs() * 10f64.powi(d as i32) < 1.0 { (1.0 - v.abs().log10().floor()).min(300.0) as usize } else { d }
 }
 /// 2.06·10⁻⁹ rather than 0.0000000021
-fn about(v: f64, d: usize) -> String {
+pub(crate) fn about(v: f64, d: usize) -> String {
     if v == 0.0 || v.abs() >= 1e-6 {
         return number(v, small(v, d));
     }

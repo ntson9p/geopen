@@ -457,7 +457,7 @@ impl DrawList {
     }
 }
 
-fn escape(out: &mut String, s: &str) {
+pub(crate) fn escape(out: &mut String, s: &str) {
     for c in s.chars() {
         match c {
             '<' => out.push_str("&lt;"),
@@ -575,7 +575,7 @@ fn latex(t: &str) -> String {
 }
 
 /// The digit or sign that stands in an exponent
-fn raised(c: char) -> Option<char> {
+pub(crate) fn raised(c: char) -> Option<char> {
     "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺".chars().position(|d| d == c).and_then(|i| "0123456789-+".chars().nth(i))
 }
 
@@ -632,7 +632,7 @@ fn latex_math(t: &str) -> String {
 }
 
 /// The inside of a formula
-fn latex_signs(p: &str) -> String {
+pub(crate) fn latex_signs(p: &str) -> String {
     let mut s = String::new();
     let mut up = false; // TeX refuses a second exponent
     let chars: Vec<char> = p.chars().collect();

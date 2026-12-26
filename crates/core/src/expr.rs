@@ -52,7 +52,7 @@ pub fn callable(name: &str) -> bool {
     func_name(name).is_some() || crate::ops::is_cmd(name)
 }
 
-fn func_name(n: &str) -> Option<&'static str> {
+pub(crate) fn func_name(n: &str) -> Option<&'static str> {
     let n = SAME.iter().find(|a| a.0 == n).map_or(n, |a| a.1);
     FUNCS.iter().find(|f| f.0 == n).map(|f| f.0)
 }
@@ -693,6 +693,7 @@ impl Expr {
                 }
                 if *k == Kind::Formula { a.value(*k, s) } else { a.e.calc(s, at) }
             }
+            Expr::Cmd(Op::Study, _, v) => crate::table::study(v, s).ok(),
             Expr::Cmd(op, _, v) => {
                 let a: Vec<Value> = v.iter().map(|e| e.calc(s, at).unwrap_or(Value::Undef)).collect();
                 Some(match eval(*op, &a, [0.0; 3]) {

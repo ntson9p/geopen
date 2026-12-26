@@ -5,13 +5,14 @@
 //! Between two places of the table, the derivative exists and keeps its sign, so the function is monotonic there. At the end,
 //! the table must fit together: where an arrow rises, its end must be higher than its start.
 
-use super::command::{Fail, both, recall};
+use super::command::{Answer, Fail, both, recall};
 use super::form::*;
 use super::limit::{End, is_same};
 use super::read::*;
 use super::simplify::{all, bin, neat};
 use super::solve::{Why, is_zero_at, truth, unknown};
 use super::zeros::{Set, continuous, depends, has, is_rough, order, put, ratio, repeats, sorted};
+use super::write::{decimals, has_decimals};
 use super::{alone, deep, within};
 use super::check::{Nobody, change, letters, with};
 use super::int::Rat;
@@ -89,7 +90,7 @@ pub enum Slope {
     Far,
 }
 /// A column of the table
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Mark {
     pub x: Num,
     pub slope: Slope,
@@ -108,7 +109,7 @@ pub enum Span {
     /// There are no values.
     Nothing,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Line {
     /// x = a
     Vertical(Num),
@@ -118,7 +119,7 @@ pub enum Line {
     Unknown(i32),
 }
 /// The largest or the smallest value of a function
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Most {
     /// There is none.
     Nothing,
@@ -126,13 +127,13 @@ pub enum Most {
     At(Num, Vec<usize>),
     Unknown,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Symmetry {
     /// The line x = a
     Axis(Num),
     Center(Num, Num),
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Study {
     /// The derivative
     pub slope: Expr,
@@ -151,6 +152,10 @@ pub struct Study {
     pub ring: bool,
     /// Is it only about the range that was asked for?
     pub ranged: bool,
+    /// Where the function is 0, if that is known
+    pub zeros: Option<Answer>,
+    /// Its value at 0, if it has one there
+    pub start: Option<Num>,
 }
 
 /// More columns than this are no table that anybody could read.
@@ -174,7 +179,14 @@ pub fn study(f: &Expr, x: &Expr, range: Option<(Expr, Expr)>) -> Result<Study, F
     if !slope.sure {
         return Err(Fail::Hard);
     }
-    within(4, || Work::new(f, slope.e, range)?.study())
+    let mut s = within(4, || Work::new(f.clone(), slope.e, range.clone())?.study())?;
+    let mut zeros = vec![bin('≡', f.clone(), Expr::Num(0.0))];
+    zeros.extend(range.map(|(a, b)| Expr::Tuple(vec![a, b])));
+    s.zeros = recall(Op::Solve, zeros).ok();
+    if has_decimals(&f) {
+        s.decimals();
+    }
+    Ok(s)
 }
 
 struct Work {
@@ -256,6 +268,7 @@ impl Work {
             }
             Err(e) => return Err(e),
         };
+        let there_at_0 = s.there.has(&Frac::int(0)).unwrap_or(false);
         // The domain in words, before anything is cut off
         let k = Expr::Letter("k".into());
         let domain = s.there.write(&Expr::Var(0), Some(&k)).ok_or(Fail::Hard)?;
@@ -352,7 +365,12 @@ impl Work {
         self.check(&marks, &spans)?;
         let lines = self.lines(&marks, &spans)?;
         let symmetry = if ranged { None } else { self.symmetry(&whole, &marks) };
-        Ok(Study { slope: self.slope, domain, k, marks, spans, lines, symmetry, period: self.period, ring, ranged })
+        let zero = Frac::int(0);
+        let start = match (there_at_0, Self::point(&zero)) {
+            (true, Some(p)) => self.value(&zero, &Num { e: Expr::Num(0.0), i: p.i, rough: false }, p).ok(),
+            _ => None,
+        };
+        Ok(Study { slope: self.slope, domain, k, marks, spans, lines, symmetry, period: self.period, ring, ranged, zeros: None, start })
     }
 
     /// The shortest step after which the function is the same again
@@ -553,6 +571,10 @@ impl Work {
                 (_, true) => b - 1.0 / t + 1.0,
                 _ => (t - 0.5) * 8.0,
             };
+            // So close to a place that is something special, a number of the machine stands for that place.
+            if b - a <= 1e-10 * (1.0 + a.abs() + b.abs()) {
+                continue;
+            }
             for x in [0.03, 0.17, 0.5, 0.71, 0.96].map(place) {
                 let p = Point::at(x);
                 let ((y, no), (d, unsure)) = (with_doubt(|| self.fun.on(p, 0)), with_doubt(|| self.fun.on(p, 1)));
@@ -659,6 +681,30 @@ impl Work {
 }
 
 impl Study {
+    /// 0.42 instead of 21/50, for somebody who writes decimals
+    fn decimals(&mut self) {
+        let one = |n: &mut Num| n.e = decimals(&n.e);
+        for m in &mut self.marks {
+            one(&mut m.x);
+            m.sides.iter_mut().flatten().chain(&mut m.y).for_each(one);
+        }
+        for l in &mut self.lines {
+            match l {
+                Line::Vertical(x) => one(x),
+                Line::Other { m, b, .. } => [m, b].into_iter().for_each(one),
+                Line::Unknown(_) => {}
+            }
+        }
+        match &mut self.symmetry {
+            Some(Symmetry::Axis(a)) => one(a),
+            Some(Symmetry::Center(a, b)) => [a, b].into_iter().for_each(one),
+            None => {}
+        }
+        self.start.iter_mut().for_each(one);
+        for e in self.domain.iter_mut().chain(&mut self.period).chain([&mut self.slope]) {
+            *e = decimals(e);
+        }
+    }
     /// Is the graph highest (1) or lowest (−1) at a column, compared with everything beside it?
     pub fn extremum(&self, i: usize) -> Option<i32> {
         let m = &self.marks[i];
@@ -795,6 +841,64 @@ mod tests {
             panic!("{a}\ninstead of\n{b}");
         }
     }
+    /// Other parts of the program must agree: the solutions of f(x) = 0 are where the arrows cross 0, and the engine for graphs
+    /// finds the same asymptotes.
+    fn strange(f: &Expr, s: &Study) -> Option<String> {
+        if let (Some(a), None) = (&s.zeros, &s.period) {
+            fn count(e: &Expr) -> Option<usize> {
+                match e {
+                    Expr::Bin('∨', a, b) => Some(count(a)? + count(b)?),
+                    Expr::Bin('≡' | '≈', _, b) => b.eval(&Nobody).number().map(|_| 1),
+                    Expr::Bool(false) => Some(0),
+                    _ => None,
+                }
+            }
+            let sign = |n: &Num| n.infinite().unwrap_or_else(|| n.i.sign());
+            // Zeros in the table, unless a height is too close to 0
+            let mut n = 0;
+            let mut sure = true;
+            for (i, m) in s.marks.iter().enumerate() {
+                if let Some(y) = &m.y {
+                    n += usize::from(y.e == Expr::Num(0.0));
+                    sure &= y.e == Expr::Num(0.0) || sign(y) != 0;
+                }
+                if let (Some(l), Some(r)) = (&m.sides[1], s.marks.get(i + 1).and_then(|m| m.sides[0].as_ref())) {
+                    if s.spans[i] == Span::Constant {
+                        sure &= sign(l) != 0;
+                    }
+                    n += usize::from(sign(l) * sign(r) < 0);
+                    sure &= [l, r].iter().all(|n| n.e == Expr::Num(0.0) || sign(n) != 0);
+                }
+            }
+            if let (Some(k), true) = (count(&a.e), sure) && k != n {
+                return Some(format!("{n} zeros in the table, but {}", text(&a.e)));
+            }
+        }
+        let fun = Fun::new(f, &Nobody);
+        let r = calculus::asymptotes(&fun.tape, None).filter(|r| r.all)?;
+        let near = |a: &I, b: &I| !I::new(a.lo - 1e-6 * (1.0 + a.lo.abs()), a.hi + 1e-6 * (1.0 + a.hi.abs())).and(*b).is_empty();
+        let others: Vec<_> = s.lines.iter().filter_map(|l| if let Line::Other { m, b, .. } = l { Some((m, b)) } else { None }).collect();
+        let unknown = s.lines.iter().any(|l| matches!(l, Line::Unknown(_)));
+        // 0/(x − 5) is a line itself.
+        let is_line = [s.spans.first(), s.spans.last()].contains(&Some(&Span::Constant));
+        for (m, b, _) in &r.others {
+            if !unknown && !is_line && !others.iter().any(|o| near(&o.0.i, m) && near(&o.1.i, b)) {
+                return Some(format!("the graph has the asymptote {} x + {}", m.mid(), b.mid()));
+            }
+        }
+        for o in &others {
+            if !r.others.iter().any(|l| near(&o.0.i, &l.0) && near(&o.1.i, &l.1)) {
+                return Some(format!("the graph has no asymptote {} x + {}", num(o.0), num(o.1)));
+            }
+        }
+        if s.period.is_none() {
+            let v = s.lines.iter().filter(|l| matches!(l, Line::Vertical(_))).count();
+            if v != r.vertical.len() {
+                return Some(format!("{} vertical asymptotes in the graph", r.vertical.len()));
+            }
+        }
+        None
+    }
     /// Nothing contradicts itself, whatever the formula is.
     #[test]
     fn random_studies() {
@@ -808,7 +912,12 @@ mod tests {
             }
             all += 1;
             match study(&f, &Expr::Var(0), None) {
-                Ok(_) => good += 1,
+                Ok(s) => {
+                    good += 1;
+                    if let Some(why) = strange(&f, &s) {
+                        bad.push(format!("{i}: {}: {why}\n    {}", text(&f), line(&s)));
+                    }
+                }
                 Err(Fail::Mistake) => bad.push(format!("{i}: {}", text(&f))),
                 Err(_) => {}
             }

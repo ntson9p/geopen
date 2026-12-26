@@ -18,7 +18,7 @@ use crate::rational::Q;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spot {
     pub p: Point,
-    /// Proven, or only what the numbers suggest?
+    /// Proven, or only what the numbers suggest? Then there can also be several here, or none.
     pub sure: bool,
 }
 
@@ -586,7 +586,7 @@ struct Hunt<'a> {
     start: u64,
     rest: Vec<I>,
     /// Places where a quotient can be 0/0
-    holes: Vec<I>,
+    holes: Vec<Point>,
     out: Spots,
 }
 
@@ -690,8 +690,8 @@ impl<'a> Hunt<'a> {
 
     /// The `d`-th derivative with a 0/0 nearby taken out: x/tan x right beside 0
     fn beside(&mut self, x: I) -> I {
-        let k = self.holes.partition_point(|p| p.hi < x.lo);
-        let near = [k.checked_sub(1), Some(k)].into_iter().flatten().filter_map(|k| self.holes.get(k)).copied();
+        let k = self.holes.partition_point(|p| p.i.hi < x.lo);
+        let near = [k.checked_sub(1), Some(k)].into_iter().flatten().filter_map(|k| self.holes.get(k)).map(|p| p.i);
         match near.min_by(|p, q| (p.mid() - x.mid()).abs().total_cmp(&(q.mid() - x.mid()).abs())) {
             Some(p) if (p.mid() - x.mid()).abs() < 64.0 * x.width() => {
                 let j = self.t.near(x, p, self.d + 6);
@@ -714,7 +714,7 @@ impl<'a> Hunt<'a> {
         let f = tears(self.t, self.a, self.b, (self.b - self.a) / 4096.0);
         self.out.crowd = !f.crowds.is_empty();
         self.out.all &= !self.out.crowd && !f.list.iter().any(|s| s.doubt);
-        self.holes = f.list.iter().map(|s| s.p.i).collect();
+        self.holes = f.list.iter().map(|s| s.p).collect();
         let g = Tape::new(vec![Op::X, Op::Call(std::sync::Arc::new(self.t.clone()), self.d as u8)]);
         let t = self.t;
         let g = if self.d == 0 { t } else { &g };
@@ -1035,11 +1035,14 @@ impl<'a> Hunt<'a> {
                 // Beside 0 the numbers of the machine are much closer together than here.
                 p.i = self.newton(x, d);
             }
+            // Only one of them is in the list, so it is sure only if there are no others.
+            let same = same && self.alone(p, x, signs);
             self.out.list.push(Spot { p, sure: same && (close(x, self.size()) || p.i != x && self.turns(p) == Some(true)) });
         } else if d == 0 {
             let q = self.exact(i);
             if q.q.known() {
-                self.out.list.push(Spot { p: q, sure: true });
+                let sure = self.alone(q, x, signs);
+                self.out.list.push(Spot { p: q, sure });
             } else {
                 // Not more than rounding errors away from 0?
                 let (v, noise) = (self.t.jet(i, 1).c[0].mag(), self.t.jet(I::at(i.mid()), 1).c[0].width());
@@ -1057,18 +1060,70 @@ impl<'a> Hunt<'a> {
             {
                 self.out.list.push(Spot { p, sure: sure && same && close(p.i, self.size()) && self.t.jet(p.i, 1).cont });
             }
-            let g = self.derivative();
-            self.out.all &= [-1, 1].iter().all(|&dir| Some(look(&g, Place::Beside(p, dir))).is_some_and(|s| s.sign != 0 || s.flat));
+            self.out.all &= self.alone(p, x, signs);
         } else {
             // The same sign on both sides. In between, it could change twice, like for x − 1.0001 sin x.
             let p = self.exact(i);
-            let g = self.derivative();
-            self.out.all &= [-1, 1].iter().all(|&dir| {
-                let s = look(&g, Place::Beside(p, dir));
-                let far = if dir < 0 { p.i.hi - x.lo } else { x.hi - p.i.lo };
-                s.sure && s.sign == signs.0 && s.reach >= far
-            });
+            self.out.all &= self.alone(p, x, signs);
         }
+    }
+    /// Keeps the `d`-th derivative its signs from a place up to both ends of an interval? If not, there can be more places in it:
+    /// 10⁹ (x + 2) − ∛(x + 2) is 0 at −2, and also so close to it that the numbers of the machine do not show it.
+    fn alone(&mut self, p: Point, x: I, signs: (i32, i32)) -> bool {
+        let (d, g) = (self.d, self.derivative());
+        let side = |p: Point, dir: i32| {
+            let s = look(&g, Place::Beside(p, dir));
+            // As far as it looked, there are other signs. But closer to the place?
+            let open = |s: &Side| s.sure && s.sign == 0 && !s.flat && matches!(s.lim, Lim::At(_));
+            let closer = [1e-3, 1e-6, 1e-10, 1e-14, 1e-18, 1e-24, 1e-40].iter().map(|k| look_in(&g, Place::Beside(p, dir), *k, f64::INFINITY));
+            if open(&s) { { closer }.find(|s| !open(s)).unwrap_or(s) } else { s }
+        };
+        // Rounding makes many places beside a jump special. From there, it is known what they are.
+        let near = 1e-14 * (1.0 + x.mag());
+        for h in &self.holes {
+            let (dir, gap, far) = if h.i.hi < x.lo { (1, x.lo - h.i.hi, x.hi - h.i.lo) } else { (-1, h.i.lo - x.hi, h.i.hi - x.lo) };
+            if gap > 0.0 && gap <= near {
+                let s = side(*h, dir);
+                if s.sure && (s.sign != 0 || s.flat) && s.reach >= far {
+                    return true;
+                }
+            }
+        }
+        // Rising or falling around the place: right beside it, rounding hides the sign.
+        let i = p.i.widened(8.0 * p.i.width() + 16.0 * f64::EPSILON * p.i.mag()).and(x);
+        let (j, _, dg) = self.both(i, d);
+        let turns = j.def && j.cont && usize::from(j.smooth) > d && dg.is_finite() && !dg.has(0.0);
+        let mut left = 400;
+        [(-1, signs.0, p.i.hi, i.lo, x.lo), (1, signs.1, p.i.lo, i.hi, x.hi)].into_iter().all(|(dir, sign, from, near, to)| {
+            let s = side(p, dir);
+            let known = s.sure && if sign == 0 { s.sign != 0 || s.flat } else { s.sign == sign };
+            // Up to here, it is known.
+            let reach = if known { s.reach * (1.0 - 1e-9) } else { -1.0 };
+            if reach >= (to - from).abs() {
+                return true;
+            }
+            let mut a = match (from + f64::from(dir) * reach, turns) {
+                (a, true) if reach < 0.0 || (a - from).abs() < (near - from).abs() => near,
+                (a, _) if reach > 0.0 && a != from => a,
+                _ => return false,
+            };
+            // And then piece by piece: larger and larger ones, as far as that goes
+            let mut w = (a - from).abs().max(f64::EPSILON * a.abs());
+            while (to - a) * f64::from(dir) > 0.0 {
+                left -= 1;
+                let b = if dir < 0 { (a - w).max(to) } else { (a + w).min(to) };
+                if left < 0 || b == a {
+                    return false;
+                }
+                let g = self.both(I::new(a.min(b), a.max(b)), d).1;
+                if g.is_empty() || g.has(0.0) {
+                    w *= 0.125;
+                } else {
+                    (a, w) = (b, w * 16.0);
+                }
+            }
+            true
+        })
     }
     /// The `d`-th derivative as a formula
     fn derivative(&self) -> Tape {
@@ -1787,6 +1842,17 @@ mod tests {
         format!("{f}: {x:?}, not {want:?} {r:?}\n")
     }
 
+    /// Three places so close together that the numbers of the machine show only one: it does not count as proven.
+    #[test]
+    fn places_that_hide_others() {
+        for (f, d, sure) in [
+            ("10^10 (x + 2/5) - cbrt(x + 2/5)", 0, false), ("x - sin(x)", 0, true), ("(x - pi) - sin(x - pi)", 0, false),
+            ("cbrt(x + 2/5)", 0, true), ("10^10 x - cbrt(x)", 0, true), ("max(-1, 2cos(x)) + x", 0, true),
+        ] {
+            let r = spots(&tape(f), d, -3.7, 3.9);
+            assert_eq!((r.all && r.list.iter().all(|s| s.sure), r.list.is_empty()), (sure, false), "{f}: {r:?}");
+        }
+    }
     #[test]
     fn zeros() {
         let mut wrong = String::new();
