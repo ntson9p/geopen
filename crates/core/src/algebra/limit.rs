@@ -1001,9 +1001,32 @@ fn within_cases(f: &Expr, x: &Expr, to: &To, depth: usize) -> Option<End> {
     });
     let (end, assumed) = run(f).or_else(|| {
         // In its normal form, parts that are the same have gone: (eˣ + 1)² − e²ˣ
-        let g = alone(|| Some(super::write::Writer(&[]).frac(&Reader::default().read(f)?)))?;
-        // It can have less values: x^a is e^(a ln x) there.
-        if g == *f { None } else { run(&g).filter(|r| r.0 != End::Nothing) }
+        let (g, above) = alone(|| {
+            let mut r = Reader::default();
+            let v = r.read(f)?;
+            let above = r.conds.iter().filter_map(|c| match c {
+                Cond::NonZero(_) => None,
+                Cond::NonNeg(s) => Some((write(s), 0)),
+                Cond::Pos(s) => Some((write(s), 1)),
+                Cond::Power(b, _) => Some((super::write::Writer(&[]).frac(b), 1)),
+            }).collect::<Vec<_>>();
+            Some((super::write::Writer(&[]).frac(&v), above))
+        })?;
+        // It can have more values: 0 · √(sin(x)) has none again and again.
+        let fits = || alone(|| from_side(x, to, |w| {
+            for (e, least) in &above {
+                if !w.has_x(e) {
+                    continue;
+                }
+                let v = w.walk(e)?;
+                if w.needs(&v)? < *least {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        })).is_ok_and(|r| r.0);
+        // Or less: x^a is e^(a ln x) there.
+        if g == *f || !fits() { None } else { run(&g).filter(|r| r.0 != End::Nothing) }
     })?;
     let mut list = vec![];
     for s in &assumed {
@@ -1159,6 +1182,38 @@ fn agrees(f: &Expr, to: &To, end: &End) -> Option<bool> {
         _ => nearer(f, to, end, v),
     }
 }
+/// Do the values at many places go to a limit that nobody has proven? For √(⌈cos(x)⌉/2), some places in a row say it is √½.
+pub fn likely(f: &Expr, to: &To, lim: Lim) -> bool {
+    let (f, mut c) = (Fun::new(f, &Nobody), Chance(0x2545_f491_4f6c_dd1d));
+    let mut at = |k: f64| {
+        let d = 10f64.powf(k + c.next(1 << 20) as f64 / f64::from(1 << 20));
+        let x = match place(to)? {
+            Place::Beside(p, dir) => p.i.mid() + f64::from(dir) / d,
+            _ => if *to == To::Far(-1) { -d } else { d },
+        };
+        f.on(Point::at(x), 0).map(|v| v.0)
+    };
+    // How far away it surely is, or how large: the best and the worst of 24 places
+    let mut row = |k: f64| {
+        let mut r = (f64::INFINITY, 0.0f64);
+        for _ in 0..24 {
+            let v = at(k)?;
+            let v = match lim {
+                Lim::At(l) => v.sub(l),
+                Lim::Pole(s) if v.sign() == s => v,
+                _ => return None,
+            };
+            r = (r.0.min(v.mag()), r.1.max(v.mig()));
+        }
+        Some(r)
+    };
+    let (Some(a), Some(b), Some(c)) = (row(2.0), row(5.0), row(8.0)) else { return false };
+    match lim {
+        // 1/ln(x) is among the slowest: 1/6, 1/13, 1/20.
+        Lim::At(l) => c.1 <= 1e-9 * (1.0 + l.mag()) || c.1 <= 0.2 * (1.0 + l.mag()) && c.1 < 0.75 * b.1 && b.1 < 0.6 * a.1,
+        _ => c.0 > b.1 && b.0 > a.1,
+    }
+}
 /// Do the values come closer and closer to the limit? This is no proof, but algebra has one, and only a mistake is looked for.
 fn nearer(f: &Expr, to: &To, end: &End, limit: Option<I>) -> Option<bool> {
     let f = Fun::new(f, &Nobody);
@@ -1230,7 +1285,8 @@ mod tests {
             ("x^sqrt(2)/x", "oo", "∞"), ("x^sqrt(2)/x^2", "oo", "0"), ("(x^sqrt(2)+x)/x^sqrt(2)", "oo", "1"), ("(x^sqrt(2)+x)/x^sqrt(3)", "oo", "0"),
             ("x^sqrt(2) x^(1-sqrt(2))/(x+1)", "oo", "1"), ("(x^2+x/2)/2^ln(x)", "oo", "∞"), ("e^(2log(x))/x", "0+", "∞"), ("e^(2log(x))", "0+", "0"),
             ("(x+x^sqrt(2))^sqrt(2)/x^2", "oo", "1"), ("sin(x^sqrt(2))/x^sqrt(2)", "0+", "hard"), ("x^pi ln(x)", "0+", "0"), ("x^pi e^(-x)", "oo", "0"), ("(x^pi-x^3)/x^e", "oo", "∞"),
-            ("(x^x+x)/4^x", "oo", "∞"), ("a^2 x", "oo", "hard"), ("(x-2/3)(-a^2)^x", "oo", "?"), ("x/(a^2+x^2)", "0", "hard"), ("a^2/(a^2+x^2)", "0", "hard"), ("5x/x^a", "-1-", "hard"), ("x^log(6/a)", "-oo", "hard"), ("sin(a x)/sin(b x)", "0", "a/b"), ("(a x^2+x)/(b x^2+x)", "0", "1"), ("(a x^2+x)/(b x+x^2)", "0", "1/b"), ("(a x^2+b x)/(b x+x^2)", "0", "hard"), ("a x", "oo", "hard"),
+            ("(x^x+x)/4^x", "oo", "∞"), ("0 sqrt(sin(x))", "oo", "hard"), ("sqrt(sin(x))^2/x", "oo", "hard"), ("0 sqrt(sin(x))", "0+", "0"), ("0 ln(x)", "0+", "0"),
+            ("(sqrt(x)+1)^2-2sqrt(x)-x", "oo", "1"), ("a^2 x", "oo", "hard"), ("(x-2/3)(-a^2)^x", "oo", "?"), ("x/(a^2+x^2)", "0", "hard"), ("a^2/(a^2+x^2)", "0", "hard"), ("5x/x^a", "-1-", "hard"), ("x^log(6/a)", "-oo", "hard"), ("sin(a x)/sin(b x)", "0", "a/b"), ("(a x^2+x)/(b x^2+x)", "0", "1"), ("(a x^2+x)/(b x+x^2)", "0", "1/b"), ("(a x^2+b x)/(b x+x^2)", "0", "hard"), ("a x", "oo", "hard"),
             ("(a x+1)/(b x+2)", "oo", "a/b"), ("(1+a/x)^x", "oo", "e^a"), ("(a^x-1)/x", "0", "ln(a)"), ("sqrt(x^2+a x)-x", "oo", "a/2"),
         ] {
             let r = show(f, a);

@@ -550,7 +550,11 @@ fn limit(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
     if letters(&f).iter().any(|l| *l != x) || letters(a).iter().any(|l| *l != x) {
         return Err(Fail::Hard);
     }
-    let s = seen(&with(&f, &x, &Expr::Var(0)), &to).ok_or(Fail::Hard)?;
+    let g = with(&f, &x, &Expr::Var(0));
+    let s = seen(&g, &to).ok_or(Fail::Hard)?;
+    if !s.sure && !super::limit::likely(&g, &to, s.lim) {
+        return Err(Fail::Hard);
+    }
     match s.lim {
         Lim::Undefined if s.sure => Err(Fail::Undefined),
         Lim::Pole(dir) => is(far(dir), s.sure),

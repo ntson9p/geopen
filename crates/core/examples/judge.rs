@@ -1,6 +1,6 @@
 //! Prints what the engine makes of formulas, for the independent checks in `judge/`.
 //!
-//! `cargo run --release --example judge -- graphs < cases`, or `calculus`, `commands` or `algebra` instead of `graphs`:
+//! `cargo run --release --example judge -- graphs < cases`, or `calculus`, `commands`, `algebra` or `limits` instead of `graphs`:
 //! one case per line, `formula ; x0 x1 y0 y1`
 //!
 //! `speed` judges by itself: no command and no drawing may be more work than [`MOST`]. Work is counted and not measured, so
@@ -55,6 +55,7 @@ const ALGEBRA: &[&str] = &[
     "Simplify(f)", "Expand(f)", "Factor(f)", "Derivative(f)", "Derivative(f, 2)", "Integral(f)", "Solve(f(x) = 0)", "Solve(f(x) = 1, -5, 5)", "Solve(f(x) > 1)",
     "Solve(f(x) <= 1/2, 0, 3)", "Solve(f(x) = x)",
 ];
+const LIMITS: &[&str] = &["Limit(f, 0)", "Limit(f, 1)", "Limit(f, -1/2)", "Limit(f, pi)", "Limit(f, ∞)", "Limit(f, -∞)"];
 /// An answer as a list for JSON: ["∨", a, b], ["≡", "x", "sqrt(2)"], ["if", condition, a, …], or a formula as text
 fn tree(e: &Expr, d: &Doc) -> String {
     match e {
@@ -62,13 +63,21 @@ fn tree(e: &Expr, d: &Doc) -> String {
         Expr::Bin(o @ ('≡' | '≈' | '≠' | '<' | '>' | '≤' | '≥'), a, b) => format!("[\"{o}\",{:?},{:?}]", a.show(d), b.show(d)),
         Expr::Bool(b) => b.to_string(),
         Expr::Cmd(Op::If, _, v) => format!("[\"if\",{}]", v.iter().map(|e| tree(e, d)).collect::<Vec<_>>().join(",")),
+        e if let Some(s) = e.infinite() => format!("\"{}\"", if s > 0 { "oo" } else { "-oo" }),
         e => format!("{:?}", e.show(d)),
     }
+}
+/// Limits from both sides at places where school formulas have gaps, and far out
+fn limits(d: &Doc) -> Vec<String> {
+    let places = ["0", "1", "-1", "2", "-2", "3", "1/2", "-1/3", "0.1", "pi", "pi/2", "sqrt(2)", "ln(2)"];
+    let all = places.iter().flat_map(|p| ["LimitBelow", "LimitAbove"].map(|c| format!("{c}(f, {p})")));
+    all.chain(["-∞", "∞"].map(|p| format!("Limit(f, {p})"))).map(|c| algebra(d, &c)).collect()
 }
 fn algebra(d: &Doc, src: &str) -> String {
     let start = std::time::Instant::now();
     let r = match parse(src, d) {
         Ok((_, Stmt::Expr(Expr::Cmd(op, _, v)) | Stmt::Function(_, Expr::Cmd(op, _, v)))) => match answer(op, &v, d) {
+            Ok(a) if op.is_limit() => format!("{},{}", tree(&a.e, d), a.sure),
             Ok(a) => format!("{},{}", tree(&a.e, d), a.k.map_or("null".into(), |k| format!("{:?}", k.show(d)))),
             Err(e) => format!("[\"no\",\"{e:?}\"],null"),
         },
@@ -102,7 +111,7 @@ const MOST: u64 = 300_000_000;
 /// The most work for a command with this function, or for the drawing with it, and which command that is
 fn speed(f: &str, n: &[f64]) -> (u64, String) {
     let mut worst = (0, String::new());
-    let all = ALGEBRA.iter().chain(EXACT).map(|c| (*c).into()).chain(commands()).chain(["Area(f, -2, 3)", "Solve(f(x) > 0)", "Intersect(f, x)"].map(String::from));
+    let all = ALGEBRA.iter().chain(EXACT).chain(LIMITS).map(|c| (*c).into()).chain(commands()).chain(["Area(f, -2, 3)", "Solve(f(x) > 0)", "Intersect(f, x)"].map(String::from));
     for c in [String::new()].into_iter().chain(all) {
         let mut e = Engine::new();
         e.resize(0, 800.0, 600.0);
@@ -209,6 +218,7 @@ fn main() {
                 let exact: Vec<_> = EXACT.iter().map(|c| exact(&mut d, c)).collect();
                 out.push(format!("{{\"f\":{:?},\"all\":[{}],\"exact\":[{}]}}", f.trim(), all.join(","), exact.join(",")));
             }
+            "limits" => out.push(format!("{{\"f\":{:?},\"all\":[{}]}}", f.trim(), limits(&d).join(","))),
             _ => panic!("{mode}?"),
         }
     }

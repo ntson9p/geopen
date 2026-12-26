@@ -15,7 +15,7 @@ cargo build -q --release -p geopen-core --example judge
 bin="${CARGO_TARGET_DIR:-target}/release/examples/judge"
 bad=0
 for set in ${SETS:-chosen random tiny}; do
-  for kind in ${KINDS:-graphs calculus commands algebra speed}; do
+  for kind in ${KINDS:-graphs calculus commands algebra limits speed}; do
     case "$set $kind" in "tiny graphs" | "tiny commands" | "tiny speed") continue ;; esac
     echo "== $set formulas$([ "$set" = chosen ] || echo ", seed $seed"): $kind"
     if [ "$kind" = speed ]; then

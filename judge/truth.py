@@ -7,6 +7,8 @@ ctx.prec = 256
 NAN = arb("nan")
 UNKNOWN = object()
 class Unsure(Exception): pass
+# Is a number that is too large for Arb, like exp(exp(1000)), something unknown and not something without a value?
+WIDE = False
 # For a place like pi/2, which no number is: do numbers count as equal that differ by less than 10^-50?
 ALIKE = False
 
@@ -72,6 +74,7 @@ HUGE = False
 def over(a, b):
     global HUGE
     HUGE |= bool(abs(b) > 1e12)
+    if WIDE and b.contains(0) and not b == 0: raise Unsure
     return a / b
 def tangent(v):
     global HUGE
@@ -151,7 +154,7 @@ def ev(src):
         try: y = eval(code, ENV, {"x": x})
         except (ZeroDivisionError, ValueError, OverflowError): return None
         except Unsure: return UNKNOWN
-        if not y.is_finite(): return None
+        if not y.is_finite(): return UNKNOWN if WIDE and not y.mid().is_nan() else None
         return y if y.rad() < 1e-9 * (1 + abs(float(y))) else UNKNOWN
     return f
 
