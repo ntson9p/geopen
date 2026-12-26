@@ -2,13 +2,18 @@
 //!
 //! `cargo run --release --example judge -- graphs < cases`, or `calculus`, `commands` or `algebra` instead of `graphs`:
 //! one case per line, `formula ; x0 x1 y0 y1`
+//!
+//! `speed` judges by itself: no command and no drawing may be more work than [`MOST`]. Work is counted and not measured, so
+//! it is the same on every machine.
 
 use std::io::Read;
 
 use geopen_core::algebra::command::answer;
 use geopen_core::calculus;
 use geopen_core::doc::Doc;
+use geopen_core::engine::Engine;
 use geopen_core::expr::{Expr, Stmt, parse};
+use geopen_core::formula::work;
 use geopen_core::graph::Frame;
 use geopen_core::ops::Op;
 use geopen_core::value::Value;
@@ -92,12 +97,67 @@ fn exact(d: &mut Doc, src: &str) -> String {
     format!("[{src:?},[{}]]", list.join(","))
 }
 
+/// Two or three seconds on a slow phone
+const MOST: u64 = 300_000_000;
+/// The most work for a command with this function, or for the drawing with it, and which command that is
+fn speed(f: &str, n: &[f64]) -> (u64, String) {
+    let mut worst = (0, String::new());
+    let all = ALGEBRA.iter().chain(EXACT).map(|c| (*c).into()).chain(commands()).chain(["Area(f, -2, 3)", "Solve(f(x) > 0)", "Intersect(f, x)"].map(String::from));
+    for c in [String::new()].into_iter().chain(all) {
+        let mut e = Engine::new();
+        e.resize(0, 800.0, 600.0);
+        e.v2.scale = 800.0 / (n[1] - n[0]);
+        let mut time = |g: &dyn Fn(&mut Engine), what: String| {
+            let start = work();
+            g(&mut e);
+            worst = std::cmp::max((work() - start, what), std::mem::take(&mut worst));
+        };
+        time(&|e| drop(e.command(&format!("f(x) = {f}"))), "f".into());
+        time(&|e| { e.render(0); }, "drawing".into());
+        if !c.is_empty() {
+            time(&|e| drop(e.command(&c)), c.clone());
+            time(&|e| { e.render(0); e.objects(); }, format!("drawing with {c}"));
+        }
+    }
+    worst
+}
+
+fn fast(lines: &[&str]) -> bool {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let one = || {
+        let mut out = vec![];
+        while let Some(l) = lines.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            let (f, rest) = l.split_once(';').unwrap();
+            let n: Vec<f64> = rest.split_whitespace().map(|v| v.parse().unwrap()).collect();
+            out.push((speed(f.trim(), &n), f.trim()));
+        }
+        out
+    };
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let mut most: Vec<_> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..cores).map(|_| s.spawn(one)).collect();
+        all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    most.sort_by(|a, b| b.cmp(a));
+    let much = most.iter().filter(|m| m.0.0 > MOST).count();
+    for ((w, c), f) in &most[..much] {
+        println!("SLOW   {f} {c}: {} M", w / 1_000_000);
+    }
+    let list: Vec<_> = most.iter().take(3).map(|((w, c), f)| format!("{} M: {f} {c}", w / 1_000_000)).collect();
+    println!("{} functions, {much} with too much work; most {}", most.len(), list.join(", "));
+    much == 0
+}
+
 fn main() {
     let mut src = String::new();
     std::io::stdin().read_to_string(&mut src).unwrap();
     let mode = std::env::args().nth(1).unwrap_or("graphs".into());
+    let lines: Vec<&str> = src.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')).collect();
+    if mode == "speed" {
+        std::process::exit(i32::from(!fast(&lines)));
+    }
     let mut out = vec![];
-    for line in src.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')) {
+    for line in lines {
         let (f, rest) = line.split_once(';').unwrap();
         let mut d = Doc::new();
         let id = match d.define(&format!("f(x) = {}", f.trim())) {

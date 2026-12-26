@@ -641,7 +641,12 @@ impl Job<'_> {
         if !matches!(s.sides[k].lim, Lim::Pole(_)) {
             return None;
         }
+        let start = work();
         [4, 12, 24, 40].into_iter().find_map(|n| {
+            // For a long formula, the same question again and again can be more work than the graph.
+            if self.spent() > ENOUGH || work() - start > ENOUGH / 10 {
+                return None;
+            }
             self.out.evals += 4;
             let size = 0.5f64.powi(n) / self.v.sx;
             let near = look_in(self.t, Place::Beside(s.p, 2 * k as i32 - 1), size, f64::INFINITY);
@@ -837,11 +842,17 @@ impl Job<'_> {
             }
             self.budget -= 1;
         }
-        if self.try_piece(a, b) {
-            return;
-        }
         let px = (b - a) * self.v.sx;
         let m = a + (b - a) * 0.5;
+        // One look at a very long formula is much work, too.
+        let much = !self.cell && self.spent() > 2 * ENOUGH;
+        if much && px <= 1.0 {
+            self.cut();
+            return self.band(a, b);
+        }
+        if !(much && px <= 8.0) && self.try_piece(a, b) {
+            return;
+        }
         let last = m <= a || m >= b;
         if last || self.cell && px <= 1e-4 {
             let small = self.is_small(I::new(a, b));
@@ -897,9 +908,18 @@ impl Job<'_> {
         // Near 0/0, values are often nothing but noise from rounding.
         let known = |x: f64| self.t.range(I::at(x)).width() * self.v.sy <= 1.0;
         let xs = (0..n).map(|i| sample(a, b, i));
-        let mut v: Vec<f64> = xs.map(|x| (x, self.t.val(x))).filter(|&(x, v)| if whole { v.is_finite() } else { (y0..=y1).contains(&v) && known(x) }).map(|p| p.1).collect();
+        let mut v: Vec<(f64, f64)> = xs.map(|x| (self.t.val(x), x)).filter(|p| if whole { p.0.is_finite() } else { (y0..=y1).contains(&p.0) }).collect();
+        v.sort_by(|p, q| p.0.total_cmp(&q.0));
         self.out.evals += 1 + n / 4 + if whole { 0 } else { v.len() };
-        v.sort_by(f64::total_cmp);
+        if !whole && self.spent() > 2 * ENOUGH {
+            // Only the lowest and the highest: this is more work than everything else.
+            let first = v.iter().position(|p| known(p.1)).unwrap_or(v.len());
+            v.drain(..first);
+            v.truncate(v.iter().rposition(|p| known(p.1)).map_or(0, |i| i + 1));
+        } else if !whole {
+            v.retain(|p| known(p.1));
+        }
+        let v: Vec<f64> = v.into_iter().map(|p| p.0).collect();
         let c = |v: f64| v.clamp(y0, y1);
         if let (true, Some(&lo), Some(&hi)) = (whole, v.first(), v.last()) {
             let sure = (c(y.lo) - c(lo)).abs() * self.v.sy < 1.0 && (c(y.hi) - c(hi)).abs() * self.v.sy < 1.0;

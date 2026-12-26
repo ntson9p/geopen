@@ -813,7 +813,17 @@ fn from_tangent(f: &Frac, yk: K, t: &Frac, conds: &[Cond]) -> Option<Frac> {
         }
         Frac::power_of(k, e)
     })?;
-    back(&f, yk, &sine(t, false)?.div(&sine(t, true)?)?, conds)
+    let f = back(&f, yk, &sine(t, false)?.div(&sine(t, true)?)?, conds)?;
+    // ln(1 + tan²(t)) = −ln(cos²(t))
+    let terms = |z: &Frac| z.n.0.len() + z.d.0.len();
+    f.map(&mut |k, e| {
+        if let Kernel::Fn(Func::Ln, z) = &*kernel(k)
+            && let Some(z) = pythagoras(&z[0], Func::Sin).filter(|p| terms(p) < terms(&z[0]))
+        {
+            return ln(&z)?.pow(e.n.try_into().ok()?);
+        }
+        Frac::power_of(k, e)
+    })
 }
 /// 1/cos(x): ln|tan(x/2 + π/4)|
 fn secant(u: &Frac, v: K, conds: &[Cond], _: u32) -> Option<Frac> {

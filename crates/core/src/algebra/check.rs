@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use super::int::Rat;
 use crate::expr::{Expr, Func, Id, Scope};
+use crate::formula::work;
 use crate::function::{Fun, with_doubt};
 use crate::interval::I;
 use crate::limits::Point;
@@ -95,6 +96,9 @@ pub enum Verdict {
     Unknown,
 }
 
+/// How much work the comparison at irrational places may be
+const ENOUGH: u64 = 30_000_000;
+
 /// Has `b` the same values as the `d`-th derivative of `a` with respect to `x`, and the same gaps? `at` are places where
 /// something special happens.
 pub fn compare(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I]) -> Verdict {
@@ -105,8 +109,9 @@ pub fn primitive(a: &Expr, b: &Expr, x: &Expr) -> Verdict {
     look(a, 1, b, x, &[], true)
 }
 fn look(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool) -> Verdict {
-    match look_at(a, d, b, x, at, more, false) {
-        Verdict::Unknown => look_at(a, d, b, x, at, more, true),
+    let start = work();
+    match look_at(a, d, b, x, at, more, false, start) {
+        Verdict::Unknown => look_at(a, d, b, x, at, more, true, start),
         v => v,
     }
 }
@@ -123,7 +128,8 @@ fn cases(e: &Expr, x: &Expr) -> Vec<(Vec<Expr>, Vec<Expr>)> {
     }
     out
 }
-fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool) -> Verdict {
+#[allow(clippy::too_many_arguments)]
+fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool, start: u64) -> Verdict {
     let mut names = letters(a);
     for l in letters(b) {
         if !names.contains(&l) {
@@ -189,7 +195,6 @@ fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool
         let (f, g) = (Fun::new(&put(a), &Nobody), Fun::new(&put(b), &Nobody));
         let mut places: Vec<Point> = [0, 1, -1, 2, -2, 3, 10, -10].iter().map(|n| Point::frac(Q::int(*n))).collect();
         places.extend([(1, 2), (-1, 2), (1, 3), (7, 5), (-9, 4), (101, 100), (999, 1000), (1, 1000), (-1, 1000)].map(|(n, d)| Point::frac(Q::frac(n, d))));
-        places.extend([0.5, 1.0, -0.5, 1.5, 0.25].map(|t| Point::meant(t * std::f64::consts::PI)));
         places.extend((0..12).map(|_| Point::frac(c.fraction())));
         if wide {
             // √(x − 100) has values only far away, and √(0.001 − x²) only close to 0.
@@ -219,7 +224,12 @@ fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool
             });
         }
         let (mut n, mut dim) = (0, 0);
-        for p in places {
+        let multiples = [0.5, 1.0, -0.5, 1.5, 0.25].map(|t| Point::meant(t * std::f64::consts::PI));
+        for (p, more_places) in places.into_iter().map(|p| (p, false)).chain(multiples.map(|p| (p, true))) {
+            // Whether max(∛x, ∛x) changes from one to the other at π is a long question, and there are enough other places.
+            if more_places && work() - start > ENOUGH {
+                break;
+            }
             let ((u, du), (w, dw)) = (with_doubt(|| f.on(p, d)), with_doubt(|| g.on(p, 0)));
             match (u, w) {
                 (Some((u, true)), Some((w, true))) => {

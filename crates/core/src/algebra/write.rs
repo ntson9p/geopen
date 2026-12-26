@@ -684,9 +684,15 @@ impl Writer<'_> {
     }
     /// As a sum: what belongs to the same functions of `v` together, x²·ln(x)/2 − x²/4
     pub fn terms(&self, u: &Frac, v: K) -> Option<Expr> {
+        // (cos²(x) − 1)·ln(x)/(cos²(x) − 1): what is below as well does not split them.
+        let below: Vec<K> = u.d.kernels().into_iter().filter(|&k| k != v && super::zeros::has(k, v)).collect();
+        let all = [Some(self.terms_by(u, v, &[])), (!below.is_empty()).then(|| self.terms_by(u, v, &below))];
+        shortest(all.into_iter().flatten().flatten().collect())
+    }
+    fn terms_by(&self, u: &Frac, v: K, below: &[K]) -> Option<Expr> {
         let mut parts: Vec<(Mono, Sum)> = vec![];
         for (m, c) in &u.n.0 {
-            let key: Mono = m.iter().filter(|p| p.0 != v && super::zeros::has(p.0, v)).copied().collect();
+            let key: Mono = m.iter().filter(|p| p.0 != v && !below.contains(&p.0) && super::zeros::has(p.0, v)).copied().collect();
             let t = Sum(vec![(m.clone(), c.clone())]);
             match parts.iter_mut().find(|p| p.0 == key) {
                 Some(p) => p.1 = p.1.add(&t),

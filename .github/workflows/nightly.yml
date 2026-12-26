@@ -1,0 +1,154 @@
+# What takes too long for every push: thousands of new random formulas each night, long random use of the whole program, and
+# the browsers of real phone systems. Can be started by hand as well, with a seed to repeat a night.
+name: Nightly
+on:
+  schedule:
+    - cron: "23 18 * * *" # 1:23 in Vietnam
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: First seed (every night has its own, and says which)
+      count:
+        description: Random formulas of each kind
+        default: "500"
+  push:
+    branches: [function-study]
+    paths: [.github/workflows/nightly.yml, web/test/phone.mjs]
+permissions:
+  contents: read
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  SEED: ${{ inputs.seed || format('{0}000', github.run_number) }}
+  COUNT: ${{ inputs.count || (github.event_name == 'push' && '60' || '500') }}
+
+jobs:
+  # Everything about new formulas, compared with another library, and how much work each command is
+  judge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [any, steps, logs, school, algebra, far, bare]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: judge-${{ hashFiles('Cargo.lock') }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: 3.13
+      - run: pip install python-flint==0.9.0 numpy==2.5.5
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: SETS="random tiny" MODE=${{ matrix.mode }} judge/run.sh "$SEED" "$COUNT"
+
+  # The random tests of the kernel with other seeds, and many more of them
+  random:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: random-${{ hashFiles('Cargo.lock') }}
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      # With the checks of debug builds, like those for numbers that are too large
+      - run: FIRST=$SEED SEEDS=$((COUNT * 4)) CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true cargo test --release -p geopen-core --lib random
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/bin/wasm-bindgen
+            target
+          key: wasm-0.2.130-${{ hashFiles('Cargo.lock') }}
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add wasm32-unknown-unknown
+      - run: command -v wasm-bindgen || cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - run: npm ci && npm run build
+        working-directory: web
+      - uses: actions/upload-artifact@v6
+        with:
+          name: dist
+          path: web/dist
+
+  iphone:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v7
+        with:
+          name: dist
+          path: web/dist
+      - run: npm ci
+        working-directory: web
+      - name: Start the simulator
+        run: |
+          xcrun simctl list devices available | grep iPhone
+          id=$(xcrun simctl list devices available | grep -E "iPhone (17|16) \(" | tail -1 | grep -oE "[0-9A-F-]{36}")
+          echo "DEVICE=$id" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$id" -b
+          sudo safaridriver --enable
+      - run: node test/phone.mjs ios
+        working-directory: web
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: iphone
+          path: web/phone
+
+  android:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v7
+        with:
+          name: dist
+          path: web/dist
+      - run: npm ci
+        working-directory: web
+      - name: Start the emulator
+        env:
+          IMAGE: system-images;android-35;google_apis_playstore;x86_64
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export PATH="$PATH:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          (yes || true) | sdkmanager --install emulator platform-tools "$IMAGE" > /dev/null
+          echo no | avdmanager create avd -n phone -k "$IMAGE" -d pixel_7
+          nohup emulator -avd phone -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 4096 -cores 4 > emulator.txt 2>&1 &
+          adb wait-for-device
+          timeout 600 sh -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          adb shell pm path com.android.chrome
+      - run: node test/phone.mjs android
+        working-directory: web
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: android
+          path: web/phone

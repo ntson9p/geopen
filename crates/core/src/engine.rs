@@ -2525,9 +2525,10 @@ mod tests {
     /// undo must lead back.
     #[test]
     fn random_use() {
-        // More with SEEDS=2000
-        let seeds: u64 = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
-        for seed in 0..seeds {
+        // More with SEEDS=2000, others with FIRST=1000
+        let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<u64>().ok());
+        let first = env("FIRST").unwrap_or(0);
+        for seed in first..first + env("SEEDS").unwrap_or(60) {
             let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
             let mut rnd = |n: u64| {
                 x ^= x << 13;
