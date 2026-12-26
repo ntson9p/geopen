@@ -1187,6 +1187,18 @@ impl Set {
         s.open.push(self.open[0]);
         Some(s)
     }
+    /// Does it hold right before a place, at the place and right after it?
+    pub fn around(&self, p: &Frac) -> Option<[bool; 3]> {
+        let mut i = 0;
+        while i < self.at.len() && self.step.is_none() {
+            match order(&self.at[i], p)? {
+                0 => return Some([self.side(i), self.on[i], self.side(i + 1)]),
+                1 => break,
+                _ => i += 1,
+            }
+        }
+        self.step.is_none().then(|| [self.side(i); 3])
+    }
     /// The truth about a place between those of the set, seen from the number of places below it
     fn side(&self, i: usize) -> bool {
         self.open[if i < self.open.len() { i } else { 0 }]

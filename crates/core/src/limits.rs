@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use crate::formula::{Jet, MAX, Op, Tape, unary};
+use crate::formula::{Jet, MAX, Op, Tape, unary, work, worked};
 use crate::interval::*;
 use crate::rational::Q;
 
@@ -21,6 +21,8 @@ const LAST: i32 = 12;
 const FINEST: i32 = 36;
 /// How many fractions are kept
 const EXACT: i32 = 12;
+/// The most work for one look (see [`work`]). Usually it is a hundredth of that.
+const LONGEST: u64 = 20_000_000;
 
 /// Limit from one side
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -158,6 +160,7 @@ impl Exact {
         }
         let lo = self.lo + o.lo;
         let n = (self.c.len() + o.c.len() - 1).min(end.saturating_sub(lo).clamp(0, EXACT + 1) as usize);
+        worked(20 * n * n);
         let c = (0..n as i32).map(|k| (0..=k).fold(Q::ZERO, |s, j| s.add(self.at(self.lo + j).mul(o.at(o.lo + k - j))))).collect();
         Exact { lo, c, end }.tidy()
     }
@@ -173,6 +176,7 @@ impl Exact {
             let r = (1..=k).fold(self.at(self.lo + k), |s, j| s.sub(o.at(o.lo + j).mul(c[(k - j) as usize])));
             c.push(r.div(first));
         }
+        worked(20 * c.len() * c.len());
         let r = Exact { lo, c, end }.tidy()?;
         // Does the division end?
         if end == i32::MAX && r.mul(o).as_ref() == Some(self) {
@@ -542,6 +546,7 @@ impl Walk {
         if top - lo > 400 {
             return Err(Fail::Unknown);
         }
+        worked(200 + 10 * (top - lo) as usize);
         let c = (lo..top).map(|k| a.at(k).add(b.at(k))).collect();
         let q = a.q.as_ref().zip(b.q.as_ref()).and_then(|(a, b)| a.add(b));
         let lim = match (self.limit(a), self.limit(b)) {
@@ -567,6 +572,7 @@ impl Walk {
             }
             (x, y) => x.clone().or(y.clone()),
         };
+        worked(200 + 10 * a.c.len() * b.c.len());
         let mut c = vec![ZERO; a.c.len() + b.c.len() - 1];
         for (i, x) in a.c.iter().enumerate().filter(|x| *x.1 != ZERO) {
             for (j, y) in b.c.iter().enumerate().filter(|y| *y.1 != ZERO) {
@@ -612,6 +618,7 @@ impl Walk {
         r.resize(a.c.len().max(n + b.c.len()), ZERO);
         let mut c = vec![];
         for i in 0..n {
+            worked(10 * b.c.len());
             let t = r[i].div(b.c[0]);
             for (j, y) in b.c.iter().enumerate().skip(1).filter(|y| t != ZERO && *y.1 != ZERO) {
                 r[i + j] = r[i + j].sub(t.mul(*y));
@@ -648,6 +655,7 @@ impl Walk {
         }
         let (mut r, mut end) = (vec![last], 0);
         for g in g.iter().rev() {
+            worked(100 + 10 * r.len() * w.c.len());
             let zeros = r.iter().take_while(|c| **c == ZERO).count();
             if zeros == r.len() {
                 (r, end) = (vec![*g], i32::MAX);
@@ -700,6 +708,7 @@ impl Walk {
             return if v.is_none() { Err(Fail::Undefined) } else if v.def { Ok(Near { q, ..Near::num(v.c[0]) }) } else { Err(Fail::Unknown) };
         }
         let n = (TERMS as i32).div_euclid(w.lo).clamp(1, MAX as i32 - 2) as usize;
+        worked(300 + 80 * n * n);
         let here = f(u0, n);
         let all = f(u0.or(u0.add(w.values(self.eps))), n + 1);
         if here.is_none() {
@@ -1018,11 +1027,11 @@ impl Walk {
     }
 
     fn run(&mut self, t: &Tape, x: &Near) -> Res {
-        t.looked();
         // A value that does not exist is no harm in a piece that is not used.
         let mut st: Vec<(Res, usize)> = vec![];
         let mut tr: Vec<(Result<bool, Fail>, usize)> = vec![];
         for (i, op) in t.ops.iter().enumerate() {
+            worked(500);
             match op {
                 Op::X => st.push((Ok(x.clone()), i)),
                 Op::Con(v, q) => st.push((if v.is_empty() { Err(Fail::Undefined) } else { Ok(Near { q: Exact::num(*q), ..Near::num(*v) }) }, i)),
@@ -1188,6 +1197,12 @@ fn seam(f: &Tape, d: usize, p: Point) -> (Res, bool) {
     };
     let f = Arc::new(f.clone());
     for k in 0..d {
+        // A jump, also one from ln 7 to 7 ln 7, where the numbers of the machine leave the quotient open
+        let g = Tape::new(vec![Op::X, Op::Call(f.clone(), k as u8)]);
+        let jumps = |s: &Side| s.sure && match s.lim { Lim::At(v) => v.and(y).is_empty(), Lim::Pole(_) => true, _ => false };
+        if [-1, 1].iter().any(|dir| jumps(&look(&g, Place::Beside(p, *dir)))) {
+            return (Err(Fail::Undefined), sure);
+        }
         let t = Tape::new(vec![Op::X, Op::Call(f.clone(), k as u8), Op::Con(y, q), Op::Sub, Op::X, Op::Con(p.i, p.q), Op::Sub, Op::Div]);
         let [l, r] = [-1, 1].map(|dir| look(&t, Place::Beside(p, dir)));
         if [l, r].iter().any(|s| s.lim == Lim::Undefined && s.sure) {
@@ -1303,7 +1318,8 @@ fn closer(t: &Tape, at: Place, size: f64, tol: f64, log: bool, tries: &mut usize
     let far = matches!(at, Place::Far(_));
     let mut k = 0;
     let last = if log { 3 * LAST } else { LAST };
-    while k <= last && m <= FINEST {
+    let start = work();
+    while k <= last && m <= FINEST && work() - start < LONGEST {
         *tries += 1;
         // Distance, or 1/x far out
         let d = size * 0.0625f64.powi(k);

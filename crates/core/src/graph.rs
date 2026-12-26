@@ -4,15 +4,20 @@
 //! Places where a graph can be torn (poles, jumps, missing points, ends of the domain) are looked
 //! for first. What the graph does beside them comes from [`crate::limits`].
 
-use crate::formula::{Jet, Tape};
+use crate::formula::{Jet, Tape, work};
 use crate::interval::*;
 use crate::limits::*;
 use crate::rational::Q;
 
 /// How far a line may be from the graph, in pixels
 pub const TOL: f64 = 0.25;
-/// Beyond this many steps of the formula the rest is drawn from samples, and marked as unsure.
-const ENOUGH: usize = 160_000;
+/// How much work (see [`work`]) a graph may be. Beyond this the rest is drawn from samples, and marked as unsure: a slow
+/// phone needs about a second for it.
+const ENOUGH: u64 = 70_000_000;
+/// For these samples
+const SAMPLES: u64 = 20_000_000;
+/// For the places where it can be torn
+const TORN: u64 = 40_000_000;
 
 /// Places within this part of a pixel are drawn as one.
 const NARROW: f64 = 0.01;
@@ -207,6 +212,8 @@ pub fn tears(t: &Tape, a: f64, b: f64, px: f64) -> Tears {
         Some(g) if g.hi >= l => g.hi = r,
         _ => list.push(I::new(l, r)),
     };
+    let start = work();
+    let spent = || work() - start;
     let mut todo = vec![(a, b)];
     while let Some((l, r0)) = todo.pop() {
         r.evals += 1;
@@ -215,7 +222,7 @@ pub fn tears(t: &Tape, a: f64, b: f64, px: f64) -> Tears {
         }
         let m = l + (r0 - l) * 0.5;
         // Between 0 and 10⁻³⁰⁸ there are as many numbers of the machine as between 1 and 2.
-        if r0 - l <= px || m <= l || m >= r0 || r.evals > 30_000 {
+        if r0 - l <= px || m <= l || m >= r0 || r.evals > 30_000 || spent() > TORN / 3 {
             join(&mut groups, l, r0);
         } else {
             todo.push((m, r0));
@@ -231,7 +238,7 @@ pub fn tears(t: &Tape, a: f64, b: f64, px: f64) -> Tears {
     let mut order: Vec<usize> = (0..groups.len()).collect();
     order.sort_by(|&i, &k| gap(k).total_cmp(&gap(i)));
     for (i, g) in order.iter().map(|&k| groups[k]).enumerate() {
-        if i >= 200 || left == 0 {
+        if i >= 200 || left == 0 || spent() > TORN {
             r.crowds.push(g);
             continue;
         }
@@ -425,6 +432,8 @@ struct Job<'a> {
     out: Plot,
     run: Vec<(f64, f64)>,
     last: Option<(f64, f64)>,
+    /// The work that was done before
+    start: u64,
     budget: usize,
     doubts: f64,
     cell: bool,
@@ -437,7 +446,7 @@ struct Job<'a> {
 }
 
 pub fn plot(t: &Tape, v: &Frame) -> Plot {
-    let mut j = Job { t, v: *v, out: Plot::default(), run: vec![], last: None, budget: 0, doubts: 0.0, cell: false, holes: vec![], steps: vec![], crowd: false };
+    let mut j = Job { t, v: *v, out: Plot::default(), run: vec![], last: None, start: work(), budget: 0, doubts: 0.0, cell: false, holes: vec![], steps: vec![], crowd: false };
     if !(v.x1 > v.x0 && v.y1 > v.y0 && v.sx > 0.0 && v.sy > 0.0) || ![v.x0, v.x1, v.y0, v.y1, v.sx, v.sy].iter().all(|v| v.is_finite()) {
         return j.out;
     }
@@ -582,6 +591,9 @@ fn marks(t: &Tape, v: &Frame, tears: &Tears) -> Vec<Mark> {
 }
 
 impl Job<'_> {
+    fn spent(&self) -> u64 {
+        work() - self.start
+    }
     fn cut(&mut self) {
         if self.run.len() > 1 {
             let r = std::mem::take(&mut self.run);
@@ -819,7 +831,7 @@ impl Job<'_> {
     }
     fn go(&mut self, a: f64, b: f64) {
         if self.cell {
-            if self.budget == 0 || self.doubts > 0.01 {
+            if self.budget == 0 || self.doubts > 0.01 || self.spent() > ENOUGH {
                 self.doubts = 99.0;
                 return;
             }
@@ -849,7 +861,7 @@ impl Job<'_> {
                 return;
             }
             // Enough is enough: what is left is drawn from samples and marked as unsure.
-            if self.out.evals * self.t.cost > ENOUGH {
+            if self.spent() > ENOUGH {
                 self.cut();
                 return self.band(a, b);
             }
@@ -877,7 +889,10 @@ impl Job<'_> {
         let j = self.t.jet(I::new(a, b), 1);
         let y = j.c[0];
         let whole = j.def && j.cont;
-        let n = if whole { 64 } else { 256 };
+        // If there was too much to do, what is left for each of the columns
+        let few = SAMPLES as f64 / ((self.v.x1 - self.v.x0) * self.v.sx * 2.0 * self.t.sample() as f64);
+        let few = if self.spent() > ENOUGH { few.clamp(8.0, 256.0) as usize } else { 256 };
+        let n = few.min(if whole { 64 } else { 256 });
         let (y0, y1) = (self.v.y0, self.v.y1);
         // Near 0/0, values are often nothing but noise from rounding.
         let known = |x: f64| self.t.range(I::at(x)).width() * self.v.sy <= 1.0;

@@ -6,8 +6,9 @@
 //! there, and a zero only counts if the function surely changes its sign and is rising or falling.
 
 use std::cmp::Ordering;
+use std::collections::BinaryHeap;
 
-use crate::formula::{Jet, Op, Tape};
+use crate::formula::{Jet, Op, Tape, work};
 use crate::graph::{Special, Tears, tears};
 use crate::interval::*;
 use crate::limits::{Lim, Place, Point, Side, look, look_in, mass};
@@ -581,28 +582,39 @@ struct Hunt<'a> {
     b: f64,
     /// How many coefficients are used
     n: usize,
-    evals: usize,
+    /// The work that was done before
+    start: u64,
     rest: Vec<I>,
     /// Places where a quotient can be 0/0
     holes: Vec<I>,
     out: Spots,
 }
 
-const ENOUGH: usize = 20_000;
-const WORK: usize = 4000;
+/// How much work (see [`work`]) the search in all pieces of a graph may be. Each piece gets half of what is left.
+const PIECES: u64 = 80_000_000;
+/// The same for a look at all places where a graph can be torn
+const TORN: u64 = 40_000_000;
+/// For an integral with up to 13, 8 and 3 digits
+const DIGITS: [u64; 3] = [80_000_000, 20_000_000, 40_000_000];
 /// Nobody reads longer lists.
 const MANY: usize = 100;
 
 impl<'a> Hunt<'a> {
     fn new(t: &'a Tape, d: usize, a: f64, b: f64) -> Hunt<'a> {
-        Hunt { t, d, a, b, n: d + 5, evals: 0, rest: vec![], holes: vec![], out: Spots { all: true, ..Spots::default() } }
+        Hunt { t, d, a, b, n: d + 5, start: work(), rest: vec![], holes: vec![], out: Spots { all: true, ..Spots::default() } }
     }
     fn jet(&mut self, x: I) -> Jet {
-        self.evals += 1;
         self.t.jet(x, self.n)
     }
     fn size(&self) -> f64 {
         (self.b - self.a).min(1.0)
+    }
+    /// Is it too much work, or are there too many places? Then some are missing in the list.
+    fn stops(&mut self, enough: u64) -> bool {
+        let many = self.out.list.len() > MANY;
+        self.out.crowd |= many;
+        self.out.all &= !many && work() <= enough;
+        many || work() > enough
     }
 
     /// The `k`-th derivative and the one after it in an interval, much narrower than from the
@@ -634,13 +646,37 @@ impl<'a> Hunt<'a> {
         if v.is_none() || usize::from(v.smooth) < k { 0 } else { v.der(k).sign() }
     }
 
+    /// Are there surely more places than anybody reads, closer and closer to one of the ends, like for sin(1/x)?
+    fn crowded(&mut self, a: f64, b: f64) -> bool {
+        [(a, b - a), (b, a - b)].into_iter().any(|(end, d)| {
+            let (mut n, mut last, mut dark) = (0, (0, 0.0), 0);
+            for i in 1..=12 * MANY as i32 {
+                let x = end + d * (f64::from(i) * -0.04).exp2();
+                let s = self.sign(x, self.d);
+                dark = if s == 0 { dark + 1 } else { 0 };
+                if x == end || x <= a || x >= b || dark > 20 {
+                    break;
+                }
+                if s * last.0 < 0 {
+                    // Not at a pole
+                    let j = self.jet(I::new(x.min(last.1), x.max(last.1)));
+                    n += usize::from(j.def && j.cont && usize::from(j.smooth) >= self.d && j.der(self.d).is_finite());
+                }
+                last = (s, x);
+                if n > MANY {
+                    return true;
+                }
+            }
+            false
+        })
+    }
+
     /// The `d`-th derivative with a 0/0 nearby taken out: x/tan x right beside 0
     fn beside(&mut self, x: I) -> I {
         let k = self.holes.partition_point(|p| p.hi < x.lo);
         let near = [k.checked_sub(1), Some(k)].into_iter().flatten().filter_map(|k| self.holes.get(k)).copied();
         match near.min_by(|p, q| (p.mid() - x.mid()).abs().total_cmp(&(q.mid() - x.mid()).abs())) {
             Some(p) if (p.mid() - x.mid()).abs() < 64.0 * x.width() => {
-                self.evals += 3;
                 let j = self.t.near(x, p, self.d + 6);
                 if usize::from(j.smooth) >= self.d { j.der(self.d) } else { ALL }
             }
@@ -689,10 +725,9 @@ impl<'a> Hunt<'a> {
             }
         }
         // At a hundred poles, one closer than the other, this is a lot of work.
-        let mut work = 0;
+        let start = work();
         for (i, s) in f.list.iter().enumerate() {
-            if work > WORK / g.cost || self.out.list.len() > MANY {
-                (self.out.all, self.out.crowd) = (false, true);
+            if self.stops(start + TORN) {
                 return;
             }
             // The function is surely not 0 beside many of these places.
@@ -707,10 +742,7 @@ impl<'a> Hunt<'a> {
                 // Closer to the place if the next zero is just as far away
                 let mut flat = false;
                 let near = [1.0, 0.1, 0.01].iter().map(|k| look_in(g, Place::Beside(s.p, dir), size * k, f64::INFINITY));
-                let near = near.inspect(|s| {
-                    work += s.tries;
-                    flat |= s.sure && s.flat && s.lim == Lim::At(ZERO);
-                });
+                let near = near.inspect(|s| flat |= s.sure && s.flat && s.lim == Lim::At(ZERO));
                 let Some(s) = { near }.find(|s| s.sign != 0 || s.sure && s.lim == Lim::Undefined) else { return (0.0, flat) };
                 // Rounding can hide whether two poles cancel. Then a closer look shows nothing either.
                 sure &= s.sure;
@@ -801,10 +833,9 @@ impl<'a> Hunt<'a> {
         let at = |i: usize| if i == 0 { a } else if i == n { b } else { a + (b - a) * (i as f64 + 0.137) / n as f64 };
         let mut todo: Vec<(f64, f64)> = (0..n).rev().map(|i| (at(i), at(i + 1))).collect();
         self.rest.clear();
-        let enough = (self.evals + ENOUGH).min(3 * ENOUGH);
+        let enough = work() + (self.start + PIECES).saturating_sub(work()) / 2;
         while let Some((l, r)) = todo.pop() {
-            if self.evals > enough || self.out.list.len() > MANY {
-                (self.out.all, self.out.crowd) = (false, true);
+            if self.stops(enough) {
                 break;
             }
             let x = I::new(l, r);
@@ -874,9 +905,9 @@ impl<'a> Hunt<'a> {
             todo.push((m, r));
             todo.push((l, m));
         }
+        self.out.crowd |= work() > enough && self.crowded(a, b);
         for x in std::mem::take(&mut self.rest) {
-            if self.evals > enough || self.out.list.len() > MANY {
-                (self.out.all, self.out.crowd) = (false, true);
+            if self.stops(enough) {
                 break;
             }
             self.cluster(x, b - a);
@@ -1211,19 +1242,22 @@ pub fn integral(t: &Tape, a: f64, b: f64, around: (f64, f64)) -> Result<I, bool>
     let mut noise: Vec<f64> = (0..15).map(|i| t.range(I::at(a + (b - a) * (f64::from(i) + 0.37) / 15.0)).width()).filter(|w| w.is_finite()).collect();
     noise.sort_by(f64::total_cmp);
     let size = size.max(1e14 * noise.get(noise.len() / 2).map_or(0.0, |w| (w * (b - a)).min(1e-14)));
-    // Accuracy, most pieces, terms of the series. If the first try fails, more terms hardly help.
-    let most = (40_000 / t.cost).clamp(1500, 12_000);
-    [(1e-13, most, 14), (1e-8, 3000, 8), (1e-3, 15_000, 5)].iter().find_map(|&(k, enough, n)| match area(t, a, b, &special, size * k, enough, n) {
-        // Ten decimals of a large number need more. That was easy, so it is worth a try.
-        Ok(v) if n == 14 && v.width() > 4e-12 && size > 10.0 => {
-            let better = area(t, a, b, &special, (size * 3e-15).max(4e-12), most, n).ok();
-            Some(Ok(better.map(|w| v.and(w)).filter(|w| !w.is_empty()).unwrap_or(v)))
+    // Accuracy, most work, terms of the series, and what is good enough. If the first try fails, more terms hardly help.
+    // Ten decimals of a large number need more.
+    let fine = (size * 1e-13).min((size * 3e-15).max(4e-12));
+    let mut best = ALL;
+    for (tol, enough, n, good) in [(fine, DIGITS[0], 14, 1e-6), (size * 1e-8, DIGITS[1], 8, 1e-4), (size * 1e-3, DIGITS[2], 5, 2e-3)] {
+        let (v, reached) = match area(t, a, b, &special, tol, enough, n) {
+            Ok(v) => v,
+            Err(Stop::Nothing) => return Err(true),
+            Err(Stop::Hard) => continue,
+        };
+        best = Some(best.and(v)).filter(|w| !w.is_empty()).unwrap_or(v);
+        if reached || best.width() <= size * good {
+            return Ok(best);
         }
-        Ok(v) => Some(Ok(v)),
-        Err(Stop::Nothing) => Some(Err(true)),
-        Err(Stop::Hard) => None,
-    })
-    .unwrap_or(Err(false))
+    }
+    Err(false)
 }
 
 /// The integral of |t| is at least this. Finds narrow hills: e^(−x²) from −1000 to 1000 is 0 almost everywhere.
@@ -1292,8 +1326,9 @@ impl Sum {
     }
 }
 
-fn area(t: &Tape, a: f64, b: f64, f: &Tears, tol: f64, enough: usize, n: usize) -> Result<I, Stop> {
-    let (mut sum, mut evals) = (Sum::default(), 0);
+/// And is it as close as `tol`, apart from what rounding hides?
+fn area(t: &Tape, a: f64, b: f64, f: &Tears, tol: f64, enough: u64, n: usize) -> Result<(I, bool), Stop> {
+    let (mut sum, start) = (Sum::default(), work());
     let mut parts = vec![];
     let mut from = a;
     for (i, s) in f.list.iter().enumerate() {
@@ -1355,61 +1390,100 @@ fn area(t: &Tape, a: f64, b: f64, f: &Tears, tol: f64, enough: usize, n: usize) 
             whole = false;
         }
     }
-    let mut todo: Vec<(f64, f64)> = parts.into_iter().rev().collect();
-    // This much may be lost at places that are too wild.
-    let mut spare = tol * 0.5;
-    while let Some((l, r)) = todo.pop() {
-        evals += 1;
-        if evals > enough {
-            return Err(Stop::Hard);
-        }
+    // What is known about the integral from l to r
+    let part = |l: f64, r: f64| -> Result<Part, Stop> {
         let (m, h) = (l + (r - l) * 0.5, I::at(r).sub(I::at(l)).scale(0.5));
         let x = t.jet(I::new(l, r), n);
         if x.is_none() {
             return Err(Stop::Nothing);
         }
-        let rough = x.c[0].width() * (r - l);
-        if (x.def || whole) && (rough <= tol * 1e-3 * ((r - l) / (b - a)).max(1e-3) || rough <= spare * 0.02) {
-            // Too narrow to matter, also with a jump inside
-            spare -= rough;
-            sum.add(x.c[0].mul(h).scale(2.0));
-            continue;
-        }
+        // As close as numbers get
+        let mut last = m <= l || m >= r || r - l < 1e-13 * (b - a);
+        let mut v = match x.def || whole {
+            true if last => x.c[0].or(ZERO).mul(h).scale(2.0),
+            true => x.c[0].mul(h).scale(2.0),
+            false => ALL,
+        };
         if x.def && x.cont && usize::from(x.smooth) >= n {
             // Taylor polynomial at the middle, whose odd parts cancel, and the largest rest
             let c = t.jet(I::at(m), n);
             let mut s = ZERO;
-            let last = (n - 1) / 2 * 2;
-            for k in (0..=last).step_by(2) {
-                let c = if k == last { x.c[k] } else { c.c[k] };
+            let top = (n - 1) / 2 * 2;
+            for k in (0..=top).step_by(2) {
+                let c = if k == top { x.c[k] } else { c.c[k] };
                 s = s.add(c.mul(h.powi(k as u32 + 1)).div(I::at(k as f64 + 1.0)));
             }
             let s = s.scale(2.0);
-            // Beside a corner like that of arccos(cos x), more is hidden by rounding than elsewhere, but only on
-            // a short way. Smaller pieces would not change that.
-            let noise = s.width() <= 4.0 * c.c[0].width() * (r - l) && s.width() <= spare * 0.02;
-            if noise || s.width() <= tol * ((r - l) / (b - a)).max(1e-3) {
-                spare -= if noise { s.width() } else { 0.0 };
-                sum.add(s);
-                continue;
-            }
+            // Beside a corner like that of arccos(cos x), more is hidden by rounding than elsewhere. Smaller pieces
+            // would not change that.
+            last |= s.width() <= 4.0 * c.c[0].width() * (r - l);
+            let both = v.and(s);
+            v = if both.is_empty() { s } else { both };
         }
-        if m <= l || m >= r || r - l < 1e-13 * (b - a) {
-            // As close as numbers get
-            if (x.def || whole) && x.c[0].is_finite() {
-                sum.add(x.c[0].or(ZERO).mul(h).scale(2.0));
-                if sum.total().width() > tol * 1e3 {
+        let miss = if v.is_finite() { v.width() } else { f64::INFINITY };
+        Ok(Part { l, r, v, miss, last })
+    };
+    // The part that is known worst is cut in half, so whenever the work ends, the result is as good as it can be.
+    // Those without bounds are counted, the others added.
+    let (mut heap, mut done) = (BinaryHeap::new(), vec![]);
+    let (mut wild, mut miss, mut lost) = (0, 0.0, 0.0);
+    let mut fresh = parts;
+    loop {
+        for (l, r) in fresh.drain(..) {
+            let p = part(l, r)?;
+            if p.last {
+                if !p.v.is_finite() {
                     return Err(Stop::Hard);
                 }
+                lost += p.miss;
+                done.push(p);
                 continue;
             }
-            return Err(Stop::Hard);
+            if p.miss.is_finite() { miss += p.miss } else { wild += 1 }
+            heap.push(p);
         }
-        todo.push((m, r));
-        todo.push((l, m));
+        if wild == 0 && miss <= f64::max(tol, lost * 0.1) || work() - start > enough {
+            break;
+        }
+        let Some(p) = heap.pop() else { break };
+        if p.miss.is_finite() { miss -= p.miss } else { wild -= 1 }
+        let m = p.l + (p.r - p.l) * 0.5;
+        fresh.extend([(p.l, m), (m, p.r)]);
     }
-    Ok(sum.total())
+    done.extend(heap);
+    done.sort_by(|p, q| p.l.total_cmp(&q.l));
+    done.iter().for_each(|p| sum.add(p.v));
+    let v = sum.total();
+    if v.is_finite() { Ok((v, wild == 0 && miss <= f64::max(tol, lost * 0.1) && lost <= tol * 1e3)) } else { Err(Stop::Hard) }
 }
+
+/// A part of an area
+struct Part {
+    l: f64,
+    r: f64,
+    v: I,
+    /// The width of `v`
+    miss: f64,
+    /// Nothing would be better in halves.
+    last: bool,
+}
+
+impl Ord for Part {
+    fn cmp(&self, o: &Part) -> Ordering {
+        self.miss.total_cmp(&o.miss).then((self.r - self.l).total_cmp(&(o.r - o.l))).then(o.l.total_cmp(&self.l))
+    }
+}
+impl PartialOrd for Part {
+    fn partial_cmp(&self, o: &Part) -> Option<Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl PartialEq for Part {
+    fn eq(&self, o: &Part) -> bool {
+        self.cmp(o) == Ordering::Equal
+    }
+}
+impl Eq for Part {}
 
 /// The values in a narrow interval where the function has no gap, closer than from the interval alone
 pub fn close_range(t: &Tape, x: I) -> Option<I> {
@@ -1844,11 +1918,13 @@ mod tests {
             ("cbrt(x)", -1.0, 8.0, 11.25),
             ("x^2", 2.0, 2.0, 0.0),
             ("sin(200x)^2", 0.0, PI, PI / 2.0),
-            // Many corners at places that are no fractions
+            ("acos(cos(x))", 0.0, 4.0 * PI, 2.0 * PI * PI),
+            // Many corners at places that are no fractions are so much work that some digits are left out.
             ("acos(cos(x))", 0.0, 14.0 * PI, 7.0 * PI * PI),
         ] {
             let v = integral(&tape(f), a, b, (a, b));
-            if !v.is_ok_and(|v| (v.widened(1e-15).has(want) || (v.mid() - want).abs() < 1e-14) && v.width() < 1e-10) {
+            let most = if b > 40.0 { 1e-6 } else { 1e-10 };
+            if !v.is_ok_and(|v| (v.widened(1e-15).has(want) || (v.mid() - want).abs() < 1e-14) && v.width() < most) {
                 wrong += &format!("{f}: {v:?}, not {want}\n");
             }
         }

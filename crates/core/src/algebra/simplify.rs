@@ -427,6 +427,27 @@ pub fn multiples(u: &Frac) -> Option<Frac> {
     };
     one(&u.n)?.div(&one(&u.d)?)
 }
+/// ln(1 − cos(x)) − ln(1 + cos(x)) = 2 ln(|tan(x/2)|)
+fn half_logs(u: &Frac) -> Option<Frac> {
+    let one = Frac::int(1);
+    // The angle and the sign of its cosine in ln(1 ± cos(x))
+    let find = |k: K| {
+        let Kernel::Fn(Func::Ln, a) = &*kernel(k) else { return None };
+        let [q] = a[0].sub(&one)?.n.kernels()[..] else { return None };
+        let Kernel::Fn(Func::Cos, v) = &*kernel(q) else { return None };
+        let c = a[0].sub(&one)?.div(&Frac::power_of(q, Power::ONE)?)?.as_rat()?;
+        (c == Rat::ONE || c.neg() == Rat::ONE).then(|| (v[0].clone(), c.sign()))
+    };
+    let ks = u.kernels();
+    let up = ks.iter().find_map(|k| find(*k).filter(|f| f.1 > 0).map(|f| (*k, f.0)))?;
+    ks.iter().any(|k| find(*k).is_some_and(|f| f.1 < 0 && f.0 == up.1)).then_some(())?;
+    let tan = Reader::default().apply(Func::Tan, &[up.1.scale(&Rat::frac(1, 2))])?;
+    let two = Frac::of(Kernel::Fn(Func::Ln, vec![abs(&tan, &[], false)?])).scale(&Rat::int(2));
+    u.map(&mut |k, e| match find(k) {
+        Some((v, -1)) if v == up.1 => Frac::power_of(up.0, Power::ONE)?.add(&two)?.pow(e.n.try_into().ok()?),
+        _ => Frac::power_of(k, e),
+    })
+}
 /// Logarithms of numbers as one: 2 ln(2) + ln(3) = ln(12)
 fn one_log(u: &Frac) -> Option<Frac> {
     if !u.d.as_rat().is_some_and(|d| d.is_one()) {
@@ -500,6 +521,7 @@ pub fn forms(u: &Frac, conds: &[Cond]) -> Vec<Expr> {
             push(Some(d));
         }
         push(attempt(MOST, || one_log(u)));
+        push(attempt(MOST, || half_logs(u)));
         if has_waves(u) {
             push(attempt(MOST, || inside(u, conds, 0, false)));
             push(attempt(MOST, || inside(u, conds, 0, true)));

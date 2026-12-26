@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::hash::{DefaultHasher, Hasher};
 
-use super::alone;
+use super::{alone, within};
 use super::int::{Int, Rat};
 use super::check::{Verdict, change, compare, equal, letters, primitive, with};
 use super::simplify::{Way, all, bin, flat, rewrite};
@@ -592,7 +592,8 @@ fn solutions(v: &[Expr]) -> Result<Answer, Fail> {
         // 1 < 2
         [] => return alone(|| solve(&whole, &Expr::Var(0))).map(|s| Answer { e: s.e, k: None, sure: true }).map_err(|_| Fail::Hard),
         [x] if !others || one => alone(|| solve(&whole, x)),
-        _ => alone(|| system(&list, &asked)),
+        // Two circles with letters for everything
+        _ => within(2, || system(&list, &asked)),
     }.map_err(why)?;
     if others && size(&s.e) > READABLE {
         return Err(Fail::Hard);

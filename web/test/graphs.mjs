@@ -110,9 +110,14 @@ test("messages about functions", async (t) => {
   eq(await say("Distance(x, 2)"), "arguments: Tham số không phù hợp: Distance(hàm số, số)");
   eq(await say("Root(x^2 + 1)"), "none: Hiện tại không có: Root(x^2 + 1)");
   // What a proof is missing for is marked, in the list and in the table.
-  await t.run("w = Integral(floor(100000 sin(x)), 0, 1)");
+  await t.run("w = Integral(sin(e^(30x)), 0, 1)");
   await t.settle();
   eq(await t.el(".row.undef .val").innerText(), "? (chưa biết)");
+  // Of this one, the first digits are known.
+  await t.run("w = Integral(floor(100000 sin(x)), 0, 1)");
+  await t.settle();
+  eq(await t.el(".row.undef").count(), 0);
+  eq(await t.el(".row .val").innerText(), "≈ 45970");
 });
 
 test("table of values", async (t) => {

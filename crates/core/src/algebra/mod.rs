@@ -25,7 +25,10 @@ use int::Rat;
 use poly::Poly;
 
 /// Steps after which a calculation is given up. This is about a second on a slow phone.
-const STEPS: usize = 3_000_000;
+const STEPS: usize = 2_000_000;
+
+/// About how much work (see [`crate::formula::work`]) one step is
+const STEP: usize = 33;
 
 thread_local! {
     static LEFT: Cell<usize> = const { Cell::new(0) };
@@ -45,6 +48,7 @@ pub(crate) fn is_brief() -> bool {
 
 /// Counts the steps of a calculation. None if there were too many.
 pub(crate) fn spend(n: usize) -> Option<()> {
+    crate::formula::worked(n.max(1) * STEP);
     LEFT.set(LEFT.get().checked_sub(n.max(1))?);
     Some(())
 }
@@ -58,6 +62,7 @@ pub(crate) fn measured<T>(f: impl FnOnce() -> T) -> (T, usize) {
 
 /// Work with long numbers, where nothing can be given up on the way. The next [`spend`] sees it.
 pub(crate) fn burn(n: usize) {
+    crate::formula::worked(n * STEP);
     LEFT.set(LEFT.get().saturating_sub(n));
 }
 
@@ -73,7 +78,11 @@ pub(crate) fn attempt<T>(most: usize, f: impl FnOnce() -> Option<T>) -> Option<T
 
 /// Runs a calculation with its own number of steps and its own list of kernels.
 pub(crate) fn alone<T>(f: impl FnOnce() -> T) -> T {
-    let before = LEFT.replace(MOST.get());
+    within(1, f)
+}
+/// The same with several times as many steps
+pub(crate) fn within<T>(times: usize, f: impl FnOnce() -> T) -> T {
+    let before = LEFT.replace(times * MOST.get());
     let r = form::with_table(f);
     LEFT.set(before);
     r

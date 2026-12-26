@@ -4,15 +4,17 @@ use super::check::{Nobody, letters, with};
 use super::form::*;
 use super::int::Rat;
 use super::read::*;
-use super::simplify::{bin, covers, forms, missing, only, pieces};
+use super::simplify::{bin, covers, forms, missing, neat, only, pieces};
 use super::solve::truth;
-use super::write::{cost, too_large};
+use super::write::{cost, rat, too_large};
 use super::zeros::{Set, continuous, has, order};
 use crate::expr::{Expr, Func};
 use crate::function::{Fun, with_doubt};
+use crate::interval::I;
 use crate::limits::Point;
 use crate::ops::Op;
 use crate::rational::Q;
+use crate::value::Value;
 
 /// The derivative. Where it has a value and the function goes through, this is the slope there.
 pub fn derive(u: &Frac, v: K) -> Option<Frac> {
@@ -167,6 +169,22 @@ fn apart(e: &Expr, v: &Expr, x: K, n: u32) -> Option<Expr> {
 }
 /// The derivative of a formula without pieces
 fn smooth(e: &Expr, x: K, n: u32) -> Option<Expr> {
+    super::attempt(usize::MAX, || in_order(e, x, n)).or_else(|| {
+        // Too long as a quotient of polynomials, but the rules still help.
+        if n != 1 {
+            return None;
+        }
+        let mut r = Reader::default();
+        r.read(e)?;
+        if r.conds.iter().any(|c| parts(c).iter().any(|k| has(*k, x) && !continuous(*k, x))) {
+            return None;
+        }
+        let short = by_rules(e, x, 1, 0).filter(|e| !too_large(e))?;
+        Some(only(missing(&short, &r.conds, Some(x))?, short))
+    })
+}
+/// The same as a quotient of polynomials, then in its shortest form
+fn in_order(e: &Expr, x: K, n: u32) -> Option<Expr> {
     let mut r = Reader::default();
     let mut u = r.read(e)?;
     for i in 0..n {
@@ -204,10 +222,13 @@ fn no_new_gap(new: &Expr, old: &Expr, conds: &[Cond]) -> bool {
 }
 /// The shortest form of something
 fn shortest(e: Expr) -> Expr {
-    let mut r = Reader::default();
-    let Some(u) = r.read(&e) else { return e };
-    let other = forms(&u, &r.conds).into_iter().filter(|e| !too_large(e)).min_by_key(cost);
-    other.filter(|o| cost(o) < cost(&e) && no_new_gap(o, &e, &r.conds)).unwrap_or(e)
+    let other = super::attempt(super::STEPS / 12, || {
+        let mut r = Reader::default();
+        let u = r.read(&e)?;
+        let other = forms(&u, &r.conds).into_iter().filter(|e| !too_large(e)).min_by_key(cost);
+        other.filter(|o| cost(o) < cost(&e) && no_new_gap(o, &e, &r.conds))
+    });
+    other.unwrap_or(e)
 }
 /// The derivative with the parts of a sum, a product and a quotient one by one
 fn by_rules(e: &Expr, x: K, n: u32, depth: u32) -> Option<Expr> {
@@ -248,6 +269,13 @@ fn by_rules(e: &Expr, x: K, n: u32, depth: u32) -> Option<Expr> {
             chain(times(Expr::Num(k), below), of(u)?)
         }
         Expr::Bin('^', b, u) if **b == Expr::E => chain(e.clone(), of(u)?),
+        // (aᵘ)′ = u′ aᵘ ln a
+        Expr::Bin('^', b, u) if of(b)? == Expr::Num(0.0) => chain(times(e.clone(), Expr::Fn(Func::Ln, vec![(**b).clone()])), of(u)?),
+        // (uʳ)′ = r uʳ⁻¹ u′
+        Expr::Bin('^', u, k) if let Some(k) = Reader::default().read(k)?.as_rat() => {
+            let less = k.sub(&Rat::int(1));
+            chain(times(rat(&k), bin('^', (**u).clone(), rat(&less))), of(u)?)
+        }
         Expr::Fn(f, v) if let [u] = &v[..] => {
             let fun = |f: Func| Expr::Fn(f, vec![u.clone()]);
             let (one, two) = (Expr::Num(1.0), Expr::Num(2.0));
@@ -260,6 +288,15 @@ fn by_rules(e: &Expr, x: K, n: u32, depth: u32) -> Option<Expr> {
                 Func::Cos => minus(fun(Func::Sin)),
                 Func::Tan => bin('/', one, bin('^', fun(Func::Cos), two)),
                 Func::Atan => bin('/', one.clone(), bin('+', bin('^', u.clone(), two), one)),
+                Func::Asin | Func::Acos => {
+                    let r = bin('/', one.clone(), Expr::Fn(Func::Sqrt, vec![bin('-', one, bin('^', u.clone(), two))]));
+                    if *f == Func::Asin { r } else { minus(r) }
+                }
+                Func::Cbrt => bin('/', one, times(Expr::Num(3.0), bin('^', e.clone(), two))),
+                Func::Log => bin('/', one, times(u.clone(), Expr::Fn(Func::Ln, vec![Expr::Num(10.0)]))),
+                Func::Sinh => fun(Func::Cosh),
+                Func::Cosh => fun(Func::Sinh),
+                Func::Tanh => bin('/', one, bin('^', fun(Func::Cosh), two)),
                 _ => return None,
             };
             chain(outer, of(u)?)
@@ -273,22 +310,31 @@ fn chain(outer: Expr, inner: Expr) -> Expr {
 }
 /// The shorter one of the derivative at once and the one by the rules
 fn slope(e: &Expr, x: K, n: u32, depth: u32) -> Option<Expr> {
-    let mut r = Reader::default();
-    let mut u = r.read(e)?;
-    for _ in 0..n {
-        u = derive(&u, x)?;
+    let at_once = || {
+        let mut r = Reader::default();
+        let mut u = r.read(e)?;
+        for _ in 0..n {
+            u = derive(&u, x)?;
+        }
+        forms(&u, &r.conds).into_iter().filter(|e| !too_large(e)).min_by_key(cost)
+    };
+    let short = super::attempt(super::STEPS / 4, at_once);
+    if short.as_ref().is_some_and(|e| cost(e) <= PLAIN) {
+        return short;
     }
-    let short = forms(&u, &r.conds).into_iter().filter(|e| !too_large(e)).min_by_key(cost)?;
-    if cost(&short) <= PLAIN {
-        return Some(short);
+    let other = by_rules(e, x, n, depth);
+    match (short, other) {
+        (Some(a), Some(b)) => Some(if cost(&b) < cost(&a) { b } else { a }),
+        (a, b) => a.or(b),
     }
-    Some(by_rules(e, x, n, depth).filter(|e| cost(e) < cost(&short)).unwrap_or(short))
 }
 fn minus(e: Expr) -> Expr {
     match e {
         Expr::Neg(a) => *a,
         Expr::Num(0.0) => e,
         Expr::Bin('-', a, b) if !matches!(*a, Expr::Neg(_)) => bin('-', *b, *a),
+        // −(2 − x)/3 is (x − 2)/3.
+        Expr::Bin('/', a, b) if matches!(*a, Expr::Neg(_) | Expr::Bin('-', ..)) => bin('/', minus(*a), *b),
         e => Expr::Neg(Box::new(e)),
     }
 }
@@ -308,6 +354,7 @@ fn times(a: Expr, b: Expr) -> Expr {
         (Expr::Num(1.0), e) | (e, Expr::Num(1.0)) => e,
         (Expr::Neg(a), b) => minus(times(*a, b)),
         (a, Expr::Neg(b)) => minus(times(a, *b)),
+        (Expr::Bin('/', a, c), Expr::Bin('/', b, d)) => bin('/', times(*a, *b), times(*d, *c)),
         (Expr::Bin('/', a, c), b) => bin('/', times(*a, b), *c),
         (a, Expr::Bin('/', b, c)) => bin('/', times(a, *b), *c),
         (a, b) => bin('*', a, b),
@@ -353,6 +400,62 @@ pub fn places<'a>(e: &'a Expr, within: Set, x: K, out: &mut Vec<(Set, &'a Expr)>
     }
     Some(())
 }
+/// The slope where two pieces meet, if both go on smoothly beyond that place: with exact values, so that eˣ and e·x are seen
+/// to meet at 1 with the same slope. `Some(None)` if there surely is none
+fn meeting(p: &Frac, old: &[(Set, &Expr)], new: &[(Set, Expr)], v: &Expr, x: K) -> Option<Option<I>> {
+    if super::zeros::is_rough(p) {
+        return None;
+    }
+    let at = neat(p);
+    // floor(x) is 1 at 1, but not right before it.
+    let calm = |e: &Expr| {
+        let mut r = Reader::default();
+        r.read(e).is_some_and(|u| u.kernels().into_iter().chain(r.conds.iter().flat_map(parts)).all(|k| !has(k, x) || continuous(k, x)))
+    };
+    if !old.iter().all(|o| calm(o.1)) {
+        return None;
+    }
+    let value = |e: &Expr| {
+        let mut e = with(e, v, &at);
+        // 1/2 for {1/2, 2 > 0}
+        while let Expr::Cmd(Op::If, _, p) = &e {
+            let mut pick = None;
+            for p in p.chunks(2) {
+                match &p[..p.len() - 1] {
+                    [c] => match c.eval(&Nobody) {
+                        Value::Bool(true) => pick = Some(p[1].clone()),
+                        Value::Bool(false) => continue,
+                        _ => return None,
+                    },
+                    _ => pick = Some(p[0].clone()),
+                }
+                break;
+            }
+            e = pick?;
+        }
+        let i = match with_doubt(|| Fun::new(&e, &Nobody).on(Point::frac(Q::ZERO), 0)) {
+            (Some((i, true)), false) => i,
+            _ => return None,
+        };
+        Some((e, i))
+    };
+    let same = |a: &(Expr, I), b: &(Expr, I)| {
+        if a.1.and(b.1).is_empty() {
+            return Some(false);
+        }
+        let d = bin('-', a.0.clone(), b.0.clone());
+        super::simplify::rewrite(&d, super::simplify::Way::Simple).filter(|d| *d == Expr::Num(0.0)).map(|_| true)
+    };
+    // The piece on the left, at the place itself, and on the right
+    let around = old.iter().map(|o| o.0.around(p)).collect::<Option<Vec<_>>>()?;
+    let [Some(l), Some(h), Some(r)] = [0, 1, 2].map(|k| around.iter().position(|a| a[k])) else { return Some(None) };
+    let [a, b, c] = [value(old[l].1)?, value(old[h].1)?, value(old[r].1)?];
+    if !same(&a, &b)? || !same(&b, &c)? {
+        return Some(None);
+    }
+    let [a, c] = [value(&new[l].1)?, value(&new[r].1)?];
+    Some(same(&a, &c)?.then_some(a.1))
+}
 /// The pieces of a derivative. Where two pieces meet, there is a slope only if both have the same one, and no gap is
 /// between them. The engine is asked about these places.
 fn joined(e: &Expr, v: &Expr, x: K, n: u32) -> Option<Expr> {
@@ -361,7 +464,7 @@ fn joined(e: &Expr, v: &Expr, x: K, n: u32) -> Option<Expr> {
     }
     let mut old = vec![];
     places(e, Set { at: vec![], on: vec![], open: vec![true], step: None }, x, &mut old)?;
-    let mut parts = old.into_iter().map(|(s, e)| Some((s, smooth(e, x, n)?))).collect::<Option<Vec<_>>>()?;
+    let mut parts = old.iter().map(|(s, e)| Some((s.clone(), smooth(e, x, n)?))).collect::<Option<Vec<_>>>()?;
     if parts.iter().any(|p| p.0.step.is_some()) {
         return None;
     }
@@ -383,7 +486,11 @@ fn joined(e: &Expr, v: &Expr, x: K, n: u32) -> Option<Expr> {
             _ => None,
         };
         let one = Set { at: vec![p.clone()], on: vec![true], open: vec![false, false], step: None };
-        let slope = there(&f, 1)?;
+        let slope = match there(&f, n as u8) {
+            Some(s) => s,
+            None if n == 1 => meeting(p, &old, &parts, v, x)?,
+            None => return None,
+        };
         for ((s, _), d) in parts.iter_mut().zip(&slopes) {
             if !s.has(p)? {
                 continue;

@@ -72,6 +72,8 @@ pub fn number_of(kernel: Kernel) -> K {
     })
 }
 pub fn kernel(k: K) -> Rc<Kernel> {
+    // Whatever is done with formulas comes along here, so this is where the work is counted.
+    super::burn(3);
     TABLE.with_borrow(|t| t[k as usize].kernel.clone())
 }
 pub fn is_fixed(k: K) -> bool {
@@ -314,7 +316,7 @@ impl Sum {
     }
     /// Every term times every other one. Sums of fractions need a common divisor at every step, those of whole numbers do not.
     fn each(&self, o: &Sum, f: impl Fn(Mono, Rat, &mut Vec<(Mono, Rat)>) -> Option<()>) -> Option<Sum> {
-        spend(4 * self.0.len() * o.0.len())?;
+        spend(self.0.len() * o.0.len())?;
         let mut out = Vec::with_capacity(self.0.len() * o.0.len());
         let single = self.0.len() == 1 || o.0.len() == 1;
         let ((a, d), (b, e)) = if single { ((std::borrow::Cow::Borrowed(self), Int::ONE), (std::borrow::Cow::Borrowed(o), Int::ONE)) } else { (self.whole(), o.whole()) };
@@ -404,7 +406,7 @@ impl Sum {
         let mut r = self.clone();
         let mut out = vec![];
         while let Some((m, a)) = r.0.last() {
-            spend(4 * o.0.len() + r.0.len() / 8)?;
+            spend(o.0.len() + r.0.len() / 8)?;
             let t = Sum(vec![(part(m, top)?, a.div(c))]);
             r = r.minus(o.times(&t)?);
             out.extend(t.0);

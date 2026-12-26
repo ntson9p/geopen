@@ -112,7 +112,7 @@ pub fn integral(u: &Frac, v: K, conds: &[Cond], depth: u32) -> Option<Frac> {
         return all.next();
     }
     // The shortest of the first ones
-    all.take(3).min_by_key(|f| written(f, v, conds).first().map_or(usize::MAX, cost))
+    all.take(3).min_by_key(|f| length(f, v, conds))
 }
 type Rule = fn(&Frac, K, &[Cond], u32) -> Option<Frac>;
 fn fits(f: &Frac, u: &Frac, v: K, conds: &[Cond]) -> bool {
@@ -731,7 +731,7 @@ fn substitution(u: &Frac, v: K, conds: &[Cond], depth: u32) -> Option<Frac> {
             break;
         }
     }
-    found.into_iter().min_by_key(|f| written(f, v, conds).first().map_or(usize::MAX, cost))
+    found.into_iter().min_by_key(|f| length(f, v, conds))
 }
 
 // ---- By parts ----
@@ -1029,6 +1029,12 @@ fn hyperbolic(f: &Frac) -> Option<Frac> {
     Some(out)
 }
 
+/// About how long an antiderivative is, without a look at every way to write it
+fn length(f: &Frac, v: K, conds: &[Cond]) -> usize {
+    let w = Writer(conds);
+    let all = w.expanded(f).into_iter().chain(w.terms(f, v)).chain(w.factored(f, true));
+    all.map(|e| cost(&e)).min().unwrap_or(usize::MAX)
+}
 /// Different ways to write an antiderivative, the best first. In school it is a sum: x³/3 + x², not x²(x + 3)/3.
 fn written(f: &Frac, v: K, conds: &[Cond]) -> Vec<Expr> {
     let w = Writer(conds);
@@ -1115,7 +1121,7 @@ fn plain_waves(e: &Expr, x: &Expr, v: K) -> Option<Expr> {
     if !fits(&Reader::default().read(&out)?, &u, v, &r.conds) {
         return None;
     }
-    everywhere(&out, &r.conds, &[], v)
+    everywhere(&out, &r.conds, &[], v, &mut vec![])
 }
 /// 1/(x² + a) has another antiderivative for a > 0 than for a < 0.
 fn by_cases(e: &Expr, x: &Expr, v: K, known: &[Cond]) -> Option<Expr> {
@@ -1350,15 +1356,16 @@ fn smooth(e: &Expr, x: &Expr, v: K, known: &[Cond]) -> Option<Expr> {
         // Any constant can be added, so none is.
         if !depends(&Frac::sum(f.d.clone()), v) {
             let g = Frac::new(Sum(f.n.0.iter().filter(|t| t.0.iter().any(|p| has(p.0, v))).cloned().collect()), f.d.clone())?;
-            let long = |f: &Frac| written(f, v, &r.conds).first().map_or(usize::MAX, cost);
-            if g != f && long(&g) <= long(&f) {
+            if g != f && length(&g, v, &r.conds) <= length(&f, v, &r.conds) {
                 f = g;
             }
         }
         if moving(&u, v).iter().any(|k| matches!(&*kernel(*k), Kernel::Fn(Func::Sinh | Func::Cosh, _))) {
             f = hyperbolic(&f).unwrap_or(f);
         }
-        if let Some(f) = written(&f, v, &r.conds).into_iter().find_map(|f| everywhere(&without_constant(&f, x), &r.conds, known, v)) {
+        // Most ways to write it have the same gaps, if there are any.
+        let mut gaps = vec![];
+        if let Some(f) = written(&f, v, &r.conds).into_iter().find_map(|f| everywhere(&without_constant(&f, x), &r.conds, known, v, &mut gaps)) {
             return Some(f);
         }
     }
@@ -1383,7 +1390,8 @@ fn without_constant(e: &Expr, x: &Expr) -> Expr {
 }
 /// Only a formula with a value wherever the function has one counts. What it says about other letters is kept: a ≠ 0.
 /// And where the function has no value on a whole part of the axis, like √x² for x < 0, this is said as well.
-fn everywhere(f: &Expr, conds: &[Cond], known: &[Cond], v: K) -> Option<Expr> {
+/// `gaps` are conditions that are already known to be too much.
+fn everywhere(f: &Expr, conds: &[Cond], known: &[Cond], v: K, gaps: &mut Vec<Vec<Cond>>) -> Option<Expr> {
     let mut r = Reader { conds: known.to_vec(), nowhere: false };
     r.read(f)?;
     let own = r.conds.clone();
@@ -1396,7 +1404,13 @@ fn everywhere(f: &Expr, conds: &[Cond], known: &[Cond], v: K) -> Option<Expr> {
     let whole = Reader { conds: conds.to_vec(), nowhere: false };
     mine.retain(|c| !matches!(c, Cond::NonZero(p) if without_root(p).is_some_and(|q| whole.known(&q).is_some())));
     if !mine.is_empty() {
-        super::simplify::covers(&mine, conds)?;
+        if gaps.iter().any(|g| g.iter().all(|c| mine.contains(c))) {
+            return None;
+        }
+        if super::simplify::covers(&mine, conds).is_none() {
+            gaps.push(mine);
+            return None;
+        }
     }
     let clear = |c: &Cond| match c {
         // a ≠ 1 for 1 − a² > 0

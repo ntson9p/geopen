@@ -20,7 +20,7 @@ thread_local! {
 pub fn work() -> u64 {
     WORK.get()
 }
-fn worked(n: usize) {
+pub(crate) fn worked(n: usize) {
     WORK.set(WORK.get().wrapping_add(n as u64));
 }
 
@@ -574,28 +574,27 @@ pub struct Tape {
     weight: Weight,
 }
 
-/// How long the steps of a formula take, in the units of [`work`], without the functions that are called: once, for
-/// every pair of coefficients, and for a look beside a point
+/// How long the steps of a formula take, in the units of [`work`], without the functions that are called: once, and for
+/// every pair of coefficients
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Weight {
     once: usize,
     pair: usize,
-    look: usize,
 }
 impl Weight {
     /// Measured
     fn of(op: &Op) -> Weight {
-        let (once, pair, look) = match op {
-            Op::Mul => (20, 6, 2000),
-            Op::Div => (20, 18, 5000),
-            Op::Pow(_) => (40, 18, 9000),
-            Op::Exp | Op::Ln | Op::Log10 => (30, 18, 20_000),
-            Op::Sin | Op::Cos | Op::Sinh | Op::Cosh => (60, 36, 20_000),
-            Op::Tan | Op::Tanh | Op::Asin | Op::Acos | Op::Atan => (80, 50, 40_000),
-            Op::Root(_) | Op::Real(..) | Op::Power => (150, 80, 25_000),
-            _ => (25, 1, 300),
+        let (once, pair) = match op {
+            Op::Mul => (20, 6),
+            Op::Div => (20, 18),
+            Op::Pow(_) => (40, 18),
+            Op::Exp | Op::Ln | Op::Log10 => (30, 18),
+            Op::Sin | Op::Cos | Op::Sinh | Op::Cosh => (60, 36),
+            Op::Tan | Op::Tanh | Op::Asin | Op::Acos | Op::Atan => (80, 50),
+            Op::Root(_) | Op::Real(..) | Op::Power => (150, 80),
+            _ => (25, 1),
         };
-        Weight { once, pair, look }
+        Weight { once, pair }
     }
 }
 
@@ -608,7 +607,7 @@ impl Tape {
         if cost > COSTLY {
             return Tape::new(vec![Op::Con(NONE, Q::NONE)]);
         }
-        let weight = ops.iter().map(Weight::of).fold(Weight::default(), |s, w| Weight { once: s.once + w.once, pair: s.pair + w.pair, look: s.look + w.look });
+        let weight = ops.iter().map(Weight::of).fold(Weight::default(), |s, w| Weight { once: s.once + w.once, pair: s.pair + w.pair });
         let whole = |o: &Op| match o {
             Op::X | Op::Add | Op::Sub | Op::Mul | Op::Neg | Op::Pow(_) | Op::Exp | Op::Sin | Op::Cos | Op::Atan => true,
             Op::Sinh | Op::Cosh | Op::Tanh | Op::Abs | Op::Min | Op::Max => true,
@@ -618,6 +617,10 @@ impl Tape {
             _ => false,
         };
         Tape { torn: !ops.iter().all(whole), cost, weight, ops }
+    }
+    /// How much work it is to calculate one value, once as a number and once as an interval
+    pub fn sample(&self) -> usize {
+        self.weight.once + 5 * self.cost
     }
     /// `y = m x + b`
     pub fn line(m: f64, b: f64) -> Tape {
@@ -631,11 +634,6 @@ impl Tape {
         }
         let all = [&self.ops[..], &o.ops[..], &[Op::Sub]].concat();
         Tape::new(all)
-    }
-
-    /// Counts the work of a look at this formula, see [`crate::limits`].
-    pub(crate) fn looked(&self) {
-        worked(self.weight.look);
     }
 
     /// The first `n` coefficients everywhere in `x`
