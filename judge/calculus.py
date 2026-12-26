@@ -132,6 +132,9 @@ def judge(c):
                 if not near or not any(v == 0 for v in near) and (not far or min(abs(float(v)) for v in near) > .5 * max(abs(float(v)) for v in far)): bad.append(("wrong", NAME[d], x, near and float(near[0]), far and float(far[0])))
             if flat:
                 low = lambda x: (y := t.raw(x)) is not None and abs(y) < 1e-12
+                # tanh(x) - 1 is so close to 0 from 19 on that nobody can tell with 16 digits whether its square root has values.
+                # "Unproven" is an honest answer then.
+                if not all_ and all(t.raw(arb(x)) is None for x in xs): notes.append("without values"); continue
                 # A short piece can lie between the places looked at so far.
                 fine = (a + (b - a) * (i + .5) / 40000 for i in range(40000))
                 # Or right beside a whole number: round(10^4 sqrt(x)) is 0 up to 10^-9.

@@ -158,7 +158,7 @@ mod tests {
     }
 
     /// A formula made by chance, like those of a school book
-    fn formula(c: &mut check::Chance, depth: u32, letters: bool) -> Expr {
+    pub(super) fn formula(c: &mut check::Chance, depth: u32, letters: bool) -> Expr {
         use crate::expr::Func::*;
         let bx = Box::new;
         if depth == 0 || c.next(7) == 0 {
@@ -187,7 +187,7 @@ mod tests {
             }
         }
     }
-    fn seeds(n: u64) -> std::ops::Range<u64> {
+    pub(super) fn seeds(n: u64) -> std::ops::Range<u64> {
         let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse().ok());
         let first = env("FIRST").unwrap_or(1);
         first..first + env("SEEDS").unwrap_or(n)
@@ -355,6 +355,15 @@ mod tests {
             let depth = 1 + c.next(4) as u32;
             let e = formula(&mut c, depth, i % 4 == 0);
             let x = Expr::Var(0);
+            // 0⁰ is 1 as a number, but (x − x)^(x − x) has no value for the engine. The commands refuse such a formula.
+            let mut empty = false;
+            check::change(&e, &mut |e| {
+                empty |= matches!(e, Expr::Bin('^', a, b) if !check::letters(b).is_empty() && alone(|| read::Reader::default().read(a).is_some_and(|u| u.is_zero())));
+                None
+            });
+            if empty {
+                continue;
+            }
             for way in 0..4 {
                 let t = std::time::Instant::now();
                 let r = alone(|| match way {
@@ -820,6 +829,9 @@ mod tests {
                     }
                     None
                 });
+                // cot(x) (x − x) has no value at π, but at the number of the machine beside it.
+                let turn = Expr::Bin('*', Box::new(Expr::Num((a / step).round() / 24.0)), Box::new(Expr::Pi));
+                let hole = hole || ((a / step).round() * step - a).abs() < 1e-9 && matches!(command::recall(crate::ops::Op::Simplify, vec![check::with(f, &Expr::Var(0), &turn)]), Err(command::Fail::Undefined));
                 let hole = hole || beside || flat(there) || flat((a / step).round() * step);
                 if !hole && near(a) && near(b) && plainly(&at(e, a), true) != Some(false) && said(a) == Some(false) {
                     return Some(format!("{a} is missing"));

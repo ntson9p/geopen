@@ -291,7 +291,12 @@ fn number_power(c: &Rat, e: Power) -> Option<Frac> {
 
 /// e to the power of `u`
 pub fn exp(u: &Frac, conds: &[Cond]) -> Option<Frac> {
-    let one = |v: Frac, c: &Rat| Frac::power_of(number_of(Kernel::Exp(v)), Power::of(c)?);
+    let one = |v: Frac, c: &Rat| {
+        // x^((ln 3 − ln 2)/π) is 0 at 0, but one divided by x^((ln 2 − ln 3)/π) has no value there.
+        let turned = super::write::under_log(&v).is_some_and(|(_, b, w)| !b.is_fixed() && w.is_fixed() && sign_of(&w).is_some_and(|s| s < 0));
+        let (v, c) = if turned { (v.neg(), c.neg()) } else { (v, c.clone()) };
+        Frac::power_of(number_of(Kernel::Exp(v)), Power::of(&c)?)
+    };
     if !u.d.is_one() {
         // e to the power of (6x + 2)/(x − 1) is the second power of the one with (3x + 1)/(x − 1).
         let c = u.n.content();

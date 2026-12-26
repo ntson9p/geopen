@@ -8,7 +8,7 @@ use std::rc::Rc;
 use super::int::{Int, Rat};
 use super::poly::{self, Poly};
 use super::spend;
-use crate::expr::Func;
+use crate::expr::{Expr, Func};
 use crate::interval::{I, ONE, PI_I};
 
 /// The number of a kernel in the list of all kernels of a calculation
@@ -45,13 +45,32 @@ struct Entry {
 
 thread_local! {
     static TABLE: RefCell<Vec<Entry>> = const { RefCell::new(vec![]) };
+    static SEEN: RefCell<Seen> = const { RefCell::new(Seen { signs: vec![], places: vec![] }) };
+}
+/// The sign of a formula at some places, from left to right, and before, between and after them. None where it has no value
+#[derive(Clone)]
+pub struct Signs {
+    pub at: Vec<Frac>,
+    pub on: Vec<Option<i32>>,
+    pub open: Vec<Option<i32>>,
+}
+/// What the engine has found out: the signs of a formula between two numbers, and the places that are known only by their
+/// digits, each with a formula that is 0 there.
+#[derive(Default)]
+pub struct Seen {
+    pub signs: Vec<(Expr, [u64; 2], Option<Signs>)>,
+    pub places: Vec<(Sum, I, Frac)>,
+}
+pub fn seen_so_far<T>(f: impl FnOnce(&mut Seen) -> T) -> T {
+    SEEN.with_borrow_mut(f)
 }
 
 /// Runs a calculation with its own list of kernels.
 pub fn with_table<T>(f: impl FnOnce() -> T) -> T {
-    let before = TABLE.take();
+    let before = (TABLE.take(), SEEN.take());
     let r = f();
-    TABLE.replace(before);
+    TABLE.replace(before.0);
+    SEEN.replace(before.1);
     r
 }
 

@@ -354,7 +354,7 @@ pub fn lasting(z: &One, v: K, all: &[&Frac]) -> Option<Vec<One>> {
     (0..n).map(|i| Some(One { at: near_zero(&z.at.add(&t.scale(&Rat::int(i)))?, &step)?, step: Some(step.clone()) })).collect()
 }
 /// How many times does one step fit into another one? None if this is no fraction.
-fn ratio(a: &Frac, b: &Frac) -> Option<Rat> {
+pub(super) fn ratio(a: &Frac, b: &Frac) -> Option<Rat> {
     a.div(b)?.as_rat()
 }
 /// Is it one of the solutions?
@@ -502,6 +502,23 @@ fn of_one(f: &Sum, v: K, depth: u32) -> Option<Vec<One>> {
     {
         return fits(again(&z)?);
     }
+    // x^√2 = 3x: only two powers of x, one of them with an exponent that is no fraction
+    if let [a, b] = &f.0[..]
+        && let (Some((p, a)), Some((q, b))) = (as_power(a, v), as_power(b, v))
+    {
+        let (up, r) = (p.sub(&q)?, b.div(&a)?.neg());
+        let mut out = vec![];
+        if sign_of(&up)? == 0 {
+            return None;
+        }
+        if sign_of(&r)? > 0 {
+            out.push(one(settled(exp(&ln(&r)?.div(&up)?, &[])?)));
+        }
+        if sign_of(&p)? > 0 && sign_of(&q)? > 0 {
+            out.push(one(Frac::int(0)));
+        }
+        return Some(out);
+    }
     // Two powers: 2ˣ = 3 · 5ˣ⁺¹
     if kinds.iter().all(|k| matches!(&**k, Kernel::Exp(_))) {
         if let [(m, a), (n, b)] = &f.0[..] {
@@ -565,6 +582,23 @@ fn of_one(f: &Sum, v: K, depth: u32) -> Option<Vec<One>> {
         return None;
     }
     there(again(&d.n)?)
+}
+/// c x^p with numbers c and p: these two, p first. Only for terms that have no other factors with x in them.
+fn as_power((m, c): &(Mono, Rat), v: K) -> Option<(Frac, Frac)> {
+    let mut p = Frac::int(0);
+    let mut rest: Mono = vec![];
+    for &(k, e) in m {
+        if k == v {
+            p = p.add(&Frac::rat(e.rat()))?;
+        } else if !has(k, v) {
+            rest.push((k, e));
+        } else {
+            let Kernel::Exp(u) = &*kernel(k) else { return None };
+            let w = super::write::under_log(u).filter(|(_, b, w)| *b == Frac::sum(Sum::kernel(v)) && !depends(w, v))?.2;
+            p = p.add(&w.scale(&e.rat()))?;
+        }
+    }
+    Some((p, Frac::sum(Sum(vec![(rest, c.clone())]))))
 }
 /// A number with logarithms of prime numbers only: ln(8)/ln(2) = 3
 fn settled(c: Frac) -> Frac {
@@ -911,9 +945,13 @@ impl Table {
         }
         sign_of(&put(&Frac::sum(s.clone()), self.v, p)?).ok_or(false)
     }
-    /// The sign of a quotient whose denominator is not 0
+    /// The sign of a quotient. If its denominator is 0 although all conditions hold, like that of x^π/x for x^(π − 1), the value
+    /// is not known.
     fn of(&self, u: &Frac, p: &Frac) -> Result<i32, bool> {
-        Ok(self.sign(&u.n, p)? * self.sign(&u.d, p)?)
+        match self.sign(&u.d, p)? {
+            0 => Err(false),
+            d => Ok(self.sign(&u.n, p)? * d),
+        }
     }
     fn holds(&self, c: &Cond, p: &Frac) -> Option<bool> {
         let sign = |s: &Sum, t: Test| match self.sign(s, p) {
@@ -1187,6 +1225,38 @@ impl Set {
         s.open.push(self.open[0]);
         Some(s)
     }
+    /// Without steps, and without the places outside of a range. Beyond its ends, it goes on as it is right there.
+    pub fn cut(&self, from: &Frac, to: &Frac) -> Option<Set> {
+        let mut s = self.unrolled(from, to)?;
+        while let Some(p) = s.at.first() {
+            if order(p, from)? >= 0 {
+                break;
+            }
+            s.at.remove(0);
+            s.on.remove(0);
+            s.open.remove(0);
+        }
+        while let Some(p) = s.at.last() {
+            if order(p, to)? <= 0 {
+                break;
+            }
+            s.at.pop();
+            s.on.pop();
+            s.open.pop();
+        }
+        Some(s)
+    }
+    /// What is known about one period from −t/2 to t/2 holds for all of them.
+    pub fn repeated(&self, t: &Frac) -> Option<Set> {
+        let half = t.scale(&Rat::frac(1, 2));
+        let mut at = vec![half.neg()];
+        at.extend(self.cut(&half.neg(), &half)?.at.into_iter().filter(|p| order(p, &half) == Some(-1) && order(p, &half.neg()) == Some(1)));
+        at.push(half);
+        let (on, open) = self.along(&at)?;
+        let mut s = Set { on: on[1..].to_vec(), open: open[1..at.len()].to_vec(), at: at[1..].to_vec(), step: Some(t.clone()) };
+        s.tidy();
+        Some(s)
+    }
     /// Does it hold right before a place, at the place and right after it?
     pub fn around(&self, p: &Frac) -> Option<[bool; 3]> {
         let mut i = 0;
@@ -1221,7 +1291,8 @@ impl Set {
         let at = sorted(at)?;
         let (mut a, mut b) = (self.along(&at)?, o.along(&at)?);
         if step.is_some() && !at.is_empty() {
-            (a.1.pop(), b.1.pop());
+            a.1.pop();
+            b.1.pop();
         }
         let both = |a: &[bool], b: &[bool]| a.iter().zip(b).map(|(a, b)| f(*a, *b)).collect::<Vec<_>>();
         let mut s = Set { on: both(&a.0, &b.0), open: both(&a.1, &b.1), at, step };

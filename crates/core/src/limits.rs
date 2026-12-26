@@ -374,6 +374,9 @@ impl Near {
     }
 }
 
+/// The highest order that is used, so that sums and small multiples of orders are never too large for the machine
+const WIDE: i32 = 1 << 20;
+
 struct Walk {
     /// `s` runs from 0 to here.
     eps: f64,
@@ -575,6 +578,9 @@ impl Walk {
             }
             (x, y) => x.clone().or(y.clone()),
         };
+        if (a.lo + b.lo).abs() > WIDE {
+            return Err(Fail::Unknown);
+        }
         worked(200 + 10 * a.c.len() * b.c.len());
         let mut c = vec![ZERO; a.c.len() + b.c.len() - 1];
         for (i, x) in a.c.iter().enumerate().filter(|x| *x.1 != ZERO) {
@@ -615,6 +621,9 @@ impl Walk {
         if a.is_zero() {
             return Ok(a.clone());
         }
+        if (a.lo - b.lo).abs() > WIDE {
+            return Err(Fail::Unknown);
+        }
         let v = b.range(self.eps);
         let n = TERMS - 1;
         let mut r = a.c.clone();
@@ -653,7 +662,7 @@ impl Walk {
     /// `g₀ + g₁ w + … + gₙ wⁿ`, where `w` vanishes at the point and all but the last factor are fixed numbers. The usual
     /// case of the sums in [`Walk::smooth`], and the reason why it is written without the other parts of a series: speed.
     fn powers(&self, g: &[I], last: I, w: &Near) -> Option<Near> {
-        if w.u.is_some() || w.lo < 1 || g.iter().chain(&w.c).chain([&last]).any(|c| !c.is_finite()) {
+        if w.u.is_some() || w.lo < 1 || w.lo > 4096 || g.iter().chain(&w.c).chain([&last]).any(|c| !c.is_finite()) {
             return None;
         }
         let (mut r, mut end) = (vec![last], 0);
@@ -779,6 +788,9 @@ impl Walk {
             return if odd { Ok(self.root(op, &v.neg())?.neg()) } else { Err(Fail::Undefined) };
         }
         let k = v.lo;
+        if f64::from(k).abs() * e.mag() > f64::from(WIDE) {
+            return Err(Fail::Unknown);
+        }
         // s^k to that power needs a finer s, or can only be bounded.
         let whole = |q: i32| {
             let t = if eq.known() { eq.mul(Q::int(i128::from(k * q))).interval() } else { e.scale(f64::from(k * q)) };
@@ -1694,6 +1706,11 @@ mod tests {
         pole(far(&e, -1), 1);
         // x + e^(−x), x² e^(−x), eˣ/x, ln x / x, atan, tanh, sin x / x
         slant(&tape(&[&[X, X, Op::Neg, Op::Exp, Op::Add]]), 1, 1.0, 0.0);
+        // Orders that are too large for the machine: nothing is known then, but nothing breaks.
+        let huge = [X, Op::Pow(1_000_000_000), Op::Pow(1_000_000_000)];
+        assert!(!far(&tape(&[&huge, &[X, Op::Add]]), 1).sure);
+        assert!(!right(&tape(&[&huge, &[X, Op::Pow(3), Op::Sub]]), 0.0).sure);
+        assert!(!right(&tape(&[&[X, Op::Pow(1_000_000), Op::Sin, X, Op::Add]]), 0.0).sure || right(&tape(&[&[X, Op::Pow(1_000_000), Op::Sin, X, Op::Add]]), 0.0).lim == Lim::At(ZERO));
         is(far(&tape(&[&[X, Op::Pow(2), X, Op::Neg, Op::Exp, Op::Mul]]), 1), 0.0);
         pole(far(&tape(&[&[X, Op::Exp, X, Op::Div]]), 1), 1);
         pole(far(&tape(&[&[X, X, Op::Neg, Op::Exp, Op::Div]]), 1), 1);

@@ -10,15 +10,15 @@ use super::form::*;
 use super::limit::{End, is_same};
 use super::read::*;
 use super::simplify::{all, bin, neat};
-use super::solve::{Why, truth, unknown};
-use super::zeros::{Set, depends, is_rough, order, put, repeats, sorted};
+use super::solve::{Why, is_zero_at, truth, unknown};
+use super::zeros::{Set, continuous, depends, has, is_rough, order, put, ratio, repeats, sorted};
 use super::{alone, deep, within};
-use super::check::{Nobody, letters, with};
+use super::check::{Nobody, change, letters, with};
 use super::int::Rat;
 use crate::calculus;
-use crate::expr::Expr;
+use crate::expr::{Expr, Func};
 use crate::function::{Fun, enough, with_doubt};
-use crate::interval::I;
+use crate::interval::{ALL, I};
 use crate::limits::{Lim, Place, Point, look};
 use crate::ops::Op;
 use crate::rational::Q;
@@ -114,6 +114,17 @@ pub enum Line {
     Vertical(Num),
     /// y = m x + b, on the left, on the right or on both sides
     Other { m: Num, b: Num, left: bool, right: bool },
+    /// There may be one on this side, but this is not known.
+    Unknown(i32),
+}
+/// The largest or the smallest value of a function
+#[derive(Clone, Debug)]
+pub enum Most {
+    /// There is none.
+    Nothing,
+    /// The value, and in which columns of the table it is
+    At(Num, Vec<usize>),
+    Unknown,
 }
 #[derive(Clone, Debug)]
 pub enum Symmetry {
@@ -136,6 +147,8 @@ pub struct Study {
     pub symmetry: Option<Symmetry>,
     /// If the function repeats, the table shows one period.
     pub period: Option<Expr>,
+    /// Does the table end where the next period starts, without a gap?
+    pub ring: bool,
     /// Is it only about the range that was asked for?
     pub ranged: bool,
 }
@@ -224,31 +237,51 @@ impl Work {
     }
 
     fn study(mut self) -> Result<Study, Fail> {
-        let mut s = self.signs()?;
+        let ranged = self.range.is_some();
+        let (mut s, t) = match self.signs() {
+            Ok(s) => {
+                // sin(x), tan(x): one period says it all.
+                let again = s.all().iter().any(|s| s.step.is_some());
+                let t = if again { Some(self.period_of(&s).ok_or(Fail::Range)?) } else { None };
+                (s, t)
+            }
+            Err(e @ (Fail::Range | Fail::Hard)) if !ranged => {
+                // Another try, which is only about one period
+                let t = self.own_period().ok_or(e)?;
+                let half = t.scale(&Rat::frac(1, 2));
+                self.range = Some((neat(&half.neg()), neat(&half)));
+                let s = self.signs()?;
+                let all = |s: &Set| s.repeated(&t).ok_or(Fail::Hard);
+                (Signs { there: all(&s.there)?, smooth: all(&s.smooth)?, up: all(&s.up)?, down: all(&s.down)?, flat: all(&s.flat)? }, Some(t))
+            }
+            Err(e) => return Err(e),
+        };
         // The domain in words, before anything is cut off
         let k = Expr::Letter("k".into());
         let domain = s.there.write(&Expr::Var(0), Some(&k)).ok_or(Fail::Hard)?;
         let k = s.there.step.is_some().then_some(k);
-        let ranged = self.range.is_some();
-        if s.all().iter().any(|s| s.step.is_some()) {
-            // sin(x), tan(x): one period says it all.
-            let t = self.period_of(&s).ok_or(Fail::Range)?;
+        let mut whole = s.there.clone();
+        if let Some(t) = t {
             let half = t.scale(&Rat::frac(1, 2));
             self.period = Some(neat(&t));
-            self.range = Some((neat(&half.neg()), neat(&half)));
-            self.ends = Some((half.neg(), half));
-            s = self.signs()?;
+            let ends = (half.neg(), half);
+            whole = s.there.cut(&ends.0, &ends.1).ok_or(Fail::Hard)?;
+            // cot(x) is shown from 0 to π rather than in two parts.
+            let gaps: Vec<&Frac> = whole.at.iter().zip(&whole.on).filter(|p| !p.1).map(|p| p.0).collect();
+            let ends = match gaps[..] {
+                [g] if !is_rough(g) && order(g, &ends.0) != Some(0) && !whole.open.contains(&false) => (g.clone(), g.add(&t).ok_or(Fail::Hard)?),
+                _ => ends,
+            };
+            let cut = |s: &Set| s.cut(&ends.0, &ends.1).ok_or(Fail::Hard);
+            s = Signs { there: cut(&s.there)?, smooth: cut(&s.smooth)?, up: cut(&s.up)?, down: cut(&s.down)?, flat: cut(&s.flat)? };
+            self.ends = Some(ends);
         }
         // The places of all of them
         let mut at: Vec<Frac> = vec![];
-        let ends = self.ends.clone();
-        for p in ends.iter().flat_map(|(a, b)| [a, b]).chain(s.all().iter().flat_map(|s| &s.at)) {
+        for p in self.ends.iter().flat_map(|(a, b)| [a, b]).chain(s.all().iter().flat_map(|s| &s.at)) {
             if !at.iter().any(|a| order(a, p) == Some(0)) {
                 at.push(p.clone());
             }
-        }
-        if at.len() > MOST {
-            return Err(Fail::Range);
         }
         let at = sorted(at).ok_or(Fail::Hard)?;
         let rows = s.all().map(|s| s.along(&at));
@@ -257,8 +290,9 @@ impl Work {
         let one = |up: bool, down: bool, flat: bool, smooth: bool, there: bool| {
             usize::from(up) + usize::from(down) + usize::from(flat) == usize::from(smooth) && (there || !smooth)
         };
-        let fits = |r: fn(&(Vec<bool>, Vec<bool>)) -> &Vec<bool>| (0..r(&there).len()).all(|i| one(r(&up)[i], r(&down)[i], r(&flat)[i], r(&smooth)[i], r(&there)[i]));
-        if !fits(|r| &r.0) || !fits(|r| &r.1) {
+        let on = (0..at.len()).all(|i| one(up.0[i], down.0[i], flat.0[i], smooth.0[i], there.0[i]));
+        let open = (0..=at.len()).all(|i| one(up.1[i], down.1[i], flat.1[i], smooth.1[i], there.1[i]));
+        if !on || !open {
             return Err(Fail::Mistake);
         }
         let mut spans = vec![];
@@ -276,32 +310,49 @@ impl Work {
                 return Err(Fail::Hard);
             });
         }
+        // Only what lies in the range, and no parts without values at its ends
+        let (mut first, mut last, mut ring) = (0, at.len(), false);
+        if let Some((a, b)) = &self.ends {
+            let place = |p: &Frac| at.iter().position(|q| order(p, q) == Some(0)).ok_or(Fail::Hard);
+            (first, last) = (place(a)?, place(b)? + 1);
+            (spans[first], spans[last]) = (Span::Nothing, Span::Nothing);
+            let all = (first, last);
+            while first + 2 < last && spans[first + 1] == Span::Nothing && !there.0[first] {
+                first += 1;
+            }
+            while first + 2 < last && spans[last - 1] == Span::Nothing && !there.0[last - 1] {
+                last -= 1;
+            }
+            ring = self.period.is_some() && all == (first, last);
+        }
+        if last - first > MOST {
+            return Err(Fail::Range);
+        }
         let mut marks = vec![];
-        for (i, p) in at.iter().enumerate() {
-            let beside = [spans[i] != Span::Nothing, spans[i + 1] != Span::Nothing];
+        for (i, p) in at.iter().enumerate().take(last).skip(first) {
             let slope = match (there.0[i], smooth.0[i], flat.0[i]) {
                 (false, ..) => Slope::Gap,
                 (_, false, _) => Slope::None,
                 (.., true) => Slope::Zero,
                 _ => Slope::Any,
             };
-            marks.push(self.mark(p, slope, beside)?);
+            marks.push(self.mark(p, slope, [spans[i], spans[i + 1]])?);
         }
         // Beyond the last places
-        for (dir, i) in [(-1, 0), (1, at.len())] {
-            if spans[i] == Span::Nothing || self.range.is_some() {
+        for (dir, i) in [(-1, first), (1, last)] {
+            if spans[i] == Span::Nothing {
                 continue;
             }
             let y = self.far(dir)?;
             let m = Mark { x: Num::far(dir), slope: Slope::Far, y: None, sides: if dir < 0 { [None, Some(y)] } else { [Some(y), None] }, joined: false };
             if dir < 0 { marks.insert(0, m) } else { marks.push(m) }
         }
-        let first = usize::from(marks.first().is_none_or(|m| m.slope != Slope::Far));
+        let first = first + usize::from(marks.first().is_none_or(|m| m.slope != Slope::Far));
         let spans = spans[first..first + marks.len() - 1].to_vec();
         self.check(&marks, &spans)?;
         let lines = self.lines(&marks, &spans)?;
-        let symmetry = if ranged { None } else { self.symmetry(&s.there, &marks) };
-        Ok(Study { slope: self.slope, domain, k, marks, spans, lines, symmetry, period: self.period, ranged })
+        let symmetry = if ranged { None } else { self.symmetry(&whole, &marks) };
+        Ok(Study { slope: self.slope, domain, k, marks, spans, lines, symmetry, period: self.period, ring, ranged })
     }
 
     /// The shortest step after which the function is the same again
@@ -310,30 +361,79 @@ impl Work {
         let u = Reader::default().read(&self.f)?;
         (1..=12).map(|n| step.scale(&Rat::int(n))).find(|t| repeats(&u, self.v, t))
     }
+    /// The same from the formula alone: x stands only in sines, cosines and tangents
+    fn own_period(&self) -> Option<Frac> {
+        fn step(u: &Frac, v: K, all: &mut Vec<Frac>) -> Option<()> {
+            for k in u.kernels().into_iter().filter(|k| has(*k, v)) {
+                let kind = kernel(k);
+                match &*kind {
+                    Kernel::Fn(Func::Sin | Func::Cos | Func::Tan, a) => {
+                        // k in sin(k x + c)
+                        let next = put(&a[0], v, &Frac::sum(Sum::kernel(v)).add(&Frac::int(1))?).ok()?;
+                        let by = next.sub(&a[0])?;
+                        if by.is_fixed() {
+                            let by = if sign_of(&by)? < 0 { by.neg() } else { by };
+                            all.push(pi().scale(&Rat::int(2)).div(&by)?);
+                        } else {
+                            step(&a[0], v, all)?;
+                        }
+                    }
+                    Kernel::Fn(_, a) => a.iter().try_for_each(|a| step(a, v, all))?,
+                    Kernel::Exp(a) => step(a, v, all)?,
+                    Kernel::Root(_, s) | Kernel::Abs(s) => step(&Frac::sum(s.clone()), v, all)?,
+                    _ => return None,
+                }
+            }
+            Some(())
+        }
+        let u = Reader::default().read(&self.f)?;
+        let mut all = vec![];
+        step(&u, self.v, &mut all)?;
+        let mut t = all.pop()?;
+        for s in all {
+            let n = ratio(&s, &t)?.n;
+            t = t.scale(&Rat::whole(n));
+        }
+        (1..=6).rev().map(|n| t.scale(&Rat::frac(1, n))).find(|t| repeats(&u, self.v, t))
+    }
 
     fn point(p: &Frac) -> Option<Point> {
         let q = p.as_rat().map_or(Q::NONE, |r| r.q());
         Some(Point { i: if q.known() { q.interval() } else { p.interval()? }, q })
     }
-    fn mark(&self, p: &Frac, slope: Slope, beside: [bool; 2]) -> Result<Mark, Fail> {
+    fn mark(&self, p: &Frac, slope: Slope, spans: [Span; 2]) -> Result<Mark, Fail> {
+        let beside = spans.map(|s| s != Span::Nothing);
         let place = Self::point(p).ok_or(Fail::Hard)?;
         let rough = is_rough(p);
         let x = Num { e: neat(p), i: place.i, rough: rough || matches!(neat(p), Expr::Near(_)) };
-        let y = if slope == Slope::Gap { None } else { Some(self.value(&x, place)?) };
+        let y = if slope == Slope::Gap { None } else { Some(self.value(p, &x, place)?) };
         // Where there is a derivative, there is no jump.
         if let (Slope::Zero | Slope::Any, Some(v)) = (slope, &y) {
             return Ok(Mark { x, slope, sides: beside.map(|b| b.then(|| v.clone())), y, joined: true });
         }
         let mut sides = [None, None];
+        let u = Reader::default().read(&self.f);
+        // √u, |u| and ln(u) have no jumps wherever they have a value.
+        let whole = u.as_ref().is_some_and(|u| u.kernels().iter().all(|k| continuous(*k, self.v)));
+        let pole = x.rough && y.is_none() && u.is_some_and(|u| self.grows(&u, p));
         for (i, dir) in [-1, 1].into_iter().enumerate().filter(|d| beside[d.0]) {
-            sides[i] = Some(self.side(&x, place, dir, y.as_ref())?);
+            sides[i] = Some(match (&y, spans[i]) {
+                (Some(y), _) if whole => y.clone(),
+                // It rises to ∞ on the left side, and from −∞ on the right side.
+                (_, Span::Rising) if pole => Num::far(-dir),
+                (_, Span::Falling) if pole => Num::far(dir),
+                (y, _) => self.side(&x, place, dir, y.as_ref())?,
+            });
         }
         let joined = y.as_ref().is_some_and(|y| sides.iter().flatten().all(|s| is_same(&s.end(), &y.end())));
         Ok(Mark { x, slope, y, sides, joined })
     }
-    fn value(&self, x: &Num, p: Point) -> Result<Num, Fail> {
-        let (seen, doubt) = with_doubt(|| self.fun.on(p, 0));
-        let seen = seen.filter(|s| s.1 && !doubt).map(|s| s.0);
+    fn value(&self, at: &Frac, x: &Num, p: Point) -> Result<Num, Fail> {
+        let on = |f: &Fun| {
+            let (seen, doubt) = with_doubt(|| f.on(p, 0));
+            seen.filter(|s| s.1 && !doubt).map(|s| s.0)
+        };
+        let seen = on(&self.fun);
         if !x.rough
             && let Ok(a) = recall(Op::Simplify, vec![with(&self.f, &Expr::Var(0), &x.e)])
             && a.sure
@@ -341,7 +441,48 @@ impl Work {
         {
             return if seen.is_some_and(|s| s.and(n.i).is_empty()) { Err(Fail::Mistake) } else { Ok(n) };
         }
+        if x.rough {
+            // √(x³ − 3x − 1) at a zero of x³ − 3x − 1: what is surely 0 there becomes 0.
+            let f = change(&self.f, &mut |e| (matches!(e, Expr::Bin('+' | '-' | '*' | '/' | '^', ..) | Expr::Neg(_) | Expr::Fn(..)) && self.is_0(e, at)).then_some(Expr::Num(0.0)));
+            if letters(&f).is_empty() && let Ok(a) = recall(Op::Simplify, vec![f.clone()]) && a.sure && let Some(n) = Num::exact(a.e) {
+                return Ok(n);
+            }
+            if f != self.f {
+                return on(&Fun::new(&f, &Nobody)).filter(|i| enough(*i)).map(Num::near).ok_or(Fail::Hard);
+            }
+        }
         seen.filter(|i| enough(*i)).map(Num::near).ok_or(Fail::Hard)
+    }
+    /// Has a part of the formula surely a value at a place, and is it 0?
+    fn is_0(&self, e: &Expr, at: &Frac) -> bool {
+        let mut r = Reader::default();
+        let Some(u) = r.read(e) else { return false };
+        let none = |c: &Cond| match c {
+            Cond::NonZero(s) | Cond::Pos(s) => is_zero_at(s, self.v, at),
+            Cond::NonNeg(_) => false,
+            Cond::Power(..) => true,
+        };
+        depends(&u, self.v) && is_zero_at(&u.n, self.v, at) && !is_zero_at(&u.d, self.v, at) && !r.conds.iter().any(none)
+    }
+    /// Does |u| grow without bounds beside a place that is known only by its digits, where u has no value? This is so for 1/s
+    /// and ln(s), if s is 0 there.
+    fn grows(&self, u: &Frac, at: &Frac) -> bool {
+        let other = |s: &Frac| put(s, self.v, at).ok().and_then(|u| u.interval()).is_some_and(|i| i.sign() != 0);
+        let (n, d) = (Frac::sum(u.n.clone()), Frac::sum(u.d.clone()));
+        if is_zero_at(&u.d, self.v, at) {
+            return other(&n);
+        }
+        let log = u.kernels().into_iter().find(|k| matches!(&*kernel(*k), Kernel::Fn(Func::Ln, a) if is_zero_at(&a[0].n, self.v, at) || is_zero_at(&a[0].d, self.v, at)));
+        let Some(log) = log else { return false };
+        // The factor of its highest power
+        let top = |s: &Sum| {
+            let power = |t: &(Vec<(K, Power)>, Rat)| t.0.iter().find(|p| p.0 == log).map_or(Power::int(0), |p| p.1);
+            let most = s.0.iter().map(power).max_by(|a, b| (a.n * b.d).cmp(&(b.n * a.d)))?;
+            let rest = s.0.iter().filter(|t| power(t) == most).map(|t| (t.0.iter().filter(|p| p.0 != log).copied().collect(), t.1.clone()));
+            Some((rest.map(|t| Frac::sum(Sum(vec![t]))).try_fold(Frac::int(0), |s, t| s.add(&t))?, most))
+        };
+        let (Some((c, a)), Some((_, b))) = (top(&u.n), top(&u.d)) else { return false };
+        b.n == 0 && a.n > 0 && other(&c) && other(&d)
     }
     /// Where the function goes beside a place. Since it is monotonic there, it goes somewhere.
     fn side(&self, x: &Num, p: Point, dir: i32, y: Option<&Num>) -> Result<Num, Fail> {
@@ -374,7 +515,11 @@ impl Work {
         match s.lim {
             Lim::Pole(d) if s.sure => Ok(Num::far(d)),
             Lim::At(i) if s.sure && enough(i) => Ok(Num::near(i)),
-            _ => Err(Fail::Hard),
+            // It is seen, but not proven: a number that is only known by its digits, or an end that could be anywhere.
+            _ => recall(Op::Limit, vec![self.f.clone(), to]).ok().and_then(|a| match a.e.infinite() {
+                Some(_) => Some(Num { e: a.e, i: ALL, rough: true }),
+                None => Some(Num { rough: true, i: ALL, ..Num::exact(a.e)? }),
+            }).ok_or(Fail::Hard),
         }
     }
     fn limit(&self, op: Op, f: &Expr, to: &Expr) -> Option<Num> {
@@ -440,13 +585,21 @@ impl Work {
                 }
                 (zero(), y.clone())
             } else {
-                let m = self.limit(Op::Limit, &bin('/', self.f.clone(), x.clone()), &to).ok_or(Fail::Hard)?;
+                // If f'(x) goes to m, f(x)/x does so, too.
+                let m = self.limit(Op::Limit, &bin('/', self.f.clone(), x.clone()), &to).or_else(|| self.limit(Op::Limit, &self.slope, &to));
+                let Some(m) = m.filter(|_| !y.rough) else {
+                    out.push(Line::Unknown(dir));
+                    continue;
+                };
                 // √x has the slope 0 at the end, but no asymptote.
                 if m.infinite().is_some() || compared(&m, &zero()) == Some(0) {
                     continue;
                 }
                 let rest = bin('-', self.f.clone(), bin('*', m.e.clone(), x.clone()));
-                let b = self.limit(Op::Limit, &rest, &to).ok_or(Fail::Hard)?;
+                let Some(b) = self.limit(Op::Limit, &rest, &to) else {
+                    out.push(Line::Unknown(dir));
+                    continue;
+                };
                 if b.infinite().is_some() || calculus::straight(&self.fun.tape, dir, (m.i, b.i)) {
                     continue;
                 }
@@ -508,17 +661,25 @@ impl Study {
     /// Is the graph highest (1) or lowest (−1) at a column, compared with everything beside it?
     pub fn extremum(&self, i: usize) -> Option<i32> {
         let m = &self.marks[i];
-        if !m.joined || m.y.is_none() || i == 0 {
+        let last = self.marks.len() - 1;
+        let (before, after) = match i {
+            // After a whole period, everything comes again.
+            0 if !self.ring => return None,
+            _ if i == last && !self.ring => return None,
+            _ if i == 0 || i == last => (self.spans[last - 1], self.spans[0]),
+            _ => (self.spans[i - 1], self.spans[i]),
+        };
+        if m.y.is_none() || !m.joined || (i == 0 || i == last) && !(self.marks[0].joined && self.marks[last].joined) {
             return None;
         }
-        match (self.spans[i - 1], self.spans.get(i)?) {
+        match (before, after) {
             (Span::Rising, Span::Falling) => Some(1),
             (Span::Falling, Span::Rising) => Some(-1),
             _ => None,
         }
     }
-    /// The largest (1) or smallest (−1) value and the columns where it is. None if there is none, and `Err` if that is not known.
-    pub fn most(&self, dir: i32) -> Result<Option<(Num, Vec<usize>)>, ()> {
+    /// The largest (1) or smallest (−1) value and the columns where it is
+    pub fn most(&self, dir: i32) -> Most {
         let mut best: Option<Num> = None;
         for n in self.marks.iter().flat_map(|m| m.sides.iter().flatten().chain(&m.y)) {
             best = Some(match best {
@@ -528,14 +689,14 @@ impl Study {
                     Some(c) if c == dir => n.clone(),
                     Some(_) => b,
                     // Two rounded numbers that are too close
-                    None => return Err(()),
+                    None => return Most::Unknown,
                 },
             });
         }
-        let Some(b) = best.filter(|b| b.infinite().is_none()) else { return Ok(None) };
+        let Some(b) = best.filter(|b| b.infinite().is_none()) else { return Most::Nothing };
         let is = |m: &Mark| m.y.as_ref().is_some_and(|y| *y == b || compared(y, &b) == Some(0));
         let at: Vec<usize> = (0..self.marks.len()).filter(|&i| is(&self.marks[i])).collect();
-        Ok((!at.is_empty()).then_some((b, at)))
+        if at.is_empty() { Most::Nothing } else { Most::At(b, at) }
     }
 }
 
@@ -549,7 +710,7 @@ mod tests {
     }
     fn num(n: &Num) -> String {
         match n.infinite() {
-            Some(d) => if d > 0 { "+∞" } else { "−∞" }.into(),
+            Some(d) => format!("{}{}", if n.rough { "≈" } else { "" }, if d > 0 { "+∞" } else { "−∞" }),
             None => format!("{}{}", if n.rough { "≈" } else { "" }, text(&n.e)),
         }
     }
@@ -585,6 +746,7 @@ mod tests {
         for l in &s.lines {
             out += &match l {
                 Line::Vertical(x) => format!("; x = {}", num(x)),
+                Line::Unknown(dir) => format!("; y = ? ({}∞)", if *dir < 0 { "−" } else { "+" }),
                 Line::Other { m, b, left, right } => format!("; y = {}·x + {}{}", num(m), num(b), if *left && *right { "" } else if *left { " (−∞)" } else { " (+∞)" }),
             };
         }
@@ -598,9 +760,9 @@ mod tests {
         }
         for (dir, name) in [(1, "largest"), (-1, "smallest")] {
             match s.most(dir) {
-                Ok(Some((n, at))) => out += &format!("; {name} {} at {}", num(&n), at.iter().map(|&i| num(&s.marks[i].x)).collect::<Vec<_>>().join(", ")),
-                Ok(None) => {}
-                Err(()) => out += &format!("; {name} ?"),
+                Most::At(n, at) => out += &format!("; {name} {} at {}", num(&n), at.iter().map(|&i| num(&s.marks[i].x)).collect::<Vec<_>>().join(", ")),
+                Most::Nothing => {}
+                Most::Unknown => out += &format!("; {name} ?"),
             }
         }
         out
@@ -620,6 +782,36 @@ mod tests {
         }
     }
     /// Not a test: shows the tables of the formulas in a file.
+    /// Functions from schoolbooks and their tables, which were checked by hand. With WRITE, the file is written anew.
+    #[test]
+    fn tables() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/studies.txt");
+        let old = std::fs::read_to_string(path).unwrap();
+        let new: String = old.lines().filter(|l| !l.is_empty() && !l.starts_with(' ')).map(|l| format!("{l}\n    {}\n", show(l))).collect();
+        if std::env::var("WRITE").is_ok() {
+            std::fs::write(path, new).unwrap();
+        } else if let Some((a, b)) = new.lines().zip(old.lines()).find(|(a, b)| a != b) {
+            panic!("{a}\ninstead of\n{b}");
+        }
+    }
+    /// Nothing contradicts itself, whatever the formula is.
+    #[test]
+    fn random_studies() {
+        let (mut bad, mut good, mut all) = (vec![], 0, 0);
+        for i in super::super::tests::seeds(150) {
+            let mut c = super::super::check::Chance(i.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+            let depth = 1 + c.next(4) as u32;
+            let f = super::super::tests::formula(&mut c, depth, false);
+            all += 1;
+            match study(&f, &Expr::Var(0), None) {
+                Ok(_) => good += 1,
+                Err(Fail::Mistake) => bad.push(format!("{i}: {}", text(&f))),
+                Err(_) => {}
+            }
+        }
+        println!("{all} functions, {good} tables");
+        assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+    }
     #[test]
     #[ignore]
     fn shown() {

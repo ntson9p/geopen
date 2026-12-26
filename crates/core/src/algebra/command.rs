@@ -626,9 +626,32 @@ fn rewritten(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
                 _ => Way::Factor,
             };
             let r = alone(|| flat(&rewrite(&f, way)?, &|e| rewrite(e, way))).ok_or(Fail::Hard)?;
-            judged(alike(&f, &r), r)
+            let v = match alike(&f, &r) {
+                Verdict::Unknown if letters(&f).is_empty() => inside(&f).map_or(Verdict::Unknown, |g| alike(&g, &r)),
+                v => v,
+            };
+            judged(v, r)
         }
     }
+}
+/// The same number, but what is under a root or in a function is simplified before. For √(1 − 2 sin²(π/4)), the numbers of the
+/// machine cannot tell whether it is 0 or has no value, but for √0 they can.
+fn inside(f: &Expr) -> Option<Expr> {
+    let mut any = false;
+    let short = |e: &Expr| recall(Op::Simplify, vec![e.clone()]).ok().filter(|a| a.sure && a.e != *e).map(|a| a.e);
+    let e = change(f, &mut |e| {
+        let r = match e {
+            Expr::Fn(f, v) => {
+                let w: Vec<Expr> = v.iter().map(|a| short(a).unwrap_or_else(|| a.clone())).collect();
+                (w != *v).then_some(Expr::Fn(*f, w))
+            }
+            Expr::Bin('^', a, n) => short(a).map(|a| Expr::Bin('^', Box::new(a), n.clone())),
+            _ => None,
+        };
+        any |= r.is_some();
+        r
+    });
+    any.then_some(e)
 }
 
 /// Is it the same formula, written in another way?

@@ -1229,8 +1229,8 @@ fn is_wide(to: &To) -> bool {
 /// Do the values come closer and closer to the limit? This is no proof, but algebra has one, and only a mistake is looked for.
 fn nearer(f: &Expr, to: &To, end: &End, limit: Option<I>) -> Option<bool> {
     let f = Fun::new(f, &Nobody);
-    let at = |k: i32| {
-        let d = 10f64.powi(k);
+    let at = |k: f64| {
+        let d = 10f64.powf(k);
         let x = match (to, place(to)?) {
             (_, Place::Beside(p, dir)) => p.i.mid() + f64::from(dir) / d,
             (To::Far(dir), _) => f64::from(*dir) * d,
@@ -1243,16 +1243,21 @@ fn nearer(f: &Expr, to: &To, end: &End, limit: Option<I>) -> Option<bool> {
             _ => None,
         }
     };
-    let gaps: Vec<f64> = (1..=8).filter_map(at).collect();
+    let gaps: Vec<f64> = (1..=8).map(f64::from).filter_map(at).collect();
     let (first, last) = (gaps.first()?, gaps.iter().copied().fold(f64::INFINITY, f64::min));
     let falls = gaps.windows(2).filter(|w| w[1] < w[0]).count();
     if gaps.len() > 3 && (last < 1e-4 || falls + 1 >= gaps.len() && last < 0.6 * first) {
         return Some(true);
     }
     // (∛x − 1/1000)/x is positive up to 10^-9.
-    let far: Vec<Option<f64>> = [16, 32, 64, 128, 256].into_iter().filter(|_| is_wide(to)).map(at).skip_while(|v| v.is_none()).collect();
-    let far = far.into_iter().collect::<Option<Vec<f64>>>()?;
-    (far.len() > 2 && far.windows(2).all(|w| w[1] <= w[0]) && far.last() < Some(&1e-4)).then_some(true)
+    let falls = |v: &[f64]| v.len() > 2 && v.windows(2).all(|w| w[1] <= w[0]) && v.last() < Some(&1e-4);
+    let far: Vec<Option<f64>> = [16.0, 32.0, 64.0, 128.0, 256.0].into_iter().filter(|_| is_wide(to)).map(at).skip_while(|v| v.is_none()).collect();
+    if far.into_iter().collect::<Option<Vec<f64>>>().is_some_and(|v| falls(&v)) {
+        return Some(true);
+    }
+    // xˣ/x is too large for a number of the machine from 150 on.
+    let near: Vec<f64> = (1..=40).map(|k| f64::from(k) / 8.0).map_while(at).collect();
+    (near.len() > 7 && falls(&near[near.len() / 2..])).then_some(true)
 }
 
 #[cfg(test)]

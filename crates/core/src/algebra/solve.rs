@@ -187,7 +187,10 @@ pub(super) fn truth(e: &Expr, v: K, range: Option<&(Frac, Frac)>) -> Result<Set,
             };
             let set = match where_true(v, &rd.conds, &u, test, range, 0) {
                 Some(s) => s,
-                None => return by_engine(l, r, &u, &rd.conds, test, v, range),
+                None => match by_parts(l, r, &u, &rd.conds, test, v, range) {
+                    Some(s) => s,
+                    None => return by_engine(l, r, &u, &rd.conds, test, v, range),
+                },
             };
             if disagrees(&set, l, r, test, v, range) {
                 return Err(Why::Mistake);
@@ -226,7 +229,8 @@ fn where_true(v: K, conds: &[Cond], u: &Frac, test: Test, range: Option<&(Frac, 
 /// Where does the engine see it? This gives decimal numbers, like those of eˣ > 3x.
 fn by_engine(l: &Expr, r: &Expr, u: &Frac, conds: &[Cond], test: Test, v: K, range: Option<&(Frac, Frac)>) -> Result<Set, Why> {
     let to = |e: &Expr| super::check::with(e, &name(v), &Expr::Var(0));
-    let f = Fun::new(&bin('-', to(l), to(r)), &Nobody);
+    let e = bin('-', to(l), to(r));
+    let f = Fun::new(&e, &Nobody);
     let ends = match range {
         // A little more than the range, so that its ends lie in it
         Some((a, b)) => a.interval().zip(b.interval()).map(|(a, b)| {
@@ -238,22 +242,122 @@ fn by_engine(l: &Expr, r: &Expr, u: &Frac, conds: &[Cond], test: Test, v: K, ran
             Some(b) => Some((-b, b)),
         },
     };
-    ends.filter(|(a, b)| a.abs().max(b.abs()) < 1e9).and_then(|(a, b)| seen(&f, u, conds, test, v, a, b)).ok_or(Why::Hard)
+    let Some((a, b)) = ends.filter(|(a, b)| a.abs().max(b.abs()) < 1e9) else { return Err(Why::Hard) };
+    let key = [a.to_bits(), b.to_bits()];
+    let s = seen_so_far(|s| s.signs.iter().find(|s| s.0 == e && s.1 == key).map(|s| s.2.clone())).unwrap_or_else(|| {
+        let r = seen(&f, u, conds, v, a, b);
+        seen_so_far(|s| s.signs.push((e, key, r.clone())));
+        r
+    });
+    let Signs { at, on, open } = s.ok_or(Why::Hard)?;
+    let of = |s: Vec<Option<i32>>| s.into_iter().map(|s| s.is_some_and(|s| test.of(s))).collect();
+    let mut set = Set { at, on: of(on), open: of(open), step: None };
+    set.tidy();
+    Ok(set)
 }
-fn seen(f: &Fun, u: &Frac, conds: &[Cond], test: Test, v: K, from: f64, to: f64) -> Option<Set> {
+/// Where a sum is above 0 (which says nothing where it is 0 or has no value), and where it is 0
+struct Signed {
+    more: Set,
+    zero: Set,
+}
+/// The sign of a product from those of its factors, each of which may be easy alone. Only where all of `conds` hold, it has to be
+/// right.
+fn signed(s: &Sum, conds: &[Cond], v: K, range: Option<&(Frac, Frac)>) -> Option<Signed> {
+    let (c, list) = factors(s)?;
+    let all = |b: bool| Set { at: vec![], on: vec![], open: vec![b], step: None };
+    let mut out = Signed { more: all(c.sign() > 0), zero: all(false) };
+    for (f, e) in list {
+        let part = |t: Test| {
+            let u = Frac::sum(f.clone());
+            let set = where_true(v, &[], &u, t, range, 0).or_else(|| if conds.is_empty() { None } else { where_true(v, conds, &u, t, range, 0) }).or_else(|| by_engine(&neat(&u), &Expr::Num(0.0), &u, &[], t, v, range).ok())?;
+            // Outside of a range, nothing is known.
+            range.map_or_else(|| Some(set.clone()), |(a, b)| set.cut(a, b))
+        };
+        let above = |s: Signed| Some(Signed { more: s.zero.with(&s.zero, |z, _| !z)?, zero: s.zero });
+        let one = match &f.0[..] {
+            [(m, _)] if let [(k, Power::ONE)] = &m[..] => match &*kernel(*k) {
+                Kernel::Abs(s) => above(signed(s, conds, v, range)?),
+                Kernel::Root(_, s) => signed(s, conds, v, range),
+                // x^π is 0 at 0, although it is written with a logarithm.
+                Kernel::Exp(u) if let Some((_, b, w)) = super::write::under_log(u) && depends(&b, v) => {
+                    let (n, d) = (signed(&w.n, conds, v, range)?, signed(&w.d, conds, v, range)?);
+                    let up = n.more.with(&d.more, |a, b| a == b)?.with(&n.zero.with(&d.zero, |a, b| a || b)?, |a, z| a && !z)?;
+                    Some(Signed { more: all(true), zero: signed(&b.n, conds, v, range)?.zero.with(&up, |a, b| a && b)? })
+                }
+                Kernel::Exp(_) => Some(Signed { more: all(true), zero: all(false) }),
+                _ => None,
+            },
+            _ => None,
+        };
+        let one = match one {
+            Some(s) => s,
+            None => Signed { more: part(Test::More)?, zero: part(Test::Equal)? },
+        };
+        let one = if e.d == 1 && e.n % 2 == 0 { above(one)? } else { one };
+        out = Signed { more: out.more.with(&one.more, |a, b| a == b)?, zero: out.zero.with(&one.zero, |a, b| a || b)? };
+    }
+    Some(out)
+}
+/// The sign of `l` − `r` at a place, from both sides as they are written
+fn anew(l: &Expr, r: &Expr, v: K, p: &Frac) -> Option<i32> {
+    let mut rd = Reader::default();
+    let mut read = |e: &Expr| rd.read(&super::check::with(e, &name(v), &neat(p)));
+    if is_rough(p) { None } else { sign_of(&read(l)?.sub(&read(r)?)?) }
+}
+/// The sign of a quotient from those of its factors. At π, the engine cannot tell the sign of
+/// (2 cos³x + 4 cos²x + sin x − 2)/(cos x + 1)², but that of the upper part it can. And only so, a zero of x³ − eˣ that is known
+/// by its digits is the same place for |x³ − eˣ| and its derivative.
+fn by_parts(l: &Expr, r: &Expr, u: &Frac, conds: &[Cond], test: Test, v: K, range: Option<&(Frac, Frac)>) -> Option<Set> {
+    // Where there are values
+    let mut there = Set { at: vec![], on: vec![], open: vec![true], step: None };
+    for (i, c) in conds.iter().enumerate() {
+        let (Cond::NonZero(s) | Cond::NonNeg(s) | Cond::Pos(s)) = c else { return None };
+        let s = signed(s, &conds[..i], v, range)?;
+        let s = match c {
+            Cond::NonZero(_) => s.zero.with(&s.zero, |z, _| !z),
+            Cond::NonNeg(_) => s.more.with(&s.zero, |a, z| a || z),
+            _ => s.more.with(&s.zero, |a, z| a && !z),
+        };
+        there = there.with(&s?, |a, b| a && b)?;
+    }
+    if vanishes(u) {
+        let all = test.of(0);
+        return there.with(&there, |a, _| a && all);
+    }
+    let (n, d) = (signed(&u.n, conds, v, range)?, signed(&u.d, conds, v, range)?);
+    let set = n.more.with(&d.more, |a, b| a == b)?.with(&n.zero, |more, zero| test.of(if zero { 0 } else if more { 1 } else { -1 }))?;
+    let set = set.with(&d.zero, |a, z| a && !z)?.with(&there, |a, b| a && b)?;
+    // x^(π − 1) is 0 at 0, but as x^π/x it has no value there. So it is read again with this number.
+    let mut lost = d.zero.with(&there, |a, b| a && b)?;
+    if lost.is_empty() {
+        return Some(set);
+    }
+    if !lost.is_thin() || lost.step.is_some() {
+        return None;
+    }
+    for (p, on) in lost.at.iter().zip(&mut lost.on).filter(|p| *p.1) {
+        *on = test.of(anew(l, r, v, p)?);
+    }
+    set.with(&lost, |a, b| a || b)
+}
+fn seen(f: &Fun, u: &Frac, conds: &[Cond], v: K, from: f64, to: f64) -> Option<Signs> {
     let (s, t) = with_doubt(|| (spots(&f.tape, 0, from, to), tears(&f.tape, from, to, (to - from) * 1e-5))).0;
     let sure = |s: &Spot| s.sure || recognized(&u.n, v, conds, s.p.i).is_some_and(|c| is_single(&u.n, v, &c, s.p.i));
     if !s.all || s.flat || !t.crowds.is_empty() || s.list.len() + t.list.len() > 64 || !s.list.iter().all(sure) || !t.list.iter().all(|t| t.known()) {
         return None;
     }
-    let exact = some(&u.n, v, 0).map_or(vec![], |s| s.0);
-    // Places from left to right, and whether it is true there
-    let mut list: Vec<(I, Q, bool)> = s.list.iter().map(|s| (s.p.i, s.p.q, test.of(0))).collect();
+    let mut exact = some(&u.n, v, 0).map_or(vec![], |s| s.0);
+    // Where there is no value: also −√7 and √7 in ln(x)/(7 − x²)
+    let edges = conds.iter().filter_map(|c| if let Cond::NonZero(s) | Cond::NonNeg(s) | Cond::Pos(s) = c { Some(s) } else { None });
+    let edges: Vec<One> = [&u.d].into_iter().chain(edges).filter_map(|s| some(s, v, 0)).flat_map(|s| s.0).collect();
+    exact.extend(edges);
+    // Places from left to right, and the sign there
+    let mut list: Vec<(I, Q, Option<i32>)> = s.list.iter().map(|s| (s.p.i, s.p.q, Some(0))).collect();
     for t in &t.list {
         let here = match t.here.lim {
-            Lim::Undefined => false,
-            Lim::At(v) if v.sign() != 0 => test.of(v.sign()),
-            Lim::At(v) if v.width() == 0.0 => test.of(0),
+            Lim::Undefined => None,
+            Lim::At(v) if v.sign() != 0 => Some(v.sign()),
+            Lim::At(v) if v.width() == 0.0 => Some(0),
             _ => return None,
         };
         if !list.iter().any(|p| p.0.lo <= t.p.i.hi && t.p.i.lo <= p.0.hi) {
@@ -264,7 +368,7 @@ fn seen(f: &Fun, u: &Frac, conds: &[Cond], test: Test, v: K, from: f64, to: f64)
     if list.windows(2).any(|w| w[0].0.hi >= w[1].0.lo) {
         return None;
     }
-    let mut set = Set { at: vec![], on: vec![], open: vec![], step: None };
+    let mut set = Signs { at: vec![], on: vec![], open: vec![] };
     for i in 0..=list.len() {
         let x = match (i.checked_sub(1).and_then(|i| list.get(i)), list.get(i)) {
             (None, None) => 0.5 * (from + to),
@@ -274,8 +378,8 @@ fn seen(f: &Fun, u: &Frac, conds: &[Cond], test: Test, v: K, from: f64, to: f64)
         };
         let (y, doubt) = with_doubt(|| f.on(Point::at(x), 0));
         set.open.push(match y {
-            None if !doubt => false,
-            Some((y, true)) if y.sign() != 0 => test.of(y.sign()),
+            None if !doubt => None,
+            Some((y, true)) if y.sign() != 0 => Some(y.sign()),
             _ => return None,
         });
         if let Some((p, q, on)) = list.get(i) {
@@ -283,13 +387,32 @@ fn seen(f: &Fun, u: &Frac, conds: &[Cond], test: Test, v: K, from: f64, to: f64)
             set.at.push(match (known, Rat::of(*q)) {
                 (_, Some(r)) => Frac::rat(r),
                 (Some(z), _) => z,
-                _ => Frac::of(Kernel::Zero(vec![], i as u32, [p.lo.to_bits(), p.hi.to_bits()])),
+                _ => rough(if *on == Some(0) { Some(&u.n) } else { None }, f, *p),
             });
             set.on.push(*on);
         }
     }
-    set.tidy();
     Some(set)
+}
+/// Is a sum surely 0 at a place? If the place is known only by its digits, it is a zero of what it was found with.
+pub(super) fn is_zero_at(s: &Sum, v: K, p: &Frac) -> bool {
+    let old: Vec<Sum> = seen_so_far(|m| m.places.iter().filter(|m| m.2 == *p && !m.0.is_zero()).map(|m| m.0.clone()).collect());
+    old.iter().any(|o| s.div_exact(o).is_some()) || put(&Frac::sum(s.clone()), v, p).is_ok_and(|u| vanishes(&u))
+}
+/// A place that is known only by its digits, perhaps a zero of a formula. If the same formula, perhaps with another factor, was
+/// 0 there before, it is the same place: between both, there is no room for two zeros.
+fn rough(s: Option<&Sum>, f: &Fun, p: I) -> Frac {
+    let s = s.map_or(Sum(vec![]), Sum::primitive);
+    let single = |x: I| {
+        let j = f.tape.jet(x, 1);
+        j.def && j.der(1).is_finite() && !j.der(1).has(0.0)
+    };
+    let old = seen_so_far(|m| m.places.iter().find(|m| !s.is_zero() && m.1.lo <= p.hi && p.lo <= m.1.hi && (m.0 == s || m.0 == s.neg()) && single(m.1.or(p))).map(|m| m.2.clone()));
+    old.unwrap_or_else(|| seen_so_far(|m| {
+        let z = Frac::of(Kernel::Zero(vec![], m.places.len() as u32, [p.lo.to_bits(), p.hi.to_bits()]));
+        m.places.push((s, p, z.clone()));
+        z
+    }))
 }
 /// The solution among those with steps between them that is closest to a place
 fn closest(z: &One, i: I) -> Option<Frac> {
@@ -395,7 +518,14 @@ fn equation(l: &Expr, r: &Expr, x: &Expr, v: K, k: &Expr) -> Result<Solved, Why>
                 continue;
             };
             for z in parts {
+                let below = &u.as_ref()?.d;
                 match fits(&rd.conds, v, &z) {
+                    // x^π = x² has the zero 0, but x^(π − 1) = 1 does not.
+                    Some(true) if depends(&Frac::sum(below.clone()), v) && is_zero_at(below, v, &z.at) => match anew(l, r, v, &z.at) {
+                        Some(0) if z.step.is_none() => found.push(z),
+                        Some(_) if z.step.is_none() => {}
+                        _ => whole = false,
+                    },
                     Some(true) => found.push(z),
                     Some(false) => {}
                     None => whole = false,

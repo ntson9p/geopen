@@ -144,7 +144,8 @@ fn fast(lines: &[&str]) -> bool {
     };
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let mut most: Vec<_> = std::thread::scope(|s| {
-        let all: Vec<_> = (0..cores).map(|_| s.spawn(one)).collect();
+        // A browser has less room for calls inside of calls than a computer: a rule that goes on for too long is found here.
+        let all: Vec<_> = (0..cores).map(|_| std::thread::Builder::new().stack_size(512 << 10).spawn_scoped(s, one).unwrap()).collect();
         all.into_iter().flat_map(|t| t.join().unwrap()).collect()
     });
     most.sort_by(|a, b| b.cmp(a));

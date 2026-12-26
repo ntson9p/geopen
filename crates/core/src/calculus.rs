@@ -1228,7 +1228,7 @@ pub fn integral(t: &Tape, a: f64, b: f64, around: (f64, f64)) -> Result<I, bool>
                 let to = x.mid();
                 let ends = (if from == a { around.0 } else { from }, if to == b { around.1 } else { to });
                 // The more work it has been so far, the less is left for the others.
-                let v = shared(1 + (work() - start) / (DIGITS[0] / 2), || integral(&u, from, to, ends))?;
+                let v = shared(1 + (work() - start) / (DIGITS[0] / 4), || integral(&u, from, to, ends))?;
                 sum = sum.add(I::new(v.mig(), v.mag()));
                 // The crossing is not exactly there.
                 let off = t.range(x).mul(I::new(0.0, 2.0 * x.width()));

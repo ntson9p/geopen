@@ -79,7 +79,19 @@ pub fn integral(u: &Frac, v: K, conds: &[Cond], depth: u32) -> Option<Frac> {
     if !depends(u, v) {
         return u.mul(&letter(v));
     }
-    // What does not contain v comes out.
+    // What does not contain v comes out. √2 can come back when the rest is written in its own way, so there is an end to it.
+    let (mut u, mut out) = (u.clone(), Frac::int(1));
+    for _ in 0..3 {
+        let c = constant(&u, v)?;
+        if c.as_rat().is_some_and(|c| c.is_one()) {
+            break;
+        }
+        (u, out) = (u.div(&c)?, out.mul(&c)?);
+    }
+    moved(&u, v, conds, depth)?.mul(&out)
+}
+/// The factor that does not contain v
+fn constant(u: &Frac, v: K) -> Option<Frac> {
     let (mut top, mut below) = (Frac::int(1), Frac::int(1));
     for (s, out) in [(&u.n, &mut top), (&u.d, &mut below)] {
         for (k, e) in s.common() {
@@ -88,10 +100,10 @@ pub fn integral(u: &Frac, v: K, conds: &[Cond], depth: u32) -> Option<Frac> {
             }
         }
     }
-    let c = top.div(&below)?.scale(&u.n.content());
-    if c.as_rat().is_none_or(|c| !c.is_one()) {
-        return integral(&u.div(&c)?, v, conds, depth)?.mul(&c);
-    }
+    Some(top.div(&below)?.scale(&u.n.content()))
+}
+/// The same without such a factor
+fn moved(u: &Frac, v: K, conds: &[Cond], depth: u32) -> Option<Frac> {
     if moving(u, v) == [v] {
         return rational(u, v, conds);
     }
