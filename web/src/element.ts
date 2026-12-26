@@ -2273,10 +2273,16 @@ export class GeoPen extends Base {
       cancelPress();
       if (e.pointerType === "touch" && this.tool === "move") {
         const [x, y] = spot(e);
-        this.#press = setTimeout(() => {
-          this.#fig.stop();
-          this.#contextMenu(i, x, y, true);
-        }, 600) as unknown as number;
+        // The finger has to rest for 600 ms, counted in steps: while a slow phone draws, movements of the finger wait and a
+        // single timer would come before them. This way a page that is busy uses up one step, however long it takes.
+        const rest = (steps: number) => {
+          this.#press = setTimeout(() => {
+            if (steps > 1) return rest(steps - 1);
+            this.#fig.stop();
+            this.#contextMenu(i, x, y, true);
+          }, 100) as unknown as number;
+        };
+        rest(6);
       }
     });
     c.addEventListener("pointermove", (e) => {

@@ -20,7 +20,7 @@ const html = `<!doctype html><html lang="en"><title>Phone</title><meta name="vie
 for(const k of ["pointerdown","pointermove","pointerup"])addEventListener(k,e=>{const l=last[e.pointerId];
   if(k!=="pointerup")last[e.pointerId]=[e.clientX,e.clientY];else if(l&&!e.clientX&&!e.clientY){const r=e.composedPath()[0].getBoundingClientRect();
   for(const [n,v] of Object.entries({clientX:l[0],clientY:l[1],x:l[0],y:l[1],offsetX:l[0]-r.left,offsetY:l[1]-r.top}))Object.defineProperty(e,n,{value:v})}},true)
-window.seen=[];for(const k of ["pointerdown","pointermove","pointerup","pointercancel","click","keydown","input"])addEventListener(k,e=>seen.push([k,Math.round(performance.now()),Math.round(e.clientX??0),Math.round(e.clientY??0),e.key??e.data??e.pointerId??""]),true)</script>
+window.seen=[];for(const k of ["pointerdown","pointermove","pointerup","pointercancel","click","keydown","input"])addEventListener(k,e=>seen.push([k,Math.round(performance.now()),Math.round(e.clientX??0),Math.round(e.clientY??0),e.key??e.data??e.pointerId??"",Math.round(e.timeStamp)]),true)</script>
 <script type="module" src="geopen.js"></script><geo-pen lang="en"></geo-pen>`;
 const shots = join(import.meta.dirname, "../phone");
 mkdirSync(shots, { recursive: true });

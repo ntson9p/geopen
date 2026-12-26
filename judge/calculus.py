@@ -112,7 +112,8 @@ def judge(c):
                 y = t.raw(X)
                 if y is not None and y == 0: continue
                 # No calculation with 16 digits tells more about where ln(x^2 + 1) is 1e-11. But it has to be in there.
-                if hi - lo <= 1e-11:
+                # The program promises places to 1e-10, and this proves that there is a zero between the two ends.
+                if hi - lo <= 1e-10 * (1 + abs(x)):
                     p, q = (arb(v) * (1 + s * arb(2) ** -50) for v, s in ((lo, -1 if lo > 0 else 1), (hi, 1 if hi > 0 else -1)))
                     if (t.sign(p, 0) or 0) * (t.sign(q, 0) or 0) < 0 and continuous(t, (p + q) / 2, (q - p) / 2, arb(10) ** -60): continue
                     # The end of a root: values on one side only, and 0 at the end itself

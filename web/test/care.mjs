@@ -606,6 +606,44 @@ test("sizes, labels and draggable parents of a page", async (t) => {
     ["height:100%", "height:auto", "height:auto;aspect-ratio:2", "height:200px"].map((s) => `<section style="width:300px"><geo-pen style="${s}"></geo-pen></section>`).join("")),
 });
 
+test("a slow page does not take a moving finger for a resting one", async (t) => {
+  await t.run("q = Cube((0,0,0), (2,0,0))");
+  await t.g((g) => (g.layout = "3d"));
+  await t.settle();
+  // The page is busy after the finger has come down, like a slow phone that draws.
+  await t.p.evaluate(() => {
+    window.busy = 0;
+    addEventListener("pointerdown", () => {
+      for (const s = performance.now(); performance.now() - s < busy; );
+    });
+  });
+  const cdp = await t.p.context().newCDPSession(t.p);
+  const send = (type, ...p) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: p.map(([x, y], id) => ({ x, y, id })) });
+  const [x, y] = await t.p.evaluate(() => {
+    const r = document.querySelector("geo-pen").shadowRoot.querySelectorAll("canvas")[1].getBoundingClientRect();
+    return [r.left + 30, r.top + r.height * 0.8];
+  });
+  const angle = () => t.g((g) => JSON.parse(g.save()).view3[0]);
+  const menu = () => t.g((g) => !!g.shadowRoot.querySelector(".pop .item"));
+  for (const [busy, rests] of [[0, false], [800, false], [0, true], [300, true]]) {
+    const before = await angle();
+    await t.p.evaluate((n) => (window.busy = n), busy);
+    const all = [send("touchStart", [x, y])];
+    if (rests) await t.p.waitForTimeout(busy + 900);
+    else for (let i = 1; i <= 8; i++) {
+      await t.p.waitForTimeout(20);
+      all.push(send("touchMove", [x + 15 * i, y - 5 * i]));
+    }
+    all.push(send("touchEnd"));
+    await Promise.all(all);
+    // Longer than a finger has to rest
+    await t.p.waitForTimeout(800);
+    await t.settle();
+    eq([await menu(), Math.abs((await angle()) - before) > 0.2], [rests, !rests], `busy for ${busy} ms, ${rests ? "resting" : "moving"}`);
+    if (rests) await t.p.keyboard.press("Escape");
+  }
+}, { engine: "chromium", context: { hasTouch: true } });
+
 test("a finger that was lifted while the figure was away", async (t) => {
   await t.run("A = (1,1)");
   const cdp = await t.c.newCDPSession(t.p);
