@@ -7,6 +7,7 @@ use std::fmt::Write;
 use std::hash::{DefaultHasher, Hasher};
 
 use super::alone;
+use super::int::{Int, Rat};
 use super::check::{Verdict, change, compare, equal, letters, primitive, with};
 use super::simplify::{Way, all, bin, flat, rewrite};
 use super::solve::{Why, solve};
@@ -690,9 +691,14 @@ pub fn exact_number(e: &Expr, v: f64, digits: usize, most: usize, s: &dyn Scope)
         return None;
     }
     // Everything can be seen in 0.25.
-    let whole = |v: f64| Expr::Num(v);
-    let r = (v * 10f64.powi(digits as i32)).round();
-    if r.abs() < 1e15 && equal(&a.e, &bin('/', whole(r), whole(10f64.powi(digits as i32)))) == Verdict::Same && (w * 10f64.powi(digits as i32) - r).abs() < 1e-9 {
+    let unit = 10f64.powi(digits as i32);
+    let r = (v * unit).round();
+    let said = || {
+        // e⁻¹⁰⁰ − 2 is not −2, although no number of the machine lies between them.
+        let q = alone(|| super::read::Reader::default().read(&a.e)?.as_rat())?;
+        Some(q == Rat::whole(Int::of(r as i64)).div(&Rat::whole(Int::of(unit as i64))))
+    };
+    if r.abs() < 1e15 && (w * unit - r).abs() < 1e-9 && said() == Some(true) {
         return Some(None);
     }
     let t = crate::show::formula(&a.e, s);

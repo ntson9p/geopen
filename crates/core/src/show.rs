@@ -352,7 +352,7 @@ fn write(e: &Expr, s: &dyn Scope) -> Part {
             }
             let up = match r.v {
                 Some(n) if n.fract() == 0.0 && n.abs() < 1000.0 => {
-                    show_num(n).chars().map(|c| if c == '-' { '⁻' } else { UP[c.to_digit(10).unwrap_or(0) as usize] }).collect()
+                    raised(&show_num(n))
                 }
                 _ => format!("^{}", r.at(6)),
             };
@@ -370,8 +370,8 @@ fn write(e: &Expr, s: &dyn Scope) -> Part {
         Expr::Bin('≈', a, b) => {
             // x ≈ 0.75 + 2kπ
             let b = match &**b {
-                Expr::Near(v) => number(*v, small(*v, s.digits())),
-                Expr::Bin('+', n, t) if let Expr::Near(v) = **n => format!("{} + {}", number(v, small(v, s.digits())), at(t, 2)),
+                Expr::Near(v) => about(*v, s.digits()),
+                Expr::Bin('+', n, t) if let Expr::Near(v) = **n => format!("{} + {}", about(v, s.digits()), at(t, 2)),
                 b => at(b, 2),
             };
             Part::new(format!("{} ≈ {b}", at(a, 2)), 1)
@@ -430,13 +430,28 @@ fn write(e: &Expr, s: &dyn Scope) -> Part {
 fn small(v: f64, d: usize) -> usize {
     if v != 0.0 && v.abs() * 10f64.powi(d as i32) < 1.0 { (1.0 - v.abs().log10().floor()).min(300.0) as usize } else { d }
 }
+/// 2.06·10⁻⁹ rather than 0.0000000021
+fn about(v: f64, d: usize) -> String {
+    if v == 0.0 || v.abs() >= 1e-6 {
+        return number(v, small(v, d));
+    }
+    let t = format!("{v:.d$e}");
+    let (t, n) = t.split_once('e').unwrap_or((&t, "0"));
+    format!("{}·10{}", number(t.parse().unwrap_or(0.0), d), raised(n))
+}
+/// A whole number as an exponent
+fn raised(n: &str) -> String {
+    n.chars().map(|c| if c == '-' { '⁻' } else { UP[c.to_digit(10).unwrap_or(0) as usize] }).collect()
+}
 /// The first digits of a number that has no end: 1.49… for 1.4953
 fn endless(e: &Expr, d: usize) -> Option<String> {
     let Expr::Near(v) = e else { return None };
     let (size, unit) = (v.abs(), 10f64.powi(d as i32));
     // Not for 1.2999999999999998, which is 1.3 without the noise
     if size * unit < 1.0 {
-        return Some(number(*v, small(*v, d)) + "…");
+        // 2.06…·10⁻⁹
+        let t = about(*v, d);
+        return Some(t.split_once('·').map_or_else(|| format!("{t}…"), |(a, b)| format!("{a}…·{b}")));
     }
     if size > 1e9 || (size * unit - (size * unit).round()).abs() < 1e-9 * size * unit {
         return Some(number(*v, d) + "…");

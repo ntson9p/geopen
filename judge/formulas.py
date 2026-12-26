@@ -1,4 +1,4 @@
-"""Random formulas and views: formulas.py seed count [mix|any|steps|logs|school|algebra|far|bare] > cases"""
+"""Random formulas and views: formulas.py seed count [mix|any|steps|logs|school|algebra|far|bare|tiny] > cases"""
 import random, sys
 r = random.Random(int(sys.argv[1]))
 kind = sys.argv[3] if len(sys.argv) > 3 else "mix"
@@ -90,10 +90,18 @@ def bare():
     s = f"({w()}+{w()}-{pick(['2', '2', '2.01', '1.9', '1.99', '1.5', '2.2'])})"
     return pick("sqrt(%);ln(%);%^0.5;x*sqrt(%);sqrt(%)+1;abs(x)+sqrt(%);1/sqrt(%);acos(%+2);asin(%-1.02);sqrt(%)/x;floor(sqrt(%));min(sqrt(%), x);sqrt(sqrt(%));sqrt(%)*sin(x);If(%>0, x);sqrt(%)*0".split(";")).replace("%", s)
 
+# Zeros closer to a gap or an end than the numbers of the machine can be. The judges of graphs and commands do not look at
+# places this close to each other, so this kind is only for calculus and algebra.
+def tiny():
+    u = pick(["x", "x", "abs(x)", "(x-1)", "(x+2)", "(1-x)", "abs(x-1/2)", "x^2", "(3*x-1)", "sqrt(x)"])
+    n = lambda: pick(["40", "100", "300", "700", "750", "1000", "2000"])
+    l = lambda: pick([f"(ln({u})+{n()})", f"(log({u})+{n()})", f"(1/ln({u})+0.001)", f"(({u})^0.01-0.001)", f"(({u})^2-10^(-{n()}))", f"(ln({u})^2-{n()}^2)", f"(sqrt({u})-10^(-{n()}))"])
+    return pick([l(), l(), f"{l()}*{l()}", f"{l()}*x", f"1/{l()}+1", f"{l()}/{u}", f"cbrt({l()})", f"{l()}^2", f"exp({l()}/100)-2", f"abs({l()})-1", f"x+{l()}"])
+
 n = 0
 while n < int(sys.argv[2]):
     way = kind if kind != "mix" else pick(["any"] * 6 + ["steps", "logs", "school", "school", "algebra", "algebra", "far", "bare"])
-    f = {"any": lambda: e(pick([2, 3, 3, 4])), "steps": steps, "logs": logs, "school": school, "algebra": algebra, "far": far, "bare": bare}[way]()
+    f = {"any": lambda: e(pick([2, 3, 3, 4])), "steps": steps, "logs": logs, "school": school, "algebra": algebra, "far": far, "bare": bare, "tiny": tiny}[way]()
     if "x" not in f.replace("exp", "").replace("max", ""): continue
     c, w = pick([0, 0, 0, 1, -2, 0.3]), pick([10, 10, 10, 4, 1, 40, 0.01])
     d, h = pick([0, 0, 1]), pick([8, 8, 4, 2, 30])

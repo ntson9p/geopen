@@ -340,17 +340,18 @@ impl Writer<'_> {
         let mut c = c.clone();
         for (n, v) in &roots {
             // 10^(7/20) rather than ²⁰√10000000, and 10^(27/20) rather than 10·²⁰√10000000
-            let (j, b) = (1..=v.bits() as u32).rev().find_map(|j| Some((i64::from(j), v.root(j)?))).unwrap_or((1, v.clone()));
+            let (b, j) = v.power();
             if *n <= 12 && (*n < 5 || j == 1 || v.bits() <= 10) {
                 top.push(self.root(*n, &Sum::rat(Rat::whole(v.clone())), 1));
                 continue;
             }
-            let mut e = Rat::frac(j, *n);
+            let mut e = Rat::frac(i64::from(j), *n);
             let (whole, up) = if c.d.is_one() { (c.n.abs(), 1) } else { (c.d.clone(), -1) };
             if (c.d.is_one() || c.n.abs().is_one())
-                && let Some(m) = (1..=whole.bits() as i32 + 1).find(|m| b.pow(*m as u32) == whole)
+                && let (base, m) = whole.power()
+                && base == b
             {
-                e = e.add(&Rat::int(i64::from(m * up)));
+                e = e.add(&Rat::int(i64::from(m) * up));
                 c = Rat::int(i64::from(c.sign()));
             }
             top.push(Expr::Bin('^', bx(rat(&Rat::whole(b))), bx(rat(&e))));

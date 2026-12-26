@@ -214,7 +214,8 @@ pub fn tears(t: &Tape, a: f64, b: f64, px: f64) -> Tears {
             continue;
         }
         let m = l + (r0 - l) * 0.5;
-        if r0 - l <= px || m <= l || m >= r0 {
+        // Between 0 and 10⁻³⁰⁸ there are as many numbers of the machine as between 1 and 2.
+        if r0 - l <= px || m <= l || m >= r0 || r.evals > 30_000 {
             join(&mut groups, l, r0);
         } else {
             todo.push((m, r0));
@@ -346,8 +347,11 @@ fn refine(t: &Tape, g: I, size: f64, budget: &mut usize, list: &mut Vec<Special>
             let gap = s.gap();
             let p = s.p.i;
             let covers = |s: &Side, d: f64| d <= 0.0 || (s.whole || s.lim == Lim::Undefined && s.sure) && s.reach >= d;
-            // An undefined side can also be proven piece by piece.
-            let far = |s: &Side, l: f64, r: f64| s.lim == Lim::Undefined && s.sure && (l >= r || t.jet(I::new(l, r), 1).is_none());
+            // Both can also be proven piece by piece: x + ln(x) + 20 is 0 close to its end, and its sign is known only up to there.
+            let far = |s: &Side, l: f64, r: f64| {
+                let out = s.lim == Lim::Undefined && s.sure;
+                (out || s.whole && s.reach > 0.0) && (l >= r || Some(t.jet(I::new(l, r), 1)).is_some_and(|j| if out { j.is_none() } else { j.def && j.cont }))
+            };
             let [l, r] = &s.sides;
             let fine = (covers(l, p.hi - g.lo) || far(l, g.lo, (p.lo - l.reach).next_up().min(p.lo.next_down())))
                 && (covers(r, g.hi - p.lo) || far(r, (p.hi + r.reach).next_down().max(p.hi.next_up()), g.hi));

@@ -143,6 +143,45 @@ fn div_mag(a: &[u32], b: &[u32]) -> (Vec<u32>, Vec<u32>) {
     trim(&mut r);
     (q, r)
 }
+/// Many steps of Euclid's algorithm at once (Lehmer's method, Knuth's algorithm L): the first 62 binary digits of both numbers
+/// tell most quotients. The result is `(p, q, r, s)` for the pair `p a + q b`, `r a + s b`, or None if they tell nothing. `a` must
+/// be the larger number.
+fn steps_at_once(a: &[u32], b: &[u32]) -> Option<[i64; 4]> {
+    if cmp_mag(a, b) == Ordering::Less {
+        return None;
+    }
+    let n = a.len();
+    let digit = |v: &[u32], i: usize| n.checked_sub(i).and_then(|i| v.get(i)).map_or(0, |d| u128::from(*d));
+    let top = |v: &[u32]| ((digit(v, 1) << 64 | digit(v, 2) << 32 | digit(v, 3)) << a[n - 1].leading_zeros() >> 34) as i64;
+    let (mut x, mut y) = (top(a), top(b));
+    let (mut p, mut q, mut r, mut s) = (1i64, 0i64, 0i64, 1i64);
+    // The quotient is known if it is the same for the lowest and the highest numbers with these digits.
+    while y + r != 0 && y + s != 0 {
+        let k = (x + p) / (y + r);
+        if k != (x + q) / (y + s) || k >= 1 << 31 {
+            break;
+        }
+        let (t, u) = (p - k * r, q - k * s);
+        if t.abs().max(u.abs()) >= 1 << 30 {
+            break;
+        }
+        (p, q, r, s) = (r, s, t, u);
+        (x, y) = (y, x - k * y);
+    }
+    (q != 0).then_some([p, q, r, s])
+}
+/// `p a + q b`, which is not negative, for `p` and `q` with different signs below 2³⁰
+fn mix_mag(a: &[u32], b: &[u32], p: i64, q: i64) -> Vec<u32> {
+    let mut c = 0i64;
+    let mut out: Vec<u32> = Vec::with_capacity(a.len());
+    for (i, d) in a.iter().enumerate() {
+        c += p * i64::from(*d) + q * i64::from(b.get(i).copied().unwrap_or(0));
+        out.push(c as u32);
+        c >>= 32;
+    }
+    trim(&mut out);
+    out
+}
 
 #[allow(clippy::should_implement_trait)] // `a.add(&b)` reads like the other steps
 impl Int {
@@ -270,7 +309,8 @@ impl Int {
     }
     pub fn mod_small(&self, m: u32) -> u32 {
         let (n, d) = self.parts();
-        let r = div_digit(&d, m).1;
+        super::burn(d.len() / 4);
+        let r = d.iter().rev().fold(0, |r, &d| (r << 32 | u64::from(d)) % u64::from(m)) as u32;
         if n && r > 0 { m - r } else { r }
     }
     pub fn gcd(&self, o: &Int) -> Int {
@@ -285,6 +325,13 @@ impl Int {
             }
             if b.is_zero() {
                 return a;
+            }
+            if let (Large(_, x), Large(_, y)) = (&a.0, &b.0)
+                && let Some([p, q, r, s]) = steps_at_once(x, y)
+            {
+                super::burn(3 + x.len() / 12);
+                (a, b) = (Int::make(false, mix_mag(x, y, p, q)), Int::make(false, mix_mag(x, y, r, s)));
+                continue;
             }
             let r = a.div_rem(&b).1;
             (a, b) = (b, r);
@@ -333,6 +380,31 @@ impl Int {
         }
         let r = self.root_floor(n);
         (r.pow(n) == *self).then_some(r)
+    }
+    /// The smallest whole number that this one is a power of, and which power: 64 = 2⁶. For positive numbers
+    pub fn power(&self) -> (Int, u32) {
+        let prime = |n: u32| n > 1 && (2..).take_while(|k| k * k <= n).all(|k| !n.is_multiple_of(k));
+        // Fermat: for a prime number q = k p + 1, the (q − 1)/p-th power of a p-th power leaves the remainder 0 or 1.
+        let could = |v: &Int, p: u32| {
+            (1..).map(|k| k * p + 1).filter(|&q| prime(q)).take(3).all(|q| {
+                let (mut r, mut n, mut out) = (u64::from(v.mod_small(q)), (q - 1) / p, 1);
+                while n > 0 {
+                    if n & 1 == 1 {
+                        out = out * r % u64::from(q);
+                    }
+                    (r, n) = (r * r % u64::from(q), n >> 1);
+                }
+                out <= 1
+            })
+        };
+        let (mut v, mut n, mut p) = (self.clone(), 1, 2);
+        while (p as usize) < v.bits() {
+            match if could(&v, p) { v.root(p) } else { None } {
+                Some(r) => (v, n) = (r, n * p),
+                None => p = (p + 1..).find(|&p| prime(p)).unwrap_or(u32::MAX),
+            }
+        }
+        (v, n)
     }
     pub fn shl(&self, n: usize) -> Int {
         let (neg, d) = self.parts();
@@ -633,6 +705,35 @@ mod tests {
     }
 
     #[test]
+    fn common_divisors_like_step_by_step() {
+        let slow = |a: &Int, b: &Int| {
+            let (mut a, mut b) = (a.abs(), b.abs());
+            while !b.is_zero() {
+                (a, b) = (b.clone(), a.div_rem(&b).1);
+            }
+            a
+        };
+        let mut r = rng(31);
+        for i in 0..5000 {
+            let (a, b, c) = (any(&mut r, 8), any(&mut r, 8), any(&mut r, 4));
+            let (a, b) = (a.mul(&c), if i % 3 == 0 { a.mul(&b).add(&c) } else { b.mul(&c) });
+            assert_eq!(a.gcd(&b), slow(&a, &b), "{a} {b}");
+        }
+        // Fibonacci's numbers need the most steps, and numbers beside each other the largest quotients.
+        let (mut a, mut b) = (Int::ZERO, Int::ONE);
+        for i in 0..1000 {
+            (a, b) = (b.clone(), a.add(&b));
+            if i % 20 > 0 {
+                continue;
+            }
+            let c = b.mul(&b).add(&a);
+            for (x, y) in [(&a, &b), (&b, &a), (&c, &b), (&b, &c), (&b.add(&Int::ONE), &b), (&b, &b)] {
+                assert_eq!(x.gcd(y), slow(x, y), "{x} {y}");
+            }
+        }
+    }
+
+    #[test]
     fn between_two_numbers_of_the_machine() {
         // 2⁵³ + 1 is the first whole number that the machine does not have.
         let i = Int::of((1 << 53) + 1).interval();
@@ -659,6 +760,10 @@ mod tests {
                 assert_eq!(a.pow(n).root(n), Some(a.clone()));
             }
         }
+        for (b, n) in [(2, 1), (2, 6), (10, 2000), (6, 35), (7, 12), (15, 1), (99, 77), (3, 1009)] {
+            assert_eq!(Int::of(b).pow(n).power(), (Int::of(b), n));
+        }
+        assert_eq!((Int::of(1).power(), Int::of(10).pow(500).add(&Int::ONE).power().1), ((Int::of(1), 1), 1));
         assert_eq!((Int::of(-27).root(3), Int::of(-4).root(2), Int::of(8).root(2)), (Some(Int::of(-3)), None, None));
     }
 

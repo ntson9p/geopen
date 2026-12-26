@@ -269,30 +269,78 @@ impl Sum {
     pub fn sub(&self, o: &Sum) -> Sum {
         self.add(&o.neg())
     }
-    /// The product of polynomials whose letters mean nothing. This is what common factors and divisions need.
-    pub fn times(&self, o: &Sum) -> Option<Sum> {
-        spend(4 * self.0.len() * o.0.len())?;
-        let mut out = Vec::with_capacity(self.0.len() * o.0.len());
-        for (m, a) in &self.0 {
-            for (n, b) in &o.0 {
-                out.push((join(m, n)?, a.mul(b)));
+    /// The same without a copy of every term
+    fn minus(self, o: Sum) -> Sum {
+        let mut out = Vec::with_capacity(self.0.len() + o.0.len());
+        let (mut i, mut j) = (self.0.into_iter().peekable(), o.0.into_iter().peekable());
+        loop {
+            let c = match (i.peek(), j.peek()) {
+                (None, None) => return Sum(out),
+                (Some(a), Some(b)) => compare(&a.0, &b.0),
+                (Some(_), None) => Ordering::Less,
+                _ => Ordering::Greater,
+            };
+            let a = if c == Ordering::Greater { None } else { i.next() };
+            let b = if c == Ordering::Less { None } else { j.next() };
+            match (a, b) {
+                (Some((m, a)), Some((_, b))) => {
+                    let s = a.sub(&b);
+                    if !s.is_zero() {
+                        out.push((m, s));
+                    }
+                }
+                (a, b) => {
+                    out.extend(a);
+                    out.extend(b.map(|(m, b)| (m, b.neg())));
+                }
             }
         }
-        Some(Sum::collect(out))
+    }
+    /// The product of polynomials whose letters mean nothing. This is what common factors and divisions need.
+    pub fn times(&self, o: &Sum) -> Option<Sum> {
+        self.each(o, |m, c, out| {
+            out.push((m, c));
+            Some(())
+        })
+    }
+    /// The same with whole numbers and the number by which all others are multiplied for that
+    fn whole(&self) -> (std::borrow::Cow<'_, Sum>, Int) {
+        if self.0.iter().all(|t| t.1.is_whole()) {
+            return (std::borrow::Cow::Borrowed(self), Int::ONE);
+        }
+        let d = self.0.iter().fold(Int::ONE, |l, t| if t.1.d == l { l } else { l.mul(&t.1.d.div_rem(&l.gcd(&t.1.d)).0) });
+        let up = |c: &Rat| Rat::whole(if c.d == d { c.n.clone() } else { c.n.mul(&d.div_rem(&c.d).0) });
+        (std::borrow::Cow::Owned(Sum(self.0.iter().map(|(m, c)| (m.clone(), up(c))).collect())), d)
+    }
+    /// Every term times every other one. Sums of fractions need a common divisor at every step, those of whole numbers do not.
+    fn each(&self, o: &Sum, f: impl Fn(Mono, Rat, &mut Vec<(Mono, Rat)>) -> Option<()>) -> Option<Sum> {
+        spend(4 * self.0.len() * o.0.len())?;
+        let mut out = Vec::with_capacity(self.0.len() * o.0.len());
+        let single = self.0.len() == 1 || o.0.len() == 1;
+        let ((a, d), (b, e)) = if single { ((std::borrow::Cow::Borrowed(self), Int::ONE), (std::borrow::Cow::Borrowed(o), Int::ONE)) } else { (self.whole(), o.whole()) };
+        for (m, a) in &a.0 {
+            // Long numbers take longer.
+            spend(1)?;
+            for (n, b) in &b.0 {
+                f(join(m, n)?, a.mul(b), &mut out)?;
+            }
+        }
+        let mut s = Sum::collect(out);
+        let d = d.mul(&e);
+        if !d.is_one() {
+            for t in &mut s.0 {
+                spend(1)?;
+                t.1 = Rat::new(t.1.n.clone(), t.1.d.mul(&d));
+            }
+        }
+        Some(s)
     }
     /// The product, where √2 · √2 = 2 and |u| · |u| = u²
     pub fn mul(&self, o: &Sum) -> Option<Sum> {
         if o.is_one() {
             return Some(self.clone());
         }
-        spend(4 * self.0.len() * o.0.len())?;
-        let mut out = Vec::with_capacity(self.0.len() * o.0.len());
-        for (m, a) in &self.0 {
-            for (n, b) in &o.0 {
-                reduced(join(m, n)?, a.mul(b), &mut out)?;
-            }
-        }
-        Some(Sum::collect(out))
+        self.each(o, reduced)
     }
     /// Puts what [`Sum::times`] has made into the usual form.
     pub fn reduce(&self) -> Option<Sum> {
@@ -356,9 +404,9 @@ impl Sum {
         let mut r = self.clone();
         let mut out = vec![];
         while let Some((m, a)) = r.0.last() {
-            spend(4 * o.0.len())?;
+            spend(4 * o.0.len() + r.0.len() / 8)?;
             let t = Sum(vec![(part(m, top)?, a.div(c))]);
-            r = r.sub(&o.times(&t)?);
+            r = r.minus(o.times(&t)?);
             out.extend(t.0);
         }
         Some(Sum::collect(out))

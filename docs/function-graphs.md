@@ -192,7 +192,8 @@ Each step is complete and usable on its own.
 
 - The judge from this study runs in CI on every change, with chosen and with new random formulas: `judge/run.sh 7` does the same
   with the random formulas number 7. Some of them can be anything, others are like those of a school book, have steps with stretches
-  without values, have logarithms or shifted powers, or have values almost nowhere. It checks the graphs (`graphs.py`), zeros,
+  without values, have logarithms or shifted powers, or have values almost nowhere. A last kind has zeros so close to a gap that
+  the machine has no numbers between them, like ln(x) = −1000; it is for the judges of calculus and algebra only. The judge checks the graphs (`graphs.py`), zeros,
   extrema and integrals in a range (`calculus.py`), and what a command says without one, with asymptotes, tangents, sums and
   derivatives at special places (`commands.py`), and the algebra: formulas, derivatives, antiderivatives and solutions of equations
   and inequalities (`algebra.py`). A complaint of the judge can be its own mistake, so every one is looked at before something is

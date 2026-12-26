@@ -1,6 +1,6 @@
 #!/bin/sh
-# judge/run.sh [seed] [count]: has the engine draw and solve the chosen formulas, then random ones, and lets Arb check the
-# results. Needs `pip install python-flint numpy`. PYTHON names another interpreter.
+# judge/run.sh [seed] [count]: has the engine draw and solve the chosen formulas, then random ones and some with zeros right
+# beside a gap, and lets Arb check the results. Needs `pip install python-flint numpy`. PYTHON names another interpreter.
 set -eu
 cd "$(dirname "$0")/.."
 python="${PYTHON:-python3}"
@@ -9,12 +9,13 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp judge/cases.txt "$work/chosen"
 "$python" judge/formulas.py "$seed" "${2:-300}" > "$work/random"
+"$python" judge/formulas.py "$seed" "$((${2:-300} / 3 + 1))" tiny | cat judge/tiny.txt - > "$work/tiny"
 cargo build -q --release -p geopen-core --example judge
 bin="${CARGO_TARGET_DIR:-target}/release/examples/judge"
 bad=0
-for set in chosen random; do
-  for kind in graphs calculus commands algebra; do
-    echo "== $set formulas$([ $set = random ] && echo ", seed $seed" || true): $kind"
+for set in chosen random tiny; do
+  for kind in $([ $set = tiny ] || echo graphs) calculus $([ $set = tiny ] || echo commands) algebra; do
+    echo "== $set formulas$([ $set = chosen ] || echo ", seed $seed"): $kind"
     "$bin" $kind < "$work/$set" > "$work/json"
     "$python" -W ignore judge/$kind.py < "$work/json" || bad=1
   done

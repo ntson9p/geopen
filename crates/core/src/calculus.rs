@@ -95,7 +95,15 @@ pub fn spots(t: &Tape, d: usize, a: f64, b: f64) -> Spots {
     {
         for (part, others) in parts {
             let mut s = spots(&part, 0, a, b);
-            s.list = s.list.iter().filter_map(|s| others.iter().try_fold(*s, |s, (o, zero)| there(t, o, *zero, s))).collect();
+            let mut close = false;
+            s.list.retain_mut(|s| {
+                let kept = others.iter().try_fold(*s, |s, (o, zero)| there(t, o, *zero, s));
+                // Perhaps the zeros are only beside this place: ((x + 2)² − 10⁻²⁰)/(x + 2)
+                close |= kept.is_none() && !s.sure;
+                *s = kept.unwrap_or(*s);
+                kept.is_some()
+            });
+            s.all &= !close;
             if s.flat && !others.is_empty() {
                 // Is it still 0 there with the other parts?
                 let (flats, sure) = both_there(&s.flats, &others);
@@ -689,24 +697,37 @@ impl<'a> Hunt<'a> {
             }
             // The function is surely not 0 beside many of these places.
             let gap = |o: Option<&Special>, end: f64| (o.map_or(end, |o| o.p.i.mid()) - s.p.i.mid()).abs() * 0.5;
+            // How far, and whether the numbers up to the next one of the machine are among them
             let mut skip = |dir: i32, gap: f64| {
                 let size = (0.125 * (1.0 + s.p.i.mag())).min(gap);
                 if size <= 0.0 {
-                    return 0.0;
+                    return (0.0, true);
                 }
+                let next = if dir < 0 { I::at(s.p.i.hi).sub(I::at(s.p.i.lo.next_down())) } else { I::at(s.p.i.hi.next_up()).sub(I::at(s.p.i.lo)) }.hi;
                 // Closer to the place if the next zero is just as far away
+                let mut flat = false;
                 let near = [1.0, 0.1, 0.01].iter().map(|k| look_in(g, Place::Beside(s.p, dir), size * k, f64::INFINITY));
-                let Some(s) = near.inspect(|s| work += s.tries).find(|s| s.sign != 0 || s.sure && s.lim == Lim::Undefined) else { return 0.0 };
+                let near = near.inspect(|s| {
+                    work += s.tries;
+                    flat |= s.sure && s.flat && s.lim == Lim::At(ZERO);
+                });
+                let Some(s) = { near }.find(|s| s.sign != 0 || s.sure && s.lim == Lim::Undefined) else { return (0.0, flat) };
                 // Rounding can hide whether two poles cancel. Then a closer look shows nothing either.
                 sure &= s.sure;
-                s.reach.min(size)
+                (s.reach.min(size), s.reach >= next)
             };
-            let end = (s.p.i.lo - skip(-1, gap(i.checked_sub(1).map(|i| &f.list[i]), self.a))).min(s.p.i.lo.next_down());
+            let (left, right) = (skip(-1, gap(i.checked_sub(1).map(|i| &f.list[i]), self.a)), skip(1, gap(f.list.get(i + 1), self.b)));
+            let end = (s.p.i.lo - left.0).min(s.p.i.lo.next_down());
             if end > a {
                 self.search(a, end);
             }
             self.special(s, g);
-            a = (s.p.i.hi + skip(1, gap(f.list.get(i + 1), self.b))).max(s.p.i.hi.next_up());
+            a = (s.p.i.hi + right.0).max(s.p.i.hi.next_up());
+            // ln(x) + 1000 is 0 at e⁻¹⁰⁰⁰, between 0 and the first number of the machine.
+            for (seen, x) in [(left.1, I::new(s.p.i.lo.next_down(), s.p.i.hi)), (right.1, I::new(s.p.i.lo, s.p.i.hi.next_up()))] {
+                let (j, y, _) = if seen { continue } else { self.both(x, self.d) };
+                self.out.all &= j.is_none() || y.is_empty() || !y.has(0.0) || self.d == 0 && j.nonzero();
+            }
         }
         self.out.all &= sure;
         if a < b || f.list.is_empty() {
@@ -746,19 +767,29 @@ impl<'a> Hunt<'a> {
         }
         let side = [-1, 1].map(|dir| look(g, Place::Beside(s.p, dir)));
         let known = side.iter().all(|s| s.sign != 0 || s.flat);
-        if side[0].sign * side[1].sign < 0 && (self.d == 1 || self.straight(s.p)) {
-            self.out.list.push(Spot { p: s.p, sure: sure && known && side.iter().all(|s| s.sure) });
+        if side[0].sign * side[1].sign < 0
+            && let Some(same) = self.straight(s.p)
+        {
+            self.out.list.push(Spot { p: s.p, sure: sure && known && same && side.iter().all(|s| s.sure) });
         }
         self.out.all &= known;
     }
-    /// Has the graph the same direction on both sides? A corner is no inflection point.
-    fn straight(&mut self, p: Point) -> bool {
-        let g = Tape::new(vec![Op::X, Op::Call(std::sync::Arc::new(self.t.clone()), 1)]);
-        match [-1, 1].map(|dir| look(&g, Place::Beside(p, dir)).lim) {
-            [Lim::At(a), Lim::At(b)] => !a.widened(1e-12 * a.mag()).and(b).is_empty(),
-            [Lim::Pole(a), Lim::Pole(b)] => a == b,
-            _ => false,
+    /// Has the graph the same direction on both sides, and is that proven? A corner is no inflection point.
+    /// If neither is known, others can be missing in the list.
+    fn straight(&mut self, p: Point) -> Option<bool> {
+        if self.d < 2 {
+            return Some(true);
         }
+        let g = Tape::new(vec![Op::X, Op::Call(std::sync::Arc::new(self.t.clone()), 1)]);
+        let s = [-1, 1].map(|dir| look(&g, Place::Beside(p, dir)));
+        let sure = s[0].sure && s[1].sure;
+        let same = match (s[0].lim, s[1].lim) {
+            (Lim::At(a), Lim::At(b)) => !a.widened(1e-12 * a.mag()).and(b).is_empty(),
+            (Lim::Pole(a), Lim::Pole(b)) => a == b,
+            _ => false,
+        };
+        self.out.all &= same || sure;
+        same.then_some(sure)
     }
 
     /// Looks for places between `a` and `b`, where the function has no gaps.
@@ -865,9 +896,9 @@ impl<'a> Hunt<'a> {
     fn decide(&mut self, mut x: I, range: f64) {
         let (d, small) = (self.d, x);
         let scale = x.mag() + self.size();
-        let (mut signs, mut at): ((i32, i32), Option<(I, usize)>) = ((0, 0), None);
+        let (mut signs, mut at, mut wide): ((i32, i32), Option<(I, usize)>, I) = ((0, 0), None, x);
         for k in [0.0, 1e-15, 1e-14, 1e-12, 1e-10, 1e-8, 1e-6, 1e-4] {
-            let w = small.widened(k * scale);
+            let w = if k == 0.0 { small } else { small.widened(k * scale) };
             let (j, _, dg) = self.both(w, d);
             if !(j.def && j.cont) {
                 break;
@@ -876,6 +907,7 @@ impl<'a> Hunt<'a> {
             if s.0 * s.1 == 0 {
                 continue;
             }
+            wide = w;
             if signs == (0, 0) {
                 signs = s;
                 if s.0 * s.1 < 0 {
@@ -912,7 +944,17 @@ impl<'a> Hunt<'a> {
             if (d..m).any(|k| !j.der(k).has(0.0)) {
                 at = None;
                 if m == d + 1 && signs.0 * signs.1 > 0 && !j.der(d).has(0.0) {
-                    // The lowest point is not 0.
+                    // The lowest point is not 0. If it is below, there is a zero on both sides: x² − 10⁻³⁰⁰
+                    if j.der(d).sign() != signs.0 {
+                        let two = [I::new(wide.lo, i.lo), I::new(i.hi, wide.hi)].map(|x| self.newton(x, d));
+                        if two.iter().all(|x| x.and(i).is_empty()) {
+                            two.into_iter().for_each(|i| self.found(i));
+                        } else {
+                            // Too close together: (x + 2)² − 10⁻³⁰⁰
+                            self.out.list.push(Spot { p: Point { i, q: Q::NONE }, sure: false });
+                            self.out.all = false;
+                        }
+                    }
                     return;
                 }
             }
@@ -933,11 +975,19 @@ impl<'a> Hunt<'a> {
         let p = Point { i, q: Q::NONE };
         if signs.0 * signs.1 < 0 {
             // It surely changes its sign, between these two.
-            let p = if self.smooth(x) { p } else { self.exact(x) };
-            if d == 2 && !self.smooth(x) && !self.straight(p) {
-                return;
+            let (mut same, mut p) = (true, p);
+            if !self.smooth(x) {
+                p = self.exact(x);
+                match self.straight(p) {
+                    Some(sure) => same = sure,
+                    None => return,
+                }
             }
-            self.out.list.push(Spot { p, sure: close(x, self.size()) || p.i != x && self.turns(p) == Some(true) });
+            if at.is_none() && p.i == x && usize::from(self.jet(x).smooth) >= d {
+                // Beside 0 the numbers of the machine are much closer together than here.
+                p.i = self.newton(x, d);
+            }
+            self.out.list.push(Spot { p, sure: same && (close(x, self.size()) || p.i != x && self.turns(p) == Some(true)) });
         } else if d == 0 {
             let q = self.exact(i);
             if q.q.known() {
@@ -954,11 +1004,10 @@ impl<'a> Hunt<'a> {
         } else if signs == (0, 0) {
             // A corner that is a tear in the derivative
             let p = self.exact(x);
-            match self.turns(p) {
-                Some(sure) if d == 1 || self.straight(p) => {
-                    self.out.list.push(Spot { p, sure: sure && close(p.i, self.size()) && self.t.jet(p.i, 1).cont });
-                }
-                _ => {}
+            if let Some(sure) = self.turns(p)
+                && let Some(same) = self.straight(p)
+            {
+                self.out.list.push(Spot { p, sure: sure && same && close(p.i, self.size()) && self.t.jet(p.i, 1).cont });
             }
             let g = self.derivative();
             self.out.all &= [-1, 1].iter().all(|&dir| Some(look(&g, Place::Beside(p, dir))).is_some_and(|s| s.sign != 0 || s.flat));
@@ -1021,7 +1070,8 @@ impl<'a> Hunt<'a> {
     /// steps, or halving.
     fn newton(&mut self, mut x: I, k: usize) -> I {
         let left = self.sign(x.lo, k);
-        for _ in 0..200 {
+        // From 1 to the smallest number of the machine, it is halved a thousand times.
+        for _ in 0..1200 {
             let m = x.mid();
             let at = self.jet(I::at(m));
             let (g, j) = (at.der(k), self.jet(x));

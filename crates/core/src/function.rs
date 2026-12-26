@@ -10,7 +10,7 @@ use crate::calculus::close_range;
 use crate::formula::{MAX, Op, Tape};
 use crate::graph::{Frame, Plot, Special, plot, tears};
 use crate::interval::*;
-use crate::limits::{Lim, Place, Point, look};
+use crate::limits::{Lim, Place, Point, Side, look};
 use crate::ops;
 use crate::rational::Q;
 use crate::value::Value;
@@ -112,9 +112,14 @@ impl Fun {
                         let end = s.sides.iter().any(|s| s.lim == Lim::Undefined && !s.sure);
                         // And cos(arcsin(1)) · acos(cos(x)) has no corner at all, because the first factor is 0. But
                         // floor(x/π) has the same slope on both sides of a jump, and sin(x)/(x − π) of a gap.
-                        let same = |s: &Special| matches!((s.sides[0].lim, s.sides[1].lim), (Lim::At(a), Lim::At(b)) if !a.and(b).is_empty());
-                        let own = || tears(&self.tape, i.lo, i.hi, 0.0).list.first().is_some_and(|s| !same(s) || s.here.lim == Lim::Undefined);
-                        let sure = || s.here.sure || !end && (d == 0 || !same(s) || own());
+                        // What is not known on one side does not differ from the other side. That there is no number must be proven.
+                        let known = |s: &Side| s.sure && s.lim != Lim::Unknown;
+                        let differs = |s: &Special| match (s.sides[0].lim, s.sides[1].lim) {
+                            (Lim::At(a), Lim::At(b)) => a.and(b).is_empty(),
+                            _ => s.sides.iter().all(known),
+                        };
+                        let own = || tears(&self.tape, i.lo, i.hi, 0.0).list.first().is_some_and(|s| differs(s) || s.here.lim == Lim::Undefined);
+                        let sure = || s.here.sure || !end && (d == 0 || differs(s) || own());
                         doubt(l == Lim::Undefined && sure());
                         None
                     }

@@ -184,6 +184,8 @@ def beside(g, q):
         elif None in near: out.append(None)
         elif abs(near[1]) > 1e15 and abs(near[1]) > abs(near[0]): out.append("pole")
         elif max(near) - min(near) > 1e-9 * (1 + abs(near[1])): out.append("?")
+        # Like ln(x) / 10^15: it does not come to rest, even if it has not moved far yet.
+        elif abs(raw[1] - raw[0]) > 0 and abs(raw[2] - raw[1]) > abs(raw[1] - raw[0]) / 2: out.append("?")
         else: out.append(near[1])
     y = g(place(q))
     return "?" if y is UNKNOWN else value(y), out

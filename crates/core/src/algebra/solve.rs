@@ -12,6 +12,7 @@ use super::write::{Writer, cost};
 use super::zeros::*;
 use crate::calculus::{Spot, Spots, bound, spots};
 use crate::expr::{Expr, Func};
+use crate::formula::Tape;
 use crate::function::{Fun, with_doubt};
 use crate::interval::I;
 use crate::graph::tears;
@@ -431,14 +432,23 @@ fn equation(l: &Expr, r: &Expr, x: &Expr, v: K, k: &Expr) -> Result<Solved, Why>
     if whole {
         let missed = s.list.iter().any(|p| p.sure && !found.iter().any(|z| near(z, p.p.i)));
         // Is the function surely not 0 at one of them, or is there one that the engine is sure not to have seen?
+        let mut open = false;
         let wrong = found.iter().any(|z| {
             let Some(i) = z.at.interval() else { return false };
             let q = z.at.as_rat().map_or(Q::NONE, |r| r.q());
-            let (u, doubt) = with_doubt(|| f.on(Point { i, q }, 0));
-            match u {
+            let (y, doubt) = with_doubt(|| f.on(Point { i, q }, 0));
+            let wrong = match y {
                 None => !doubt,
-                Some((u, sure)) => sure && !u.has(0.0) || s.all && far.is_some() && z.step.is_none() && !s.list.iter().any(|p| near(z, p.p.i)),
+                Some((y, sure)) => sure && !y.has(0.0) || s.all && far.is_some() && z.step.is_none() && !s.list.iter().any(|p| near(z, p.p.i)),
+            };
+            // A number that close to a gap, an end or a corner is taken for that place. But e⁻⁶⁰ − 5 is not −5, and only the
+            // exact formula can tell.
+            let torn = |t: &Tape| !tears(t, i.lo.next_down(), i.hi.next_up(), 0.0).list.is_empty();
+            if wrong && !q.known() && (torn(&f.tape) || torn(&f.derivative(1))) {
+                open |= !u.as_ref().is_some_and(|u| put(u, v, &z.at).is_ok_and(|u| vanishes(&u)));
+                return false;
             }
+            wrong
         });
         // 0 to the power of something positive is 0, but the formula with a logarithm does not show it.
         if missed && rd.conds.iter().any(|c| matches!(c, Cond::Power(..))) {
@@ -446,6 +456,9 @@ fn equation(l: &Expr, r: &Expr, x: &Expr, v: K, k: &Expr) -> Result<Solved, Why>
         }
         if missed || wrong || s.flat && s.all {
             return Err(Why::Mistake);
+        }
+        if open {
+            return Err(Why::Hard);
         }
         return Ok(Solved { e: list(x, &found, Some(k)).ok_or(Why::Hard)?, k: steps.then(|| k.clone()) });
     }

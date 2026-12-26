@@ -4,6 +4,7 @@ wrong: called certain, but not one
 lost:  there is one, but it is missing in a list that was called complete
 usage: cargo run --release --example judge -- calculus < judge/cases.txt | python judge/calculus.py"""
 import json, math, multiprocessing, random, sys, time
+from fractions import Fraction
 from flint import arb, ctx
 import truth
 from truth import ev, UNKNOWN
@@ -18,10 +19,13 @@ class Truth:
         if time.time() > self.end: raise Late
         y = self.f(x)
         return None if y is None or y is UNKNOWN else y
+    def step(self, x):
+        """Much smaller than the place itself: sqrt(x) - 10^-40 is 0 at 10^-80."""
+        return min(arb(2) ** -160, abs(arb(arb(x).mid())) * arb(2) ** -100) if x != 0 and ctx.prec > 600 else arb(2) ** -160
     def at(self, x, d):
         """The function or a derivative of it, as a difference with a very small step"""
         if d == 0: return self.raw(x)
-        h = arb(2) ** -160
+        h = self.step(x)
         p, m = self.raw(x + h), self.raw(x - h)
         if p is None or m is None: return None
         if d == 1: return (p - m) / (2 * h)
@@ -30,7 +34,7 @@ class Truth:
     def sign(self, x, d):
         y = self.at(x, d)
         # Beside a corner the difference is not a derivative.
-        least = arb(0) if d == 0 else abs(self.raw(x + arb(2) ** -160)) * arb(2) ** (400 - ctx.prec) if y is not None else None
+        least = arb(0) if d == 0 else abs(self.raw(x + self.step(x))) * arb(2) ** (400 - ctx.prec) if y is not None else None
         return None if y is None else 1 if y > least else -1 if y < -least else 0
 
 def continuous(t, x, w, closer=arb(1e-6)):
@@ -43,6 +47,30 @@ def continuous(t, x, w, closer=arb(1e-6)):
     a, b = (abs(float(v[0] - v[1])), abs(float(v[2] - v[3])))
     if not b < float("inf"): return False
     return b <= 1e-3 * (1 + abs(float(v[3]))) and b <= a + 1e-15
+
+def hidden(t, q):
+    """Is there a zero right beside q, like that of ln(x) + 1000 at e^-1000? On which side, and with how many zeros behind the point"""
+    ctx.prec = 12000
+    try:
+        for s in (-1, 1):
+            f = lambda k: t.raw(arb(q.numerator) / q.denominator + s * (-arb(k) * arb(10).log()).exp())
+            last = None
+            for k in (4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048):
+                y = f(k)
+                if last is not None and y is not None and y * last[1] < 0:
+                    l, r = arb(last[0]), arb(k)
+                    for _ in range(2500):
+                        m = (l + r) / 2
+                        if (z := f(m)) is None: break
+                        if z * y < 0: l = m
+                        else: r = m
+                    else:
+                        truth.HUGE = False
+                        f(m)
+                        # 1/tan(1/x) has no value where tan(1/x) has none, and x/tan(1/x) has poles with small values beside them.
+                        if abs(z) < 1e-6 and not truth.HUGE and (w := f(m + arb(2) ** -1200)) is not None and abs(z) < abs(w): return s, float(m)
+                last = None if y is None else (k, y)
+    finally: ctx.prec = 700
 
 def judge(c):
     ctx.prec = 700
@@ -68,13 +96,17 @@ def judge(c):
                         l, r = t.sign(X - e, d), t.sign(X + e, d)
                     if 0 in (l, r):
                         # tanh(-450) is -1 up to 390 digits.
-                        ctx.prec = 4000
-                        l, r = t.sign(X - e, d), t.sign(X + e, d)
+                        for more in (4000, 40000, 1000000):
+                            ctx.prec = more
+                            l, r = t.sign(X - e, d), t.sign(X + e, d)
+                            if 0 not in (l, r): break
                         ctx.prec = 700
                     # min(x, 0.25) - x is a ball around 0 for x < 0.25.
                     if UNKNOWN in [t.f(X + s * e * w) for s in (-1, 1) for w in (arb(1), arb(10) ** -60)]: notes.append("open"); continue
                     # min(cos(x), 10^x) turns in both directions within a few numbers of the machine.
                     if l is not None and r is not None and l * r > 0 and {-1, 1} <= {t.sign(X * (1 + k * arb(2) ** -53), d) for k in range(-40, 41)}: notes.append("close together"); continue
+                    # Known to 1e-10, but not better, because its slope is too large for the numbers of the machine right beside 0
+                    if hi - lo < 1e-10 and hi - lo > 1e-3 * abs(x) and (t.sign(arb(lo), d) or 0) * (t.sign(arb(hi), d) or 0) < 0: notes.append("wide"); continue
                     if l is None or r is None or l * r >= 0 or not continuous(t, X, e, arb(10) ** -60): bad.append(("wrong", NAME[d], x, l, r))
                     continue
                 y = t.raw(X)
@@ -142,6 +174,8 @@ def judge(c):
                 if missing(z): continue
                 if not any(abs(float(z) - x) <= 1e-7 * (1e-3 * (b - a) + abs(x)) for x in known): bad.append(("lost", NAME[d], float(z)))
             if d == 0:
+                for q in {Fraction(n, m) for m in (1, 2, 3) for n in range(math.ceil(a * m), math.floor(b * m) + 1)} if b - a < 40 else ():
+                    if not any(abs(float(q) - x) <= 1e-7 for x in known) and (z := hidden(t, q)) and not any(abs(float(q) + z[0] * 10 ** -z[1] - x) <= 1e-9 for x in known): bad.append(("lost", "beside", float(q), *z))
                 # Zeros where the graph only touches the axis
                 v = [None if (y := t.raw(arb(x))) is None else abs(float(y)) for x in xs]
                 for i in range(1, len(xs) - 1):

@@ -411,8 +411,9 @@ impl I {
             return v;
         }
         let most = -w.log10().floor() as i32;
-        for d in (0..=most.min(300)).rev().take(4) {
-            let half = 0.5 * 10f64.powi(-d);
+        for d in (0..=most.min(330)).rev().take(4) {
+            // 10³⁰⁹ is no number of the machine, but 10⁻³⁰⁹ is one.
+            let half = if d < 300 { 0.5 * 10f64.powi(-d) } else { format!("5e-{}", d + 1).parse().unwrap_or(0.0) };
             if let Ok(r) = format!("{:.*}", d as usize, self.mid()).parse::<f64>()
                 && r != 0.0
                 && self.hi - r <= half

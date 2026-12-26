@@ -74,6 +74,20 @@ pub fn sign_of(v: &Frac) -> Option<i32> {
     let i = v.interval()?;
     match i.sign() {
         0 if super::deep::vanishes(v) => Some(0),
+        // e⁻¹⁰⁰⁰ and 10⁻⁴⁰⁰ are too small for the numbers of the machine, but surely not 0.
+        0 if i.mag() < 1e-200 => {
+            let one = |s: &Sum| {
+                let [(m, c)] = &s.0[..] else { return None };
+                m.iter().try_fold(c.sign(), |s, (k, e)| {
+                    let i = match &*kernel(*k) {
+                        Kernel::Exp(_) => 1,
+                        _ => Sum(vec![(vec![(*k, *e)], Rat::ONE)]).interval()?.sign(),
+                    };
+                    (i != 0).then_some(s * i)
+                })
+            };
+            Some(one(&v.n)? * if v.d.is_one() { 1 } else { one(&v.d)? })
+        }
         0 => None,
         s => Some(s),
     }
@@ -221,12 +235,19 @@ fn new_primes(n: &Int) -> Option<Primes> {
         if n.is_one() {
             return Some(out);
         }
-        let mut k = 0;
-        while n.mod_small(p as u32) == 0 {
-            n = n.div_rem(&Int::of(p)).0;
-            k += 1;
-        }
-        if k > 0 {
+        if n.mod_small(p as u32) == 0 {
+            // By p, p², p⁴, … as long as there is no remainder, and again: 3¹⁰⁰⁰⁰⁰ takes a while otherwise.
+            let (mut k, mut q, mut j) = (0, Int::of(p), 1);
+            loop {
+                spend(1)?;
+                if let Some(r) = n.div_exact(&q) {
+                    (n, k, q, j) = (r, k + j, q.mul(&q), 2 * j);
+                } else if j > 1 {
+                    (q, j) = (Int::of(p), 1);
+                } else {
+                    break;
+                }
+            }
             out.push((Int::of(p), k));
         }
         if n.small().is_some_and(|n| n > 1 && n < p * p) {
@@ -235,8 +256,8 @@ fn new_primes(n: &Int) -> Option<Primes> {
         p += if p == 2 { 1 } else { 2 };
     }
     if !n.is_one() {
-        let k = (2..=40).rev().find_map(|k| Some((n.root(k)?, i64::from(k)))).unwrap_or((n, 1));
-        out.push(k);
+        let (b, k) = n.power();
+        out.push((b, i64::from(k)));
     }
     Some(out)
 }

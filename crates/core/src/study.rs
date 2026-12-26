@@ -944,6 +944,18 @@ mod tests {
     #[test]
     fn cases_from_reviews() {
         all(&[
+            // Zeros so close to a gap, or to each other, that the machine has no numbers between them
+            ("Root(ln(x)+1000)", "unproven Root(ln(x)+1000)"),
+            ("Root(1/ln(x)+0.001)", "unproven Root(1/ln(x)+0.001)"),
+            ("Root(ln(cbrt(x+5))+20)", "unproven Root(ln(cbrt(x+5))+20)"),
+            ("Extremum((ln(x)+1000)^2)", "unproven Extremum((ln(x)+1000)^2)"),
+            ("Root(x^2-10^-300)", "(0, 0) (0, 0)"),
+            ("Root(x+ln(x)+20)", "(0, 0)"),
+            // One of them cannot be seen, so the list would not be complete without a range.
+            ("InflectionPoint((abs(x)^0.01-0.001)x)", "range InflectionPoint((abs(x)^0.01-0.001)x)"),
+            // The number 10⁻⁴⁰⁰ is 0 for the machine: there is no slope to be sure about.
+            ("f(x) = If(x<1, x*10^400/10^400, x); f'(0.5)", "-?"),
+            ("f(x) = abs(x-10^-400); f'(0)", "-?"),
             // Undefined far out, but not yet where the search starts
             ("Root(sqrt(9-x^2))", "(-3, 0) (3, 0)"),
             ("Extremum(x sqrt(16-x^2))", "(-2.828427, -8) (2.828427, 8)"),

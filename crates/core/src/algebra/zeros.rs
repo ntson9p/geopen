@@ -166,6 +166,7 @@ fn of_factor(f: &Poly) -> Option<Vec<Frac>> {
     // A polynomial in x², or in (x − 1)³
     let shift = Rat::new(f[n - 1].neg(), f[n].mul(&Int::of(n as i64)));
     for s in [Rat::ZERO, shift] {
+        spend(n * n)?;
         let g = if s.is_zero() { f.clone() } else { shifted(f, &s) };
         let m = g.iter().enumerate().filter(|(_, c)| !c.is_zero()).fold(0, |m, (i, _)| gcd(m, i));
         if m < 2 {
@@ -201,14 +202,15 @@ fn gcd(a: usize, b: usize) -> usize {
 }
 /// The polynomial with x + s in place of x, times a number that makes everything whole
 fn shifted(f: &Poly, s: &Rat) -> Poly {
-    let mut c: Vec<Rat> = f.iter().map(|c| Rat::whole(c.clone())).collect();
+    // With s = a/b, it is a polynomial in b x + a with whole numbers. Fractions would grow with every step.
+    let powers: Vec<Int> = std::iter::successors(Some(Int::ONE), |p| Some(p.mul(&s.d))).take(f.len()).collect();
+    let mut c: Vec<Int> = f.iter().zip(powers.iter().rev()).map(|(c, p)| c.mul(p)).collect();
     for i in 0..c.len() {
         for j in (i..c.len() - 1).rev() {
-            c[j] = c[j].add(&c[j + 1].mul(s));
+            c[j] = c[j].add(&c[j + 1].mul(&s.n));
         }
     }
-    let d = c.iter().fold(Int::ONE, |l, r| l.mul(&r.d.div_rem(&l.gcd(&r.d)).0));
-    poly::primitive(&c.iter().map(|r| r.mul(&Rat::whole(d.clone())).n).collect::<Vec<_>>())
+    poly::primitive(&c.iter().zip(&powers).map(|(c, p)| c.mul(p)).collect::<Vec<_>>())
 }
 fn quadratic(a: &Frac, b: &Frac, c: &Frac) -> Option<Vec<Frac>> {
     let d = b.mul(b)?.sub(&a.mul(c)?.scale(&Rat::int(4)))?;
