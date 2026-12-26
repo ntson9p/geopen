@@ -89,8 +89,8 @@ def same(v):
     if v.contains(0) and not v == 0 and v.rad() < 1e-12: raise Unsure
     return v / v if v == 0 or not v.is_finite() else arb(1)
 def snap(v):
-    """sin(pi) is 0 and not a ball around it, or its root has no value."""
-    return arb(n) if ALIKE and v.is_finite() and abs(v) < 1e6 and abs(v - (n := round(float(v)))) < arb(10) ** -50 else v
+    """sin(pi) is 0 and not a ball around it, or its root has no value. tanh(84) is close to 1, but not 1."""
+    return arb(n) if ALIKE and v.is_finite() and abs(v) < 1e6 and abs(v - (n := round(float(v)))) < arb(10) ** -50 and v.contains(n) else v
 def within(v): return v if less(abs(v), arb(1), True) else NAN
 def positive(v, f, eq=False):
     v = snap(v)

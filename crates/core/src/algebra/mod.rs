@@ -855,12 +855,12 @@ mod tests {
                     }
                     None
                 });
-                // cot(x) (x − x) has no value at π, but at the number of the machine beside it. 1/cot(x) − x has none at 0, and
+                // cot(x) (x − x) has no value at π, but at the number of the machine beside it, like (x + 2/3)/(x + 2/3)⁻¹ at −2/3. 1/cot(x) − x has none at 0, and
                 // is far too small beside it.
                 let tiny = value(f, a).is_some_and(|w| w.abs() < 1e-15);
-                let hole = hole || [(Expr::Pi, step), (Expr::E, std::f64::consts::E / 24.0)].into_iter().any(|(unit, step)| {
+                let hole = hole || [(Expr::Pi, step), (Expr::E, std::f64::consts::E / 24.0), (Expr::Num(1.0), 1.0 / 24.0)].into_iter().any(|(unit, step)| {
                     let n = (a / step).round();
-                    let c = Expr::Bin('*', Box::new(Expr::Num(n / 24.0)), Box::new(unit));
+                    let c = Expr::Bin('/', Box::new(Expr::Bin('*', Box::new(Expr::Num(n)), Box::new(unit))), Box::new(Expr::Num(24.0)));
                     (n * step - a).abs() < if tiny { 0.02 } else { 1e-9 } && matches!(command::recall(crate::ops::Op::Simplify, vec![check::with(f, &Expr::Var(0), &c)]), Err(command::Fail::Undefined))
                 });
                 // e^(e/x) arcsin(x³) has no value at 0, and just before that it is −10⁻²⁴⁵.

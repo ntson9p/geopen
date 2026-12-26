@@ -38,12 +38,25 @@ def near_graph(g, c, sx, sy, px, py):
     # Right beside a simple place, a graph can climb steeply, or have a tip: closer than any number of the machine
     for q in {Fraction(q).limit_denominator(10 ** 9) for q in rs if abs(q - X0 - px / sx) * sx <= LIMIT}:
         for s in (-1, 1):
-            last = None
-            for k in [*range(1, 40), 100, 1000, 10000, 100000, 1000000]:
+            def off(k):
                 y = value(g(place(q) + arb(s) / arb(sx) * arb(10) ** -k))
-                y = None if y is None else (Y1 - y) * sy - py
-                if y is not None and (abs(y) <= LIMIT or last is not None and last * y < 0): return True
-                last = y
+                return None if y is None else (Y1 - y) * sy - py
+            hits = lambda y, last: y is not None and (abs(y) <= LIMIT or last is not None and last * y < 0)
+            ks, ys = [*range(1, 40), 100, 1000, 10000, 100000, 1000000], []
+            for k in ks:
+                ys.append(off(k))
+                if hits(ys[-1], ys[-2] if len(ys) > 1 else None): return True
+            # The tip of |ln(x - 2) + 20| is between two of these places.
+            for i in range(1, 38):
+                if None in ys[i - 1:i + 2] or abs(ys[i]) > min(abs(ys[i - 1]), abs(ys[i + 1])): continue
+                a, b = arb(ks[i - 1]), arb(ks[i + 1])
+                for _ in range(60):
+                    u, w = (2 * a + b) / 3, (a + 2 * b) / 3
+                    p, r = off(u), off(w)
+                    if hits(p, ys[i]) or hits(r, ys[i]): return True
+                    if p is None or r is None: break
+                    if abs(p) < abs(r): b = w
+                    else: a = u
     G = lambda q: value(g(arb(X0) + q / arb(sx)))
     for N in (6, 80, 900):
         prev, most, last = None, (0, 0, 0), None
