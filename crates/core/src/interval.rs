@@ -103,8 +103,8 @@ fn mul_slow(a: f64, b: f64, low: bool) -> f64 {
 #[inline(always)]
 fn quotient(a: f64, b: f64, low: bool) -> f64 {
     let v = a / b;
-    // Exact if multiplying gives the dividend back
-    if safe(v, b, a) {
+    // Exact if multiplying gives the dividend back. A quotient can be 0 only because it is too small for the machine.
+    if safe(v, b, a) && v.abs() > 1e-290 {
         return if v * b == a && mul_err(v, b, a) == 0.0 { v } else { step(v, low) };
     }
     if v.is_infinite() {
@@ -509,6 +509,7 @@ fn exact(v: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::algebra::int::Int;
 
     /// No digit is written that is not known.
     #[test]
@@ -545,6 +546,11 @@ mod tests {
         let d = if bits(x) + k > 126 { x.signum() } else { ((x << k) - y).signum() };
         (if h > g { d } else { -d }) as i32
     }
+    /// A number times 2¹⁰⁷⁴, which is always a whole number
+    fn whole(v: f64) -> Int {
+        let (m, e) = parts(v);
+        Int::wide(m).shl((e + 1074) as usize)
+    }
     struct Dice(u64);
     impl Dice {
         fn bits(&mut self) -> u64 {
@@ -552,6 +558,16 @@ mod tests {
             self.0 ^= self.0 >> 7;
             self.0 ^= self.0 << 17;
             self.0
+        }
+        /// Every size that the machine has, from the smallest number to the largest
+        fn wild(&mut self) -> f64 {
+            let v = self.bits();
+            let e = match v % 4 {
+                0 => (v >> 8) % 60,
+                1 => 2046 - (v >> 8) % 60,
+                _ => (v >> 8) % 2047,
+            };
+            f64::from_bits(self.bits() >> 12 | e << 52) * if v & 64 > 0 { -1.0 } else { 1.0 }
         }
         /// Whole numbers, short fractions and any numbers
         fn num(&mut self) -> f64 {
@@ -563,8 +579,8 @@ mod tests {
                 _ => f64::from_bits(v >> 12 | (1003 + (v & 31)) << 52) * if v & 64 > 0 { -1.0 } else { 1.0 },
             }
         }
-        fn pair(&mut self) -> I {
-            let (a, b) = (self.num(), self.num());
+        fn pair(&mut self, wild: bool) -> I {
+            let (a, b) = if wild { (self.wild(), self.wild()) } else { (self.num(), self.num()) };
             if self.bits().is_multiple_of(4) { I::at(a) } else { I::new(a.min(b), a.max(b)) }
         }
     }
@@ -579,12 +595,15 @@ mod tests {
     #[test]
     fn results_contain_the_exact_ones() {
         let mut d = Dice(0x9e3779b97f4a7c15);
-        for _ in 0..200_000 {
-            let (a, b) = (d.pair(), d.pair());
+        for i in 0..400_000 {
+            let wild = i % 2 == 1;
+            let (a, b) = (d.pair(wild), d.pair(wild));
             let (p, q, s) = (a.mul(b), a.div(b), a.sqrt());
+            assert!(!p.is_empty() && q.is_empty() == (b == ZERO) && s.is_empty() == (a.hi < 0.0), "{a:?} {b:?}: {p:?} {q:?} {s:?}");
             for x in [a.lo, a.hi] {
                 for y in [b.lo, b.hi] {
-                    assert!(cmp(x, y, p.lo) >= 0 && cmp(x, y, p.hi) <= 0, "{a:?} * {b:?} = {p:?}");
+                    assert!(!p.lo.is_finite() || cmp(x, y, p.lo) >= 0, "{a:?} * {b:?} = {p:?}");
+                    assert!(!p.hi.is_finite() || cmp(x, y, p.hi) <= 0, "{a:?} * {b:?} = {p:?}");
                     if y != 0.0 && q.lo.is_finite() {
                         // q.lo <= x / y
                         let side = if y > 0.0 { 1 } else { -1 };
@@ -598,10 +617,13 @@ mod tests {
                     assert!(cmp(s.lo, s.lo, x) <= 0 && cmp(s.hi, s.hi, x) >= 0, "√{a:?} = {s:?}");
                 }
             }
-            // The sum: compare with the exact error term.
             let t = a.add(b);
-            assert!(sum_err(a.lo, b.lo, a.lo + b.lo) + ((a.lo + b.lo) - t.lo) >= 0.0);
-            assert!(sum_err(a.hi, b.hi, a.hi + b.hi) + ((a.hi + b.hi) - t.hi) <= 0.0);
+            assert!(!t.is_empty(), "{a:?} + {b:?} = {t:?}");
+            if i % 16 < 2 {
+                let sum = |x: f64, y: f64| whole(x).add(&whole(y));
+                assert!(!t.lo.is_finite() || sum(a.lo, b.lo).sub(&whole(t.lo)).sign() >= 0, "{a:?} + {b:?} = {t:?}");
+                assert!(!t.hi.is_finite() || sum(a.hi, b.hi).sub(&whole(t.hi)).sign() <= 0, "{a:?} + {b:?} = {t:?}");
+            }
         }
     }
 
