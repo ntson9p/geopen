@@ -458,6 +458,19 @@ mod tests {
         assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
     }
 
+    fn some(e: &Expr, is: impl Fn(&Expr) -> bool) -> bool {
+        let mut found = false;
+        check::change(e, &mut |e| {
+            found |= is(e);
+            None
+        });
+        found
+    }
+    /// 0⁰ is 1 only for whole numbers in the exponent, not for letters.
+    fn power_of_zero(e: &Expr) -> bool {
+        some(e, |e| matches!(e, Expr::Bin('^', b, _) if b.eval(&check::Nobody).number() == Some(0.0)))
+    }
+
     /// Antiderivatives of formulas, and of derivatives, which surely have one
     #[test]
     fn random_integrals() {
@@ -471,6 +484,11 @@ mod tests {
             let mut c = check::Chance(i.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
             let depth = 1 + c.next(3) as u32;
             let e = formula(&mut c, depth, i % 6 == 0);
+            // With letters in the exponent, the base must not be negative, even in x^(a/a). But 3/3 is 1 for the engine.
+            let number = |n: &Expr| alone(|| read::Reader::default().read(n)?.as_rat()).is_some();
+            if some(&e, |e| matches!(e, Expr::Bin('^', _, n) if !check::letters(n).is_empty() && number(n))) {
+                continue;
+            }
             for way in 0..2 {
                 let e = if way == 0 { Some(e.clone()) } else { alone(|| derive::derivative(&e, &x, 1)) };
                 // Without conditions behind it
@@ -757,13 +775,7 @@ mod tests {
                 if c.next(3) == 0 { Expr::Bin('/', Box::new(v), Box::new(Expr::Num(2.0 + c.next(2) as f64))) } else { v }
             }).collect();
             let put = |e: &Expr| names.iter().zip(&at).fold(e.clone(), |e, (n, v)| check::with(&e, n, v));
-            // 0⁰ is 1 only for whole numbers in the exponent, not for letters.
-            let mut zero = false;
-            check::change(&put(&e), &mut |e| {
-                zero |= matches!(e, Expr::Bin('^', b, _) if b.eval(&check::Nobody).number() == Some(0.0));
-                None
-            });
-            let Some(r) = alone(|| simplify::rewrite(&put(&e), simplify::Way::Simple)).filter(|_| !zero) else { continue };
+            let Some(r) = alone(|| simplify::rewrite(&put(&e), simplify::Way::Simple)).filter(|_| !power_of_zero(&put(&e))) else { continue };
             // √(b x² + a x) = a: letters on the right side as well, if one of these has the value there
             let r = if i % 2 == 1 {
                 let sides = ["a", "b", "2a", "-b", "a b", "a^2", "a + b", "abs(a)", "b/a", "a - b", "sqrt(a)", "b^2 + 1"];
@@ -848,7 +860,7 @@ mod tests {
                     _ => e,
                 };
                 let e = check::change(&e, &mut |e| (lettered && matches!(e, Expr::Num(_)) && c.next(4) == 0).then(|| a.clone()));
-                let r = alone(|| simplify::rewrite(&put(&e), simplify::Way::Simple))?;
+                let r = alone(|| simplify::rewrite(&put(&e), simplify::Way::Simple)).filter(|_| !power_of_zero(&put(&e)))?;
                 Some(Expr::Bin('≡', Box::new(e), Box::new(r)))
             };
             let (Some(l), Some(r)) = (one(&mut c), one(&mut c)) else { continue };
