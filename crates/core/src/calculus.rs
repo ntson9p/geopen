@@ -604,7 +604,11 @@ pub fn is_brief() -> bool {
 }
 /// Searches and integrals in `f` give up early. This is for a suggestion, which can also be left out.
 pub fn brief<T>(f: impl FnOnce() -> T) -> T {
-    let before = SHARE.replace(8);
+    shared(8, f)
+}
+/// The same with only a part of the work, for one of several
+fn shared<T>(parts: u64, f: impl FnOnce() -> T) -> T {
+    let before = SHARE.replace(SHARE.get() * parts);
     let r = f();
     SHARE.set(before);
     r
@@ -1219,10 +1223,12 @@ pub fn integral(t: &Tape, a: f64, b: f64, around: (f64, f64)) -> Result<I, bool>
             });
             let mut sum = ZERO;
             let mut from = a;
+            let start = work();
             for x in places.into_iter().filter(|x| x.lo > a && x.hi < b).chain([I::at(b)]) {
                 let to = x.mid();
                 let ends = (if from == a { around.0 } else { from }, if to == b { around.1 } else { to });
-                let v = integral(&u, from, to, ends)?;
+                // The more work it has been so far, the less is left for the others.
+                let v = shared(1 + (work() - start) / (DIGITS[0] / 2), || integral(&u, from, to, ends))?;
                 sum = sum.add(I::new(v.mig(), v.mag()));
                 // The crossing is not exactly there.
                 let off = t.range(x).mul(I::new(0.0, 2.0 * x.width()));

@@ -49,8 +49,9 @@ pub(crate) fn is_brief() -> bool {
 
 /// Counts the steps of a calculation. None if there were too many.
 pub(crate) fn spend(n: usize) -> Option<()> {
-    crate::formula::worked(n.max(1) * STEP);
+    // What is too much is not done, so it counts as nothing.
     LEFT.set(LEFT.get().checked_sub(n.max(1))?);
+    crate::formula::worked(n.max(1) * STEP);
     Some(())
 }
 

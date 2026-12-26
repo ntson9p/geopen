@@ -817,7 +817,7 @@ fn find(f: &Expr, x: &Expr, to: &To) -> Res<(Result<Frac, i32>, Vec<Sum>)> {
 /// Something that series tell, with as many terms as that needs, and what was taken as not 0
 fn from_side<T>(x: &Expr, to: &To, mut ask: impl FnMut(&mut Walk) -> Res<T>) -> Res<(T, Vec<Sum>)> {
     let log = number_of(Kernel::Letter("\u{1}".into()));
-    let (mut n, mut m) = (4, 1);
+    let (mut n, mut m) = (1, 1);
     let place = match to {
         To::Beside(a, _) => Some(hard(Reader::default().read(a))?),
         To::Far(_) => None,

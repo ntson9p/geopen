@@ -15,7 +15,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const { chromium, devices, _android } = createRequire(import.meta.url)("playwright");
 const html = `<!doctype html><html lang="en"><title>Phone</title><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>body{margin:0}geo-pen{height:100vh;height:100dvh}</style><script>window.bad=[];addEventListener("error",e=>bad.push(e.message));addEventListener("unhandledrejection",e=>bad.push(String(e.reason)))</script>
-<script>window.seen=[];for(const k of ["pointerdown","pointermove","pointerup","pointercancel","click","keydown","input"])addEventListener(k,e=>seen.push([k,Math.round(performance.now()),Math.round(e.clientX??0),Math.round(e.clientY??0),e.key??e.data??""]),true)</script>
+<script>const last={};
+// The driver of Safari lifts a finger at (0, 0), and not where it was.
+for(const k of ["pointerdown","pointermove","pointerup"])addEventListener(k,e=>{const l=last[e.pointerId];
+  if(k!=="pointerup")last[e.pointerId]=[e.clientX,e.clientY];else if(l&&!e.clientX&&!e.clientY)for(const [n,v] of Object.entries({clientX:l[0],clientY:l[1],x:l[0],y:l[1]}))Object.defineProperty(e,n,{value:v})},true)
+window.seen=[];for(const k of ["pointerdown","pointermove","pointerup","pointercancel","click","keydown","input"])addEventListener(k,e=>seen.push([k,Math.round(performance.now()),Math.round(e.clientX??0),Math.round(e.clientY??0),e.key??e.data??e.pointerId??""]),true)</script>
 <script type="module" src="geopen.js"></script><geo-pen lang="en"></geo-pen>`;
 const shots = join(import.meta.dirname, "../phone");
 mkdirSync(shots, { recursive: true });
@@ -89,7 +93,16 @@ async function ios() {
     },
     async type(find, text) {
       const e = await ask("POST", `${at}/execute/sync`, { script: `return ${code(find)}`, args: [] });
-      await ask("POST", `${at}/element/${Object.values(e)[0]}/value`, { text: text.replaceAll("\n", "\ue007") });
+      const keys = (text) => ask("POST", `${at}/element/${Object.values(e)[0]}/value`, { text });
+      for (const [i, line] of text.split("\n").entries()) {
+        if (i) await keys("\ue007");
+        if (!line) continue;
+        const before = await evaluate(`() => ${code(find)}.value`);
+        await keys(line);
+        await wait(300);
+        // In the simulator, letters arrive as keys but not as text. Then Safari puts in the text by itself.
+        if ((await evaluate(`() => ${code(find)}.value`)) === before) await evaluate((s) => document.execCommand("insertText", false, s), line);
+      }
     },
     shot: async (path) => writeFileSync(path, Buffer.from(await ask("GET", `${at}/screenshot`), "base64")),
     end: () => ask("DELETE", at),
@@ -163,6 +176,28 @@ async function touch(...fingers) {
     return s.filter((k) => k === "pointerup" || k === "pointercancel").length >= n && (!short || s.includes("click"));
   }, [before, fingers.length, short]);
 }
+/** Two fingers at the same time. The driver of Safari takes them for one that jumps: then the page makes the events itself. */
+async function pinch(t, a, b) {
+  const [before, file] = [await d.evaluate(() => seen.length), await t.g((g) => g.save())];
+  await touch(a, b);
+  const ids = await d.evaluate((from) => new Set(seen.slice(from).filter((e) => e[0] === "pointermove").map((e) => e[4])).size, before);
+  if (ids > 1) return;
+  console.log("      only one finger arrived: events of the page instead");
+  await t.g((g, f) => g.load(f), file);
+  await t.settle();
+  await t.g(async (g, fingers) => {
+    const at = (type, [x, y], i) => {
+      const all = { bubbles: true, composed: true, cancelable: true, pointerType: "touch", pointerId: 101 + i, isPrimary: !i, clientX: x, clientY: y, buttons: type === "pointerup" ? 0 : 1 };
+      g.shadowRoot.elementFromPoint(x, y).dispatchEvent(new PointerEvent(type, all));
+    };
+    fingers.forEach((f, i) => at("pointerdown", f[0], i));
+    for (let k = 1; k < fingers[0].length; k++) {
+      await new Promise((r) => setTimeout(r, 30));
+      fingers.forEach((f, i) => at("pointermove", f[k], i));
+    }
+    fingers.forEach((f, i) => at("pointerup", f.at(-1), i));
+  }, [a, b]);
+}
 
 const tests = [];
 const test = (name, f) => tests.push({ name, f });
@@ -231,7 +266,7 @@ test("a finger moves a point and the drawing", async (t) => {
 test("two fingers zoom the drawing and not the page", async (t) => {
   const before = (await view(t)).view2[2];
   const [x, y] = await t.at(0, 0);
-  await touch(swipe([x - 30, y], [x - 90, y]), swipe([x + 30, y], [x + 90, y]));
+  await pinch(t, swipe([x - 30, y], [x - 90, y]), swipe([x + 30, y], [x + 90, y]));
   await t.settle();
   const k = (await view(t)).view2[2] / before;
   ok(k > 1.8 && k < 3.2, `zoom ${k}`);
