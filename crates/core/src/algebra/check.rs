@@ -223,7 +223,7 @@ fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool
                 None
             });
         }
-        let (mut n, mut dim) = (0, 0);
+        let (mut n, mut dim) = (0, vec![]);
         let multiples = [0.5, 1.0, -0.5, 1.5, 0.25].map(|t| Point::meant(t * std::f64::consts::PI));
         for (p, more_places) in places.into_iter().map(|p| (p, false)).chain(multiples.map(|p| (p, true))) {
             // Whether max(∛x, ∛x) changes from one to the other at π is a long question, and there are enough other places.
@@ -254,12 +254,16 @@ fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool
                 (Some(_), None) if !dw => gap = true,
                 // Perhaps 0/0, which nobody can see from numbers. At a single place, or close to 0 and far away, it can be
                 // that the numbers are not fine enough or too large: e^(1/x) for x = 1/1000.
-                (Some(_), None) if (0.2..12.0).contains(&p.i.mag()) && !is_large(&put(b), p) => dim += 1,
+                (Some(_), None) if (0.2..12.0).contains(&p.i.mag()) && !is_large(&put(b), p) => dim.push(p.q),
                 _ => {}
             }
         }
         good += n;
-        gap |= dim > 3;
+        // (1 + x)⁴⁰ without parentheses has a value at −9/4, but it is lost between much larger ones. Exact numbers see it.
+        if !gap && dim.len() > 3 {
+            let g = put(b);
+            gap = dim.iter().filter(|q| !Rat::of(**q).is_some_and(|q| has_value(&g, q))).take(4).count() == 4;
+        }
         unseen |= case.is_some() && n == 0 && bare - before < 10;
     }
     if gap {
@@ -268,6 +272,14 @@ fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool
     if !unseen && (good >= if wide { 3 } else { 5 } || good + bare >= 25 && good > 0) { Verdict::Same } else { Verdict::Unknown }
 }
 
+/// Do exact numbers show that a formula has a value at a place?
+fn has_value(e: &Expr, at: Rat) -> bool {
+    let e = with(e, &Expr::Var(0), &Expr::Big(Arc::new(at)));
+    super::alone(|| {
+        let mut r = super::read::Reader::default();
+        r.read(&e).is_some() && r.conds.is_empty()
+    })
+}
 /// Is something in the formula too large for the numbers of the engine at this place, or too close to 0? 3⁸⁶⁴ is, so that
 /// x⁸⁶⁴/x⁸⁶⁴ is not known at 3, and so is sinh(1000). That is no gap.
 fn is_large(e: &Expr, p: Point) -> bool {

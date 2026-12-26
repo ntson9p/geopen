@@ -343,6 +343,16 @@ mod tests {
         assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
+    /// 0⁰ is 1 as a number, but (x − x)^(x − x) has no value for the engine. The commands refuse such a formula.
+    pub(super) fn is_empty(e: &Expr) -> bool {
+        let mut empty = false;
+        check::change(e, &mut |e| {
+            empty |= matches!(e, Expr::Bin('^', a, b) if !check::letters(b).is_empty() && alone(|| read::Reader::default().read(a).is_some_and(|u| u.is_zero())));
+            None
+        });
+        empty
+    }
+
     #[test]
     fn random_formulas() {
         use check::{Verdict, compare};
@@ -355,13 +365,7 @@ mod tests {
             let depth = 1 + c.next(4) as u32;
             let e = formula(&mut c, depth, i % 4 == 0);
             let x = Expr::Var(0);
-            // 0⁰ is 1 as a number, but (x − x)^(x − x) has no value for the engine. The commands refuse such a formula.
-            let mut empty = false;
-            check::change(&e, &mut |e| {
-                empty |= matches!(e, Expr::Bin('^', a, b) if !check::letters(b).is_empty() && alone(|| read::Reader::default().read(a).is_some_and(|u| u.is_zero())));
-                None
-            });
-            if empty {
+            if is_empty(&e) {
                 continue;
             }
             for way in 0..4 {
@@ -626,7 +630,7 @@ mod tests {
             let r = formula(&mut c, right, false);
             let op = ['≡', '≡', '≡', '<', '≥', '≤', '>', '≠'][c.next(8) as usize];
             let e = Expr::Bin(op, Box::new(l), Box::new(r));
-            if !e.has_vars() {
+            if !e.has_vars() || is_empty(&e) {
                 continue;
             }
             if std::env::var("TRACE").is_ok() {
@@ -825,7 +829,9 @@ mod tests {
                 let mut beside = false;
                 check::change(&s.e, &mut |e| {
                     if let Expr::Bin('≡', x, n) = e && **x == Expr::Var(0) && value(f, a).is_some_and(|w| w.abs() < 1e-15) {
-                        beside |= n.eval(&check::Nobody).number().is_some_and(|n| (n - a).abs() < 2e-5);
+                        // The same for 3/5 + x⁵ = 3/5: no number of the machine between both is a value other than 0.
+                        let level = |n: f64| (0..=20).all(|k| value(f, n + (a - n) * f64::from(k) / 20.0).is_some_and(|w| w.abs() < 1e-15));
+                        beside |= n.eval(&check::Nobody).number().is_some_and(|n| (n - a).abs() < if level(n) { 0.01 } else { 2e-5 });
                     }
                     None
                 });

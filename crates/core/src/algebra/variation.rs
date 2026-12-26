@@ -439,7 +439,8 @@ impl Work {
             && a.sure
             && let Some(n) = Num::exact(a.e)
         {
-            return if seen.is_some_and(|s| s.and(n.i).is_empty()) { Err(Fail::Mistake) } else { Ok(n) };
+            let other = |i: I| i.and(n.i).is_empty();
+            return if seen.is_some_and(other) && (p.q.known() || self.fun.plain(p.i).is_none_or(other)) { Err(Fail::Mistake) } else { Ok(n) };
         }
         if x.rough {
             // √(x³ − 3x − 1) at a zero of x³ − 3x − 1: what is surely 0 there becomes 0.
@@ -802,6 +803,9 @@ mod tests {
             let mut c = super::super::check::Chance(i.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
             let depth = 1 + c.next(4) as u32;
             let f = super::super::tests::formula(&mut c, depth, false);
+            if super::super::tests::is_empty(&f) {
+                continue;
+            }
             all += 1;
             match study(&f, &Expr::Var(0), None) {
                 Ok(_) => good += 1,

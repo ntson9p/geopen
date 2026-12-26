@@ -53,10 +53,12 @@ pub fn into_sum(s: &Sum, v: K, by: &Frac, r: &mut Reader) -> Option<Frac> {
                     Kernel::Exp(u) => match super::write::under_log(u) {
                         // x to the power of π is e to the power of π ln(x), but it is 0 at 0.
                         Some((_, b, w)) if depends(&b, v) => {
+                            // x^(x + 3) is x^x · x³ here. That x^x has no value at 0 says nothing about it.
+                            let part = depends(&w, v);
                             let (b, w) = (into(&b, v, by, r)?, into(&w, v, by, r)?);
                             if b.is_zero() || b.is_fixed() && sign_of(&b)? == 0 {
                                 if sign_of(&w)? <= 0 {
-                                    r.nowhere = true;
+                                    r.nowhere |= !part;
                                     return None;
                                 }
                                 Frac::int(0)

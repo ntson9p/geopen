@@ -875,7 +875,7 @@ Solve(sin(x) <= 1/2, sqrt(2), pi)  →  5π/6 ≤ x ≤ π
 Solve(tan(x) e^(1/x) = 0, 0, 7)  →  x = π ∨ x = 2π
 Solve(x x + e^x = x^2)          →  ∅
 Solve(x^(x+1) >= 0)             →  Hard
-Solve(x^(x+1) = 0)              →  Hard
+Solve(x^(x+1) = 0)              →  x = 0
 Solve(tanh((3x)^(2 + x)) != pi)  →  Hard
 Solve(1/x > 0)                  →  x > 0
 Solve(ln(x) < 1)                →  0 < x < e

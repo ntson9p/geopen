@@ -574,7 +574,8 @@ fn equation(l: &Expr, r: &Expr, x: &Expr, v: K, k: &Expr) -> Result<Solved, Why>
             // A number that close to a gap, an end or a corner is taken for that place. But e⁻⁶⁰ − 5 is not −5, and only the
             // exact formula can tell.
             let torn = |t: &Tape| !tears(t, i.lo.next_down(), i.hi.next_up(), 0.0).list.is_empty();
-            if wrong && !q.known() && (torn(&f.tape) || torn(&f.derivative(1))) {
+            let close = || f.plain(i).is_some_and(|y| y.has(0.0));
+            if wrong && !q.known() && (close() || torn(&f.tape) || torn(&f.derivative(1))) {
                 open |= !u.as_ref().is_some_and(|u| put(u, v, &z.at).is_ok_and(|u| vanishes(&u)));
                 return false;
             }

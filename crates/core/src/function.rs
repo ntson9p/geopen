@@ -84,6 +84,12 @@ impl Fun {
         let (v, sure) = self.on(Point::meant(x), d)?;
         Some((v.best(), sure && enough(v)))
     }
+    /// All values in a small interval, if there is one everywhere. [`Fun::on`] takes an interval for the special place in it, so that
+    /// 5x + 2 is 0 close to −2/5, and e⁶⁴ (5x + 2) − x is 2/5. But the zero of this is another number.
+    pub fn plain(&self, i: I) -> Option<I> {
+        let j = self.tape.jet(i, 1);
+        (j.def && j.der(0).is_finite()).then(|| j.der(0))
+    }
     /// The same as an interval, without a look at how many digits are known
     pub fn on(&self, p: Point, d: u8) -> Option<(I, bool)> {
         let (Point { i, q }, k) = (p, usize::from(d));
