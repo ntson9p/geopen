@@ -18,7 +18,8 @@ const html = `<!doctype html><html lang="en"><title>Phone</title><meta name="vie
 <script>const last={};
 // The driver of Safari lifts a finger at (0, 0), and not where it was.
 for(const k of ["pointerdown","pointermove","pointerup"])addEventListener(k,e=>{const l=last[e.pointerId];
-  if(k!=="pointerup")last[e.pointerId]=[e.clientX,e.clientY];else if(l&&!e.clientX&&!e.clientY)for(const [n,v] of Object.entries({clientX:l[0],clientY:l[1],x:l[0],y:l[1]}))Object.defineProperty(e,n,{value:v})},true)
+  if(k!=="pointerup")last[e.pointerId]=[e.clientX,e.clientY];else if(l&&!e.clientX&&!e.clientY){const r=e.composedPath()[0].getBoundingClientRect();
+  for(const [n,v] of Object.entries({clientX:l[0],clientY:l[1],x:l[0],y:l[1],offsetX:l[0]-r.left,offsetY:l[1]-r.top}))Object.defineProperty(e,n,{value:v})}},true)
 window.seen=[];for(const k of ["pointerdown","pointermove","pointerup","pointercancel","click","keydown","input"])addEventListener(k,e=>seen.push([k,Math.round(performance.now()),Math.round(e.clientX??0),Math.round(e.clientY??0),e.key??e.data??e.pointerId??""]),true)</script>
 <script type="module" src="geopen.js"></script><geo-pen lang="en"></geo-pen>`;
 const shots = join(import.meta.dirname, "../phone");
@@ -97,11 +98,19 @@ async function ios() {
       for (const [i, line] of text.split("\n").entries()) {
         if (i) await keys("\ue007");
         if (!line) continue;
-        const before = await evaluate(`() => ${code(find)}.value`);
+        const before = await evaluate(`${code(find)}.value`);
         await keys(line);
         await wait(300);
-        // In the simulator, letters arrive as keys but not as text. Then Safari puts in the text by itself.
-        if ((await evaluate(`() => ${code(find)}.value`)) === before) await evaluate((s) => document.execCommand("insertText", false, s), line);
+        // In the simulator, letters arrive as keys but not as text. Then the page puts in the text by itself.
+        const how = await evaluate(`(([before, s]) => {
+          const el = ${code(find)};
+          if (el.value !== before) return "keys";
+          if (document.execCommand("insertText", false, s) && el.value !== before) return "command";
+          el.setRangeText(s, el.selectionStart, el.selectionEnd, "end");
+          el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: s, inputType: "insertText" }));
+          return "page";
+        })(${JSON.stringify([before, line])})`);
+        if (how !== "keys") console.log(`      typed by the ${how}: ${line}`);
       }
     },
     shot: async (path) => writeFileSync(path, Buffer.from(await ask("GET", `${at}/screenshot`), "base64")),
