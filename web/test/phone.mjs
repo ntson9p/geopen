@@ -15,6 +15,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const { chromium, devices, _android } = createRequire(import.meta.url)("playwright");
 const html = `<!doctype html><html lang="en"><title>Phone</title><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>body{margin:0}geo-pen{height:100vh;height:100dvh}</style><script>window.bad=[];addEventListener("error",e=>bad.push(e.message));addEventListener("unhandledrejection",e=>bad.push(String(e.reason)))</script>
+<script>window.seen=[];for(const k of ["pointerdown","pointermove","pointerup","pointercancel","click","keydown","input"])addEventListener(k,e=>seen.push([k,Math.round(performance.now()),Math.round(e.clientX??0),Math.round(e.clientY??0),e.key??e.data??""]),true)</script>
 <script type="module" src="geopen.js"></script><geo-pen lang="en"></geo-pen>`;
 const code = (f, arg) => (typeof f === "string" ? f : `(${f})(${JSON.stringify(arg) ?? ""})`);
 
@@ -78,7 +79,7 @@ async function ios() {
       }),
     async type(find, text) {
       const e = await ask("POST", `${at}/execute/sync`, { script: `return ${code(find)}`, args: [] });
-      await ask("POST", `${at}/element/${Object.values(e)[0]}/value`, { text });
+      await ask("POST", `${at}/element/${Object.values(e)[0]}/value`, { text: text.replaceAll("\n", "\ue007") });
     },
     shot: async (path) => writeFileSync(path, Buffer.from(await ask("GET", `${at}/screenshot`), "base64")),
     end: () => ask("DELETE", at),
@@ -126,6 +127,25 @@ async function chrome(port) {
   };
 }
 
+/** Waits up to 5 seconds for something in the page. A simulator passes on touches and letters later than it says. */
+const until = async (f, arg) => {
+  for (let i = 0; i < 50; i++) {
+    if (await d.evaluate(f, arg)) return true;
+    await wait(100);
+  }
+  return false;
+};
+/** Touches the page, and waits until the page has got all of it: also the click, if it was a short touch in one place. */
+async function touch(...fingers) {
+  const before = await d.evaluate(() => seen.length);
+  await d.touch(...fingers);
+  const short = fingers.every((f) => f.length === 1);
+  await until(([from, n, short]) => {
+    const s = seen.slice(from).map((e) => e[0]);
+    return s.filter((k) => k === "pointerup" || k === "pointercancel").length >= n && (!short || s.includes("click"));
+  }, [before, fingers.length, short]);
+}
+
 const tests = [];
 const test = (name, f) => tests.push({ name, f });
 /** The middle of something in the figure */
@@ -141,7 +161,7 @@ const middle = async (t, sel, text) => {
   return p;
 };
 const tap = async (t, sel, text) => {
-  await t.d.touch([await middle(t, sel, text)]);
+  await touch([await middle(t, sel, text)]);
   await t.settle();
 };
 const swipe = (a, b, n = 8) => Array.from({ length: n + 1 }, (_, i) => [a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n]);
@@ -163,14 +183,14 @@ test("tools and points by touching", async (t) => {
   await tap(t, "[data-group=point]");
   eq(await t.g((g) => g.tool), "point");
   for (const p of [[-2, -1], [2, -1], [0, 2]]) {
-    await t.d.touch([await t.at(...p)]);
+    await touch([await t.at(...p)]);
     await t.settle();
   }
   eq(await t.names(), ["A", "B", "C"]);
   near(await t.value("A"), [-2, -1, 0], 0.12);
   await t.tool("polygon");
   for (const p of [[-2, -1], [2, -1], [0, 2], [-2, -1]]) {
-    await t.d.touch([await t.at(...p)]);
+    await touch([await t.at(...p)]);
     await t.settle();
   }
   eq((await t.defs()).poly1, "Polygon(A, B, C)");
@@ -179,11 +199,11 @@ test("tools and points by touching", async (t) => {
 
 test("a finger moves a point and the drawing", async (t) => {
   await t.run("A = (0,0)\nB = (2,1)\ns = Segment(A,B)");
-  await t.d.touch(swipe(await t.at(2, 1), await t.at(-1, 2)));
+  await touch(swipe(await t.at(2, 1), await t.at(-1, 2)));
   await t.settle();
   near(await t.value("B"), [-1, 2, 0], 0.15);
   const before = (await view(t)).view2;
-  await t.d.touch(swipe(await t.at(1, -2), await t.at(2, -1)));
+  await touch(swipe(await t.at(1, -2), await t.at(2, -1)));
   await t.settle();
   const after = (await view(t)).view2;
   near([before[0] - after[0], before[1] - after[1]], [1, 1], 0.3, "shift");
@@ -193,7 +213,7 @@ test("a finger moves a point and the drawing", async (t) => {
 test("two fingers zoom the drawing and not the page", async (t) => {
   const before = (await view(t)).view2[2];
   const [x, y] = await t.at(0, 0);
-  await t.d.touch(swipe([x - 30, y], [x - 90, y]), swipe([x + 30, y], [x + 90, y]));
+  await touch(swipe([x - 30, y], [x - 90, y]), swipe([x + 30, y], [x + 90, y]));
   await t.settle();
   const k = (await view(t)).view2[2] / before;
   ok(k > 1.8 && k < 3.2, `zoom ${k}`);
@@ -203,7 +223,7 @@ test("two fingers zoom the drawing and not the page", async (t) => {
 test("a long touch opens the menu", async (t) => {
   await t.run("A = (0,0)");
   const [x, y] = await t.at(0, 0);
-  await t.d.touch([[x, y], [x, y, 900]]);
+  await touch([[x, y], [x, y, 900]]);
   await t.settle();
   ok((await t.g((g) => g.shadowRoot.querySelector(".pop .item")?.textContent ?? "")).includes("Point A"), "menu");
   eq(await t.p.evaluate(() => String(getSelection())), "", "selected text");
@@ -211,8 +231,9 @@ test("a long touch opens the menu", async (t) => {
 
 test("typing a function", async (t) => {
   await tap(t, ".cmd input, .cmd textarea");
+  await until(() => document.querySelector("geo-pen").shadowRoot.activeElement);
   await t.d.type(`document.querySelector("geo-pen").shadowRoot.querySelector(".cmd input, .cmd textarea")`, "f(x) = x^2 - 2\nRoot(f)\n");
-  await t.settle();
+  await until(() => document.querySelector("geo-pen").objects.length > 2);
   eq(await t.g((g) => g.objects.map((o) => o.def)), ["x^2 - 2", "Root(f, 1)", "Root(f, 2)"]);
   await unzoomed(t);
   eq(await t.exact("A"), "(−√2, 0)");
@@ -265,7 +286,7 @@ test("a finger turns the solid", async (t) => {
     const r = document.querySelector("geo-pen").shadowRoot.querySelectorAll("canvas")[1].getBoundingClientRect();
     return [r.left + 30, r.top + r.height * 0.8];
   });
-  await t.d.touch(swipe([x, y], [x + 120, y - 40]));
+  await touch(swipe([x, y], [x + 120, y - 40]));
   await t.settle();
   const after = (await view(t)).view3;
   ok(Math.abs(after[0] - before[0]) > 0.2 && Math.abs(after[1] - before[1]) > 0.05, `${before} ${after}`);
@@ -322,6 +343,7 @@ for (const [i, { name, f }] of list.entries()) {
     failed++;
     const why = String(e.stack ?? e).split("\n").slice(0, 6);
     console.log("FAIL", name, "\n    ", why.join("\n     "));
+    console.log("     ", JSON.stringify(await d.evaluate(() => seen.slice(-40)).catch(String)));
     if (process.env.GITHUB_ACTIONS) console.log(`::error title=${name} (${kind})::${why.join("%0A")}`);
   }
   await d.shot(join(shots, `${String(i).padStart(2, "0")} ${name}.png`)).catch((e) => console.log(String(e)));

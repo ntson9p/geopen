@@ -132,18 +132,23 @@ jobs:
       - run: npm ci
         working-directory: web
       - name: Start the emulator
+        timeout-minutes: 15
         env:
           IMAGE: system-images;android-35;google_apis_playstore;x86_64
+          # Otherwise the two tools look for the phone in different places.
+          ANDROID_AVD_HOME: /home/runner/.android/avd
         run: |
+          mkdir -p "$ANDROID_AVD_HOME"
+          df -h / /mnt | cat
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           export PATH="$PATH:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           (yes || true) | sdkmanager --install emulator platform-tools "$IMAGE" > /dev/null
           echo no | avdmanager create avd -n phone -k "$IMAGE" -d pixel_7
+          emulator -list-avds
           nohup emulator -avd phone -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 4096 -cores 4 > emulator.txt 2>&1 &
-          adb wait-for-device
-          timeout 600 sh -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          timeout 600 sh -c 'until [ "$(adb shell getprop sys.boot_completed 2> /dev/null | tr -d "\r")" = 1 ]; do sleep 3; done' || { tail -50 emulator.txt; exit 1; }
           adb shell pm path com.android.chrome
       - run: node test/phone.mjs android
         working-directory: web
