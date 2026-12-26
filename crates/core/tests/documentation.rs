@@ -58,7 +58,8 @@ fn examples_work() {
             // Five points in the plane for a conic
             let cmd = if cmd.starts_with("Conic") { "Conic(A, B, C, (1, -2), E)" } else { cmd };
             let ids = d.define(cmd).unwrap_or_else(|e| panic!("{cmd}: {e:?}"));
-            assert!(ids.iter().any(|&i| d.value(i).is_defined()), "{cmd} gives nothing");
+            let limit = |i| d.get(i).and_then(|n| d.limit_text(n.op, &n.args));
+            assert!(ids.iter().any(|&i| d.value(i).is_defined() || limit(i).is_some()), "{cmd} gives nothing");
             // The same comes back from a file.
             let mut file = String::new();
             d.write_objects(&mut file);

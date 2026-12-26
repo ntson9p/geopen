@@ -1731,7 +1731,7 @@ export class GeoPen extends Base {
     const f = `${o.name}(${o.var})`;
     this.#menu(at, [
       { label: h("b", {}, `${this.#t("algebra")} `, ...rich(o.name)) }, ...all,
-      ...(o.kind === "function" ? [null, to("a.derivative", `Derivative(${o.name})`), to("a.integral", `Integral(${o.name})`), null, { ...to("a.zero", `Solve(${o.name} = 0)`), label: h("span", {}, ...rich(`${f} = 0`)) }] : []),
+      ...(o.kind === "function" ? [null, to("a.derivative", `Derivative(${o.name})`), to("a.integral", `Integral(${o.name})`), { ...to("a.limit", `Limit(${o.name}, ∞)`), label: this.#t("a.limit").replace("x", o.var ?? "x") }, null, { ...to("a.zero", `Solve(${o.name} = 0)`), label: h("span", {}, ...rich(`${f} = 0`)) }] : []),
     ]);
   }
 

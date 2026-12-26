@@ -11,6 +11,7 @@ pub mod form;
 pub mod int;
 pub mod integrate;
 pub mod letters;
+pub mod limit;
 pub mod poly;
 pub mod read;
 pub mod simplify;
@@ -266,6 +267,80 @@ mod tests {
         println!("{all} sides, {points} points");
         assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
     }
+    /// Limits of formulas with letters are those of the same formulas with numbers. The answers for numbers are compared with
+    /// the engine for graphs before they are given; it must never have another opinion.
+    #[test]
+    fn random_limits() {
+        use crate::ops::Op;
+        use check::{Verdict, with};
+        use command::{Fail, answer};
+        let d = Doc::new();
+        let show = |e: &Expr| crate::show::formula(e, &d);
+        let bx = Box::new;
+        let (mut bad, mut count) = (vec![], [0; 6]);
+        for i in seeds(400) {
+            let mut c = check::Chance(i.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+            let letters = i % 3 == 0;
+            let depth = 1 + c.next(3) as u32;
+            let mut f = formula(&mut c, depth, letters);
+            if c.next(2) == 0 {
+                let depth = 1 + c.next(2) as u32;
+                let g = formula(&mut c, depth, letters);
+                f = Expr::Bin(['-', '/', '*', '/'][c.next(4) as usize], bx(f), bx(g));
+            }
+            let place = [Expr::Num(0.0), Expr::Num(1.0), Expr::Num(-1.0), Expr::Num(2.0), Expr::Num(f64::INFINITY), Expr::Num(f64::NEG_INFINITY), Expr::Pi,
+                Expr::Bin('/', bx(Expr::Num(1.0)), bx(Expr::Num(2.0)))][c.next(8) as usize].clone();
+            let op = if place.infinite().is_some() { Op::Limit } else { [Op::LimitAbove, Op::LimitBelow, Op::Limit][c.next(3) as usize] };
+            let to: Vec<limit::To> = match place.infinite() {
+                Some(s) => vec![limit::To::Far(s)],
+                None => [-1, 1].into_iter().filter(|s| op == Op::Limit || (op == Op::LimitAbove) == (*s > 0)).map(|s| limit::To::Beside(place.clone(), s)).collect(),
+            };
+            let find = |f: &Expr| answer(op, &[f.clone(), Expr::Var(0), place.clone()], &d);
+            let r = find(&f);
+            let text = |r: &Result<command::Answer, Fail>| r.as_ref().map_or_else(|e| format!("{e:?}"), |a| format!("{}{}", if a.sure { "" } else { "≈ " }, show(&a.e)));
+            if std::env::var("LIST").is_ok() {
+                println!("{i} {op:?} {} at {}: {}", show(&f), show(&place), text(&r));
+            }
+            count[match &r {
+                Ok(a) if a.sure => 0,
+                Ok(_) => 1,
+                Err(Fail::Undefined) => 2,
+                Err(Fail::Hard) => 3,
+                Err(_) => 4,
+            }] += 1;
+            if matches!(r, Err(Fail::Mistake)) {
+                bad.push(format!("{i} {op:?} {} at {}", show(&f), show(&place)));
+            }
+            let names = check::letters(&f).into_iter().filter(|l| matches!(l, Expr::Letter(_))).collect::<Vec<_>>();
+            for _ in 0..if names.is_empty() { 0 } else { 3 } {
+                let put = names.iter().map(|_| Expr::Num(1.0 + c.next(9) as f64)).collect::<Vec<_>>();
+                let put_in = |e: &Expr| names.iter().zip(&put).fold(e.clone(), |e, (n, v)| with(&e, n, v));
+                let one = find(&put_in(&f));
+                // −b/(b − 1) says nothing about b = 1.
+                let nothing = |e: &Expr| e.infinite().is_none() && limit::number(&put_in(e)).is_none();
+                let same = match (&r, &one) {
+                    (Ok(a), _) if nothing(&a.e) => true,
+                    // arcsin(a)·x says nothing about a = 2.
+                    (Ok(_), Err(Fail::Undefined)) if to.iter().any(|to| limit::seen(&put_in(&f), to).is_some_and(|s| s.sure && s.lim == crate::limits::Lim::Undefined)) => true,
+                    (Ok(a), Ok(b)) => match (a.e.infinite(), b.e.infinite()) {
+                        // A number that was only measured has no exact value to compare.
+                        (None, None) if matches!(b.e, Expr::Num(_)) => limit::number(&put_in(&a.e)).zip(limit::number(&b.e)).is_some_and(|(a, b)| (a.mid() - b.mid()).abs() <= 1e-9 * (1.0 + b.mag())),
+                        (None, None) => command::alike(&put_in(&a.e), &b.e) != Verdict::Other,
+                        (a, b) => a == b,
+                    },
+                    (Ok(_), Err(Fail::Undefined)) | (Err(Fail::Undefined), Ok(_)) => false,
+                    _ => true,
+                };
+                count[5] += 1;
+                if !same {
+                    bad.push(format!("{i} {op:?} {} at {}: {}, but {} for {}", show(&f), show(&place), text(&r), text(&one), put.iter().map(show).collect::<Vec<_>>().join(", ")));
+                }
+            }
+        }
+        println!("{} proven, {} not, {} without a limit, {} not found, {} other; {} compared", count[0], count[1], count[2], count[3], count[4], count[5]);
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
     #[test]
     fn random_formulas() {
         use check::{Verdict, compare};

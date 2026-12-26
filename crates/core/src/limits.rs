@@ -357,9 +357,11 @@ impl Near {
         };
         Near { c: self.c.iter().map(|c| c.neg()).collect(), lim, q: self.q.as_ref().map(Exact::neg), ..self.clone() }
     }
-    fn shift(&self, k: i32, m: i32) -> Near {
+    fn shift(&self, k: i32, m: i32, eps: f64) -> Near {
         let q = self.q.as_ref().filter(|_| k % m == 0).map(|q| q.shift(k / m));
-        Near { lo: self.lo + k, end: later(self.end, k), q, ..self.clone() }
+        let r = Near { lo: self.lo + k, end: later(self.end, k), q, ..self.clone() };
+        // xˣ + x = x (1 + xˣ/x), where the second term is not small
+        if k > 0 && r.c.iter().any(|c| !c.is_finite()) { r.tidy(eps) } else { r }
     }
     /// Without the first coefficient, if that is the limit
     fn rest(&self, eps: f64) -> Near {
@@ -477,7 +479,8 @@ impl Walk {
         let sure = || first == ZERO || !first.has(0.0) && !a.range(self.eps).has(0.0);
         if let Some(u) = &a.u {
             return match u.range(self.eps).sign() {
-                -1 => Some(Lim::At(ZERO)),
+                // (xˣ + x) / 4ˣ: what stands behind e^u has to stay below some power of x.
+                -1 if a.range(self.eps).is_finite() => Some(Lim::At(ZERO)),
                 1 if sure() => Some(Lim::Pole(first.sign())),
                 _ => None,
             };
@@ -792,7 +795,7 @@ impl Walk {
             }
             let t = e.scale(f64::from(k));
             let low = t.lo.floor();
-            let r = self.root(op, &v.shift(-k, k.max(1)))?;
+            let r = self.root(op, &v.shift(-k, k.max(1), self.eps))?;
             let rest = I::new(0.0, self.eps.powf(t.lo - low) * (1.0 + 1e-12));
             let lim = if t.lo > 0.0 { Lim::At(ZERO) } else { Lim::Pole(1) };
             let r = self.mul(&r, &Near::any(low as i32, rest))?;
@@ -802,9 +805,9 @@ impl Walk {
             Some(u) => Some(Box::new(self.mul(u, &Near { q: Exact::num(eq), ..Near::num(e) })?)),
             None => None,
         }.filter(|u| !u.is_zero());
-        let flat = Near { u: None, ..v.shift(-k, if k % self.m == 0 { self.m } else { i32::MAX }) };
+        let flat = Near { u: None, ..v.shift(-k, if k % self.m == 0 { self.m } else { i32::MAX }, self.eps) };
         let r = self.smooth(Some(op), &|x, n| unary(op, &Jet::x(x, n)), &flat)?;
-        Ok(Near { u, ..r.shift(t, if t % self.m == 0 { self.m } else { i32::MAX }) })
+        Ok(Near { u, ..r.shift(t, if t % self.m == 0 { self.m } else { i32::MAX }, self.eps) })
     }
     fn exp(&mut self, v: &Near) -> Res {
         if v.u.is_some() {
@@ -859,7 +862,7 @@ impl Walk {
             return Err(Fail::Undefined);
         }
         let k = v.lo;
-        let flat = Near { u: None, ..v.shift(-k, if k % self.m == 0 { self.m } else { i32::MAX }) };
+        let flat = Near { u: None, ..v.shift(-k, if k % self.m == 0 { self.m } else { i32::MAX }, self.eps) };
         let mut r = self.smooth(Some(op), &|x, n| unary(op, &Jet::x(x, n)), &flat)?;
         if k != 0 {
             self.slow = true;
@@ -1400,8 +1403,9 @@ fn closer(t: &Tape, at: Place, size: f64, tol: f64, log: bool, tries: &mut usize
             return Side { lim: Lim::Pole(r.c[0].sign()), slant, ..side };
         }
         if !r.is_zero() && !r.fixed() && r.lo <= 0 {
-            // The coefficients show no limit, but perhaps it is known in another way.
-            return match r.lim {
+            // The coefficients show no number, but perhaps the limit is known in another way.
+            let lim = w.limit(&r);
+            return match lim {
                 Lim::Unknown | Lim::Undefined => {
                     k += 1;
                     if k > last && w.slow && m <= 6 {
@@ -1410,7 +1414,7 @@ fn closer(t: &Tape, at: Place, size: f64, tol: f64, log: bool, tries: &mut usize
                     }
                     continue;
                 }
-                Lim::At(v) if fine(v) => Side { lim: r.lim, slant: far.then_some((ZERO, v)), ..side },
+                Lim::At(v) if fine(v) => Side { lim, slant: far.then_some((ZERO, v)), ..side },
                 Lim::At(_) => guess(),
                 l => Side { lim: l, ..side },
             };
@@ -1677,6 +1681,14 @@ mod tests {
         let root = tape(&[&[X, Op::Pow(2), n(1.0), Op::Add, Op::Root(2)]]);
         slant(&root, 1, 1.0, 0.0);
         slant(&root, -1, -1.0, 0.0);
+        // (xˣ + x) / 4ˣ grows, even if nobody sees it: that is no proof for 0.
+        let grows = tape(&[&[X, X, Op::Power, X, Op::Add, n(4.0), X, Op::Power, Op::Div]]);
+        // √(xˣ + x) and ln(xˣ + x) − ln x as well
+        let both = [X, X, Op::Power, X, Op::Add];
+        for t in [grows, tape(&[&both, &[Op::Root(2)]]), tape(&[&both, &[Op::Root(3)]]), tape(&[&both, &[Op::Ln, X, Op::Ln, Op::Sub]]), tape(&[&both, &[X, Op::Div]])] {
+            let r = far(&t, 1);
+            assert!(r.lim != Lim::Pole(-1) && !(r.sure && matches!(r.lim, Lim::At(_))), "{:?}: {r:?}", t.ops);
+        }
         let e = tape(&[&[X, Op::Neg, Op::Exp]]);
         is(far(&e, 1), 0.0);
         pole(far(&e, -1), 1);

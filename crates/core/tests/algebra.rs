@@ -45,7 +45,8 @@ fn list(d: &Doc) -> Vec<String> {
     let doubt = |id| if d.in_doubt(id) { "≈ " } else { "" };
     d.iter().filter(|(n, _)| n.id >= 4).map(|(n, v)| {
         let exact = d.exact_text(n.id).map_or(String::new(), |t| format!("   = {t}"));
-        format!("{}: {}   →  {}{}{exact}", n.name, d.show_def(n), doubt(n.id), show::value(v, 5))
+        let v = if v.is_defined() { None } else { d.limit_text(n.op, &n.args) }.unwrap_or_else(|| show::value(v, 5));
+        format!("{}: {}   →  {}{v}{exact}", n.name, d.show_def(n), doubt(n.id))
     }).collect()
 }
 fn parsed(json: &str) -> Result<Doc, String> {

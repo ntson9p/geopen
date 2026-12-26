@@ -71,7 +71,7 @@ pub fn too_large(e: &Expr) -> bool {
 pub fn has_decimals(e: &Expr) -> bool {
     let mut found = false;
     change(e, &mut |e| {
-        found |= matches!(e, Expr::Near(_)) || matches!(e, Expr::Num(v) if v.fract() != 0.0);
+        found |= matches!(e, Expr::Near(_)) || matches!(e, Expr::Num(v) if v.fract() != 0.0 && v.is_finite());
         None
     });
     found

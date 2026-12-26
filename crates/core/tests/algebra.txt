@@ -1612,3 +1612,201 @@ Solve(a/sin(u) = b/sin(v), v)
 
 Solve(R = v^2 sin(2a)/g, a)
     result1: Solve(R = v^2 * sin(2 * a) / g, a)   →  a = arcsin(Rg/v²)/2 + kπ ∨ a = (π − arcsin(Rg/v²))/2 + kπ, v ≠ 0 ∧ R²g² ≤ v⁴ ∧ g ≠ 0, k ∈ ℤ
+
+f(x) = (x^2 - 4)/(x - 2)
+    f: (x^2 - 4) / (x - 2)   →  (x² − 4)/(x − 2)
+Limit(f, 2)
+    result1: Limit(f(x), 2)   →  4
+L = Limit(f, 2) + 1
+    L: Limit(f(x), 2) + 1   →  5
+Limit(f, ∞)
+    result2: Limit(f(x), ∞)   →  ∞
+Limit(f, -infinity)
+    result3: Limit(f(x), -∞)   →  −∞
+lim(x→2) f(x)
+    result4: Limit(f(x), x, 2)   →  4
+Limit(1/f, -2)
+    result5: Limit(1 / f(x), -2)   →  ? ((−2)⁻: −∞; (−2)⁺: ∞)
+Limit(1/f, -2+)
+    result6: LimitAbove(1 / f(x), -2)   →  ∞
+Limit(1/f, -2-)
+    result7: LimitBelow(1 / f(x), -2)   →  −∞
+rename f u
+all
+    u: (x^2 - 4) / (x - 2)   →  (x² − 4)/(x − 2)
+    result1: Limit(u(x), 2)   →  4
+    L: Limit(u(x), 2) + 1   →  5
+    result2: Limit(u(x), ∞)   →  ∞
+    result3: Limit(u(x), -∞)   →  −∞
+    result4: Limit(u(x), x, 2)   →  4
+    result5: Limit(1 / u(x), -2)   →  ? ((−2)⁻: −∞; (−2)⁺: ∞)
+    result6: LimitAbove(1 / u(x), -2)   →  ∞
+    result7: LimitBelow(1 / u(x), -2)   →  −∞
+save
+    the same
+u := If(x < 2, x, x^2 + 1)
+    u: If(x < 2, x, x^2 + 1)   →  {x, x < 2; x² + 1}
+all
+    u: If(x < 2, x, x^2 + 1)   →  {x, x < 2; x² + 1}
+    result1: Limit(u(x), 2)   →  ? (2⁻: 2; 2⁺: 5)
+    L: Limit(u(x), 2) + 1   →  ?
+    result2: Limit(u(x), ∞)   →  ∞
+    result3: Limit(u(x), -∞)   →  −∞
+    result4: Limit(u(x), x, 2)   →  ? (2⁻: 2; 2⁺: 5)
+    result5: Limit(1 / u(x), -2)   →  −0.5
+    result6: LimitAbove(1 / u(x), -2)   →  −0.5
+    result7: LimitBelow(1 / u(x), -2)   →  −0.5
+
+a = 2
+    a: 2   →  2
+Limit((x^2 - a^2)/(x - a), a)
+    result1: Limit((x^2 - a^2) / (x - a), a)   →  4
+Limit((x^2 - a^2)/(x - a), x, a)
+    result2: Limit((x^2 - a^2) / (x - a), x, a)   →  4
+Limit((x^2 - b^2)/(x - b), b)
+    result3: Limit((x^2 - b^2) / (x - b), b)   →  2b
+Limit(1/(x - a), a)
+    result4: Limit(1 / (x - a), a)   →  ? (a⁻: −∞; a⁺: ∞)
+Limit(sin(a x)/x, 0)
+    result5: Limit(sin(a * x) / x, 0)   →  2
+Limit(sin(b x)/x, x, 0)
+    result6: Limit(sin(b * x) / x, x, 0)   →  b
+Limit(b x, ∞)
+    error nolimit Limit(b x, ∞)
+Limit(b, ∞)
+    result7: Limit(b, ∞)   →  ∞
+Limit(p q, 0)
+    error which Limit(p q, 0), as in Limit(p q, q, 0)
+a := 0
+    a: 0   →  0
+all
+    a: 0   →  0
+    result1: Limit((x^2 - a^2) / (x - a), a)   →  0
+    result2: Limit((x^2 - a^2) / (x - a), x, a)   →  0
+    result3: Limit((x^2 - b^2) / (x - b), b)   →  2b
+    result4: Limit(1 / (x - a), a)   →  ? (a⁻: −∞; a⁺: ∞)
+    result5: Limit(sin(a * x) / x, 0)   →  0
+    result6: Limit(sin(b * x) / x, x, 0)   →  b
+    result7: Limit(b, ∞)   →  ∞
+save
+    the same
+
+lim(x→0) sin(x)/x
+    result1: Limit(sin(x) / x, x, 0)   →  1
+lim(x->0) sin(x)/x + 1
+    result2: Limit(sin(x) / x + 1, x, 0)   →  2
+lim_{x→0} (1 - cos(x))/x^2
+    result3: Limit((1 - cos(x)) / x^2, x, 0)   →  0.5
+lim_x→0 sin(3x)/x
+    result4: Limit(sin(3 * x) / x, x, 0)   →  3
+lim x→2⁺ 1/(x - 2)
+    result5: LimitAbove(1 / (x - 2), x, 2)   →  ∞
+lim(x→2-) 1/(x - 2)
+    result6: LimitBelow(1 / (x - 2), x, 2)   →  −∞
+lim x->2- 1/(x - 2)
+    error unclear lim x→a- …, as in lim(x→a-) …  /  lim(x→a) (-…)
+lim(n→+∞) (1 + 1/n)^n
+    result7: Limit((1 + 1 / n)^n, n, ∞)   →  2.71828   = e
+lim(sqrt(n^2 + n) - n, n→∞)
+    result8: Limit(sqrt(n^2 + n) - n, n, ∞)   →  0.5
+lim(x→0) lim(h→0) (sin(x + h) - sin(x))/h
+    result9: Limit(Limit((sin(x + h) - sin(x)) / h, h, 0), x, 0)   →  1
+Lim(x→−∞) sqrt(x^2 + 1)/x
+    result10: Limit(sqrt(x^2 + 1) / x, x, -∞)   →  −1
+lim
+    error syntax lim
+lim(x→0)
+    error syntax lim
+lim(→2) x
+    error syntax →
+Limit(x^2)
+    error arguments Limit(number)
+Limit(x^2, x)
+    error arguments Limit(number, number)
+Limit(f, 1)
+    error unknown f
+Derivative(g)
+    error unknown g
+LimitAbove(1/x, ∞)
+    error arguments LimitAbove(number, number)
+
+f(x) = lim(n→∞) (1 + x/n)^n
+    f: Limit((1 + x / n)^n, n, ∞)   →  e^x
+g(x) = lim(h→0) (f(x + h) - f(x))/h
+    g: Limit((f(x + h) - f(x)) / h, h, 0)   →  e^x
+f(1)
+    a: f(1)   →  2.71828   = e
+s(t) = 1/t
+    s: 1 / t   →  1/t
+Limit(s, 0+)
+    result1: LimitAbove(s(x), 0)   →  ∞
+Limit(s, t, ∞)
+    result2: Limit(s(t), t, ∞)   →  0
+k = Limit(s, ∞)
+    k: Limit(s(x), ∞)   →  0
+"The limits: {k}, {Limit(s, 0+)}, {Limit(s, 0)}, {Limit(s, 1)}"
+    text1: "The limits: {k}, {LimitAbove(s(x), 0)}, {Limit(s(x), 0)}, {Limit(s(x), 1)}"   →  The limits: 0, ∞, ? (0⁻: −∞; 0⁺: ∞), 1
+y = k
+    h: y = k   →  y = 0
+save
+    the same
+
+∞
+    error infinity 
+2∞
+    error infinity 
+x + ∞
+    error infinity 
+Integral(e^(-x), 0, ∞)
+    error infinity 
+(1, ∞)
+    error infinity 
+Limit(∞, 1)
+    error infinity 
+Limit(1/x, 1/0)
+    result1: Limit(1 / x, 1 / 0)   →  ?
+Limit(1/0, 1)
+    result2: Limit(1 / 0, 1)   →  ?
+Limit(sin(x), ∞)
+    result3: Limit(sin(x), ∞)   →  ?
+Limit(sin(1/x), 0)
+    result4: Limit(sin(1 / x), 0)   →  ?
+Limit(If(x < 0, 1, sin(1/x)), 0)
+    result5: Limit(If(x < 0, 1, sin(1 / x)), 0)   →  ? (0⁻: 1; 0⁺: ?)
+Limit(sqrt(x), 0)
+    result6: Limit(sqrt(x), 0)   →  ? (0⁻: ?; 0⁺: 0)
+Limit(sqrt(x), -5)
+    result7: Limit(sqrt(x), -5)   →  ?
+Limit(tan(x)/x, ∞)
+    error nolimit Limit(tan(x)/x, ∞)
+Limit((-1)^n, ∞)
+    result8: Limit((-1)^n, ∞)   →  ?
+Limit((-1)^n/n, ∞)
+    result9: Limit((-1)^n / n, ∞)   →  0
+Limit(sin(n π), ∞)
+    result10: Limit(sin(n * pi), ∞)   →  0
+Limit(sin(x π), ∞)
+    result11: Limit(sin(x * pi), ∞)   →  ?
+Limit(cos(x)^2 + sin(x)^2, ∞)
+    result12: Limit(cos(x)^2 + sin(x)^2, ∞)   →  1
+
+A = (1, 2)
+    A: (1, 2)   →  (1, 2)
+B = (3, 5)
+    B: (3, 5)   →  (3, 5)
+d = Distance(A, B)
+    d: Distance(A, B)   →  3.60555
+Limit(d x/(x + 1), ∞)
+    result1: Limit(d * x / (x + 1), ∞)   →  3.60555
+Limit(1/(x - d), d)
+    result2: Limit(1 / (x - d), d)   →  ? (d⁻: −∞; d⁺: ∞)
+Limit(1/(x - sqrt(2)), sqrt(2))
+    result3: Limit(1 / (x - sqrt(2)), sqrt(2))   →  ? ((√2)⁻: −∞; (√2)⁺: ∞)
+Limit(floor(x), -1)
+    result4: Limit(floor(x), -1)   →  ? ((−1)⁻: −2; (−1)⁺: −1)
+Limit(0.1 x, 3)
+    result5: Limit(0.1 * x, 3)   →  0.3
+Limit(2^x, 1/2)
+    result6: Limit(2^x, 1 / 2)   →  1.41421   = √2
+save
+    the same

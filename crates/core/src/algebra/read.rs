@@ -916,7 +916,8 @@ impl Reader {
     }
     /// If there are letters in the exponent, even in x^(1 + a − a), the base must not be negative.
     fn power(&mut self, u: &Frac, v: &Frac, letters: bool) -> Option<Frac> {
-        if letters && let Some(r) = v.as_rat() {
+        // 0^(a − a) is 0⁰, which is 1 here.
+        if letters && let Some(r) = v.as_rat().filter(|r| !u.is_zero() || !r.is_zero()) {
             if r.sign() > 0 { self.not_negative(u)? } else { self.positive(u)? }
         }
         if let Some(r) = v.as_rat() {
@@ -972,7 +973,7 @@ impl Reader {
             Func::Cbrt => root(3, u, &self.conds)?,
             // root(n, x)
             Func::Root => {
-                let n = u.as_rat()?.small().filter(|n| (1..=100).contains(n))? as u32;
+                let n = u.as_rat()?.small().filter(|n| (1..=1 << 20).contains(n))? as u32;
                 if n % 2 == 0 {
                     self.not_negative(&v[1])?;
                 }

@@ -512,6 +512,10 @@ impl Code<'_> {
                 self.ops.push(Op::If((v.len() / 2).min(255) as u8, v.len() % 2 == 1));
             }
             Expr::Cmd(op, ops::Kind::Num, v) if op.is_algebra() => match answer(*op, v, self.s) {
+                Ok(a) if a.e.infinite().is_some() => {
+                    doubt(a.sure);
+                    self.undef();
+                }
                 Ok(a) => {
                     doubt(a.sure);
                     // (x + a)¹² has the same values as its 13 terms, but they are found sooner and more exactly.
@@ -615,7 +619,7 @@ impl Code<'_> {
             Func::Root => {
                 let Some(b) = b else { return self.undef() };
                 self.num(a);
-                let n = self.con(from).map(|c| c.1).filter(|q| q.is_whole() && (1..=100).contains(&q.n));
+                let n = self.con(from).map(|c| c.1).filter(|q| q.is_whole() && (1..=i128::from(i32::MAX)).contains(&q.n));
                 self.ops.truncate(from);
                 return match n {
                     Some(n) if n.n == 1 => self.num(b),

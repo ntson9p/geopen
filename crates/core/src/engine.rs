@@ -520,6 +520,12 @@ impl Engine {
             Value::Area(a) => Some(vec![a.v]),
             Value::Bool(b) => Some(vec![*b as u8 as f64]),
             Value::Angle(a) => Some(vec![a.v]),
+            // ∞ is a number in JavaScript.
+            Value::Undef => match &*self.doc.limit_text(self.doc.get(id)?.op, &self.doc.get(id)?.args)? {
+                "∞" => Some(vec![f64::INFINITY]),
+                "−∞" => Some(vec![f64::NEG_INFINITY]),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -1276,7 +1282,13 @@ impl Engine {
         }
         if !made.is_empty() && made.iter().all(|&i| !self.doc.value(i).is_defined()) {
             // It exists, but there is nothing to see until something moves.
-            self.notice = err::<()>("undefined", "").err();
+            let limit = made.last().and_then(|&i| self.doc.get(i)).filter(|n| n.op.is_limit());
+            match limit.map(|n| self.doc.limit_text(n.op, &n.args)) {
+                None => self.notice = err::<()>("undefined", "").err(),
+                Some(None) => self.notice = err::<()>("limitless", "").err(),
+                Some(Some(t)) if t.starts_with('?') => self.notice = err::<()>("sides", "").err(),
+                _ => {}
+            }
         }
         if let Some(p) = std::mem::take(&mut self.picks).into_iter().next() {
             self.record(p.before);
@@ -1832,6 +1844,7 @@ impl Engine {
         {
             return format!("{t} ≈ {s}");
         }
+        let s = if v.is_defined() { s } else { self.doc.limit_text(n.op, &n.args).unwrap_or(s) };
         if self.doc.in_doubt(n.id) && !matches!(v, Value::Text { .. }) { format!("≈ {s}") } else { s }
     }
 
@@ -1844,7 +1857,9 @@ impl Engine {
             }
             let mut o = ObjW::new(&mut s);
             o.num("id", n.id as f64).str("name", &n.name).str("kind", n.kind.name()).str("def", &self.doc.show_def(n));
-            o.str("value", &self.value_text(n, v)).bool("defined", v.is_defined());
+            let value = self.value_text(n, v);
+            // ∞ is something that a limit can be.
+            o.str("value", &value).bool("defined", v.is_defined() || n.op.is_limit() && value.ends_with('∞'));
             if n.kind == Kind::Function {
                 // A formula without sliders is shown once only.
                 let plain = n.deps().iter().all(|&d| self.doc.kind(d) == Kind::Function);
@@ -1881,7 +1896,10 @@ impl Engine {
     }
     /// The exact value of an object, if there is a short formula for it: √2 for 1.41. This can take a while.
     pub fn exact(&self, id: Id) -> Option<String> {
-        self.doc.exact_text(id)
+        self.doc.exact_text(id).or_else(|| {
+            let n = self.doc.get(id).filter(|_| !self.doc.value(id).is_defined())?;
+            self.doc.limit_text(n.op, &n.args).filter(|t| t.ends_with('∞'))
+        })
     }
     /// This text is another one if the exact value can have changed.
     pub fn exact_key(&self, id: Id) -> String {

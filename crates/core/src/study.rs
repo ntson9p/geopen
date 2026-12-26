@@ -55,6 +55,9 @@ pub fn find(op: Op, a: &[Value]) -> Option<Arc<Found>> {
         return known;
     }
     let r = Arc::new(search(op, a)?);
+    if crate::calculus::is_brief() {
+        return Some(r);
+    }
     LAST.with_borrow_mut(|l| {
         if l.len() > 15 {
             l.remove(0);
@@ -982,7 +985,8 @@ mod tests {
             ("Asymptote(x+ln(x))", "x=0"),
             ("Asymptote(x+sin(x))", "none Asymptote(x+sin(x))"),
             ("Asymptote((pi*x^2+x)/x)", "none Asymptote((pi*x^2+x)/x)"),
-            ("Asymptote(sqrt(x^2+x^x))", "y=0x+1"),
+            // xˣ grows beyond all bounds: there is no line y = 1, as was once said here.
+            ("Asymptote(sqrt(x^2+x^x))", "unproven Asymptote(sqrt(x^2+x^x))"),
             ("Asymptote(1/x+1e9)", "x=0 y=0x+1000000000"),
             ("a = 1.234567891; f(x) = x^6/(x-a)-x^5-a x^4-a^2 x^3-a^3 x^2-a^4 x; Asymptote(f)", "x=1.234568 y=0x+2.867972"),
             // Sign and steps are not constant.

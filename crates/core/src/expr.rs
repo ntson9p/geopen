@@ -313,6 +313,13 @@ impl Expr {
         }
     }
 
+    /// 1 for ∞ and −1 for −∞, which stand only where x goes to in a limit, and for the limit itself
+    pub fn infinite(&self) -> Option<i32> {
+        match self {
+            Expr::Num(v) if v.is_infinite() => Some(if *v > 0.0 { 1 } else { -1 }),
+            _ => None,
+        }
+    }
     /// Is this `|u|`?
     pub fn is_abs_of(&self, u: &Expr) -> bool {
         matches!(self, Expr::Fn(Func::Abs, v) if v.first() == Some(u))
@@ -326,6 +333,7 @@ impl Expr {
             Expr::Cmd(_, Kind::Formula, _) => false,
             // The antiderivative of 3 is 3x.
             Expr::Cmd(Op::Antiderivative, ..) => true,
+            Expr::Cmd(op, _, v) if op.is_limit() => free_vars(v).any(|_| true),
             Expr::Fn(_, v) | Expr::Tuple(v) | Expr::Cmd(_, _, v) => v.iter().any(Expr::has_vars),
             _ => false,
         }
@@ -340,6 +348,7 @@ impl Expr {
             Expr::Deg(a) | Expr::Neg(a) | Expr::Not(a) | Expr::Call(_, _, a) => a.has_other_vars(),
             Expr::Bin(_, a, b) => a.has_other_vars() || b.has_other_vars(),
             Expr::Cmd(_, Kind::Formula, _) => false,
+            Expr::Cmd(op, _, v) if op.is_limit() => free_vars(v).any(|e| e != Expr::Var(0)),
             Expr::Fn(_, v) | Expr::Tuple(v) | Expr::Cmd(_, _, v) => v.iter().any(Expr::has_other_vars),
             _ => false,
         }
@@ -679,6 +688,9 @@ impl Expr {
             Expr::Cmd(op, k, v) if op.is_algebra() => {
                 let a = answer(*op, v, s).map_err(|f| doubt(f == Fail::Undefined)).ok()?;
                 doubt(a.sure);
+                if *k != Kind::Formula && a.e.infinite().is_some() {
+                    return None;
+                }
                 if *k == Kind::Formula { a.value(*k, s) } else { a.e.calc(s, at) }
             }
             Expr::Cmd(op, _, v) => {
@@ -906,6 +918,9 @@ impl Quadratic {
 
 /// Shortest text that reads back as the same number.
 pub fn show_num(v: f64) -> String {
+    if v.is_infinite() {
+        return if v > 0.0 { "∞" } else { "-∞" }.into();
+    }
     let v = if v == 0.0 { 0.0 } else { v };
     format!("{v}")
 }
@@ -1104,7 +1119,10 @@ fn lex(src: &str) -> Result<Vec<Tok>, Error> {
             }
             i += 1;
             out.push(Tok::Str(s));
-        } else if let Some((_, sym)) = [("<=", '≤'), (">=", '≥'), ("==", '≡'), ("!=", '≠'), ("<>", '≠'), ("&&", '∧'), ("||", '∨'), ("**", '^')]
+        } else if ch == '_' && matches!(out.last(), Some(Tok::Name(n)) if n.eq_ignore_ascii_case("lim")) {
+            // lim_{x→0}
+            i += 1;
+        } else if let Some((_, sym)) = [("->", '→'), ("<=", '≤'), (">=", '≥'), ("==", '≡'), ("!=", '≠'), ("<>", '≠'), ("&&", '∧'), ("||", '∨'), ("**", '^')]
             .iter()
             .find(|(t, _)| t.chars().eq(c[i..].iter().copied().take(2)))
         {
@@ -1124,6 +1142,11 @@ fn lex(src: &str) -> Result<Vec<Tok>, Error> {
                         n = n * 10.0 + f64::from(d);
                         i += 1;
                     }
+                    if minus && i == from {
+                        // lim(x→2⁻)
+                        out.push(Tok::Sym('⁻'));
+                        continue;
+                    }
                     if i == from || n > 1e6 {
                         return err("syntax", ch);
                     }
@@ -1134,6 +1157,7 @@ fn lex(src: &str) -> Result<Vec<Tok>, Error> {
                 '+' | '-' | '*' | '/' | '^' | '(' | ')' | '{' | '}' | ',' | ';' | '=' | ':' | '°' => ch,
                 '<' | '>' | '≤' | '≥' | '≠' | '∧' | '∨' | '!' => ch,
                 '¬' => '!',
+                '→' | '∞' | '⁺' => ch,
                 _ => return err("syntax", ch),
             }));
             i += 1;
@@ -1253,9 +1277,97 @@ fn parser<'a>(src: &str, s: &'a dyn Scope, var: Option<&str>) -> Result<Parser<'
             *t = Tok::Sym(sign);
         }
     }
+    as_limits(&mut t, s)?;
     let own = matches!(t.get(1), Some(Tok::Sym('=' | ':')));
     let free = t.iter().skip(own.into()).any(formula).then(Vec::new);
     Ok(Parser { t, i: 0, s, depth: 0, high: 0, var: var.map(String::from), bars: 0, missing: None, equal: false, semicolon: false, free })
+}
+
+/// The place behind the bracket that begins at `i`
+fn closed_at(t: &[Tok], i: usize) -> Option<usize> {
+    let mut depth = 0;
+    for (k, t) in t.iter().enumerate().skip(i) {
+        depth += match t {
+            Tok::Sym('(' | '{') => 1,
+            Tok::Sym(')' | '}') => -1,
+            _ => 0,
+        };
+        if depth == 0 {
+            return Some(k + 1);
+        }
+    }
+    None
+}
+/// `lim(x→0) sin(x)/x`, `lim_{x→0} …` and `lim x→0 …` become `Limit(sin(x)/x, x, 0)`. What stands behind it, up to the end
+/// of the bracket, belongs to it: whether the 1 of `lim(x→0) f(x) + 1` is in the limit or not makes no difference.
+fn as_limits(t: &mut Vec<Tok>, s: &dyn Scope) -> Result<(), Error> {
+    let arrow = Tok::Sym('→');
+    while let Some(i) = t.iter().rposition(|t| matches!(t, Tok::Name(n) if n.eq_ignore_ascii_case("lim") || n.to_lowercase().starts_with("lim_"))) {
+        let Tok::Name(name) = &t[i] else { break };
+        if s.lookup(name).is_some() && !t[i + 1..].contains(&arrow) {
+            break;
+        }
+        let name = name.clone();
+        let bad = || err("syntax", "lim");
+        // What stands under it, and where the formula starts
+        let (var, from, to, body) = match (&t[i + 1], t.get(i + 2)) {
+            // lim_x→0
+            (a, _) if *a == arrow && name.len() > 4 => {
+                let end = place_end(t, i + 2)?;
+                (Tok::Name(name[4..].into()), i + 2, end, end)
+            }
+            (Tok::Name(x), Some(a)) if *a == arrow => {
+                let end = place_end(t, i + 3)?;
+                (Tok::Name(x.clone()), i + 3, end, end)
+            }
+            (Tok::Sym('(' | '{'), Some(Tok::Name(x))) if t.get(i + 3) == Some(&arrow) => {
+                let Some(end) = closed_at(t, i + 1) else { return bad() };
+                (Tok::Name(x.clone()), i + 4, end - 1, end)
+            }
+            // lim(sin(x)/x, x→0)
+            (Tok::Sym('('), _) => {
+                t[i] = Tok::Name("Limit".into());
+                continue;
+            }
+            _ => return bad(),
+        };
+        let mut depth = 0;
+        let end = body + t[body..].iter().position(|t| {
+            depth += match t {
+                Tok::Sym('(' | '{') => 1,
+                Tok::Sym(')' | '}') => -1,
+                _ => 0,
+            };
+            depth < 0 || *t == Tok::End || depth == 0 && matches!(t, Tok::Sym(',' | ';' | '=' | ':' | '<' | '>' | '≤' | '≥' | '≠' | '≡' | '∧' | '∨'))
+        }).unwrap_or(0);
+        if end <= body || to <= from {
+            return bad();
+        }
+        let comma = Tok::Sym(',');
+        let new = [&[Tok::Name("Limit".into()), Tok::Sym('(')], &t[body..end], &[comma.clone(), var, comma], &t[from..to], &[Tok::Sym(')')]].concat();
+        t.splice(i..end, new);
+    }
+    Ok(())
+}
+/// Where the number ends that x goes to in `lim x→π/2⁻ tan(x)`, if there is no bracket around it
+fn place_end(t: &[Tok], from: usize) -> Result<usize, Error> {
+    let mut i = from + usize::from(matches!(t.get(from), Some(Tok::Sym('+' | '-'))));
+    loop {
+        i = match t.get(i) {
+            Some(Tok::Sym('(')) => closed_at(t, i).unwrap_or(t.len()),
+            Some(Tok::Sym('∞')) => i + 1,
+            Some(Tok::Num(_)) => i + 1 + usize::from(matches!(t.get(i + 1), Some(Tok::Name(n)) if matches!(&n[..], "pi" | "π"))),
+            Some(Tok::Name(_)) => i + 1,
+            _ => return err("syntax", "lim"),
+        };
+        match t.get(i) {
+            Some(Tok::Sym('*' | '/' | '^')) => i += 1,
+            Some(Tok::Sym('⁺' | '⁻')) => return Ok(i + 1),
+            // `lim x→0+ 1/x` or `lim x→0 (−1/x)`?
+            Some(Tok::Sym(c @ ('+' | '-'))) => return err("unclear", format!("lim x→a{0} …\u{1f}lim(x→a{0}) …  /  lim(x→a) ({0}…)", sign(*c))),
+            _ => return Ok(i),
+        }
+    }
 }
 
 /// The letter in a function or an equation that has no meaning yet: `a` in `f(x) = a x^2`.
@@ -1465,6 +1577,7 @@ impl Parser<'_> {
             Tok::Name(n) => err("syntax", n.clone()),
             Tok::Num(n) => err("syntax", show_num(*n)),
             Tok::Str(s) => err("syntax", s.clone()),
+            Tok::Sym('∞') => err("infinity", ""),
             Tok::Sym(c) => err("syntax", sign(*c)),
         }
     }
@@ -1690,6 +1803,7 @@ impl Parser<'_> {
                 Ok(Expr::Not(Box::new(e)))
             }
             Tok::End => err("syntax", "…"),
+            Tok::Sym('∞') => err("infinity", ""),
             Tok::Sym(c) => err("syntax", sign(c)),
             Tok::Str(s) => err("syntax", s),
         }
@@ -2020,10 +2134,15 @@ impl Parser<'_> {
             });
             return self.algebra(n, op, &self.parts());
         }
+        if op.is_limit() && let Some(op) = self.goes_to(n, op, parts)? {
+            return self.algebra(n, op, &self.parts());
+        }
         // A name alone behind the first argument is an unknown, even if there is a number with this name.
         let is_num = |i: Id| matches!(self.s.kind(i), Kind::Num | Kind::Angle);
         let mut names = self.free.clone().unwrap_or_default();
-        for &(a, b) in parts.iter().skip(1) {
+        // In `Limit(f, a)`, a is where x goes to.
+        let named = if op.is_limit() { usize::from(parts.len() > 2) } else { parts.len() };
+        for &(a, b) in parts.iter().skip(1).take(named) {
             if let [Tok::Name(n)] = &self.t[a..b]
                 && !reserved(n)
                 && func_name(n).is_none()
@@ -2073,6 +2192,14 @@ impl Parser<'_> {
                 v = self.with_free(op, names)?;
             }
         }
+        // `Derivative(g)` is 1 for a number g, but who writes this means a function.
+        if let Some(Expr::Letter(c)) = v.first()
+            && (op.is_limit() || matches!(op, Op::Derivative | Op::Antiderivative))
+            && matches!(c.split('_').next(), Some("f" | "g" | "h" | "F" | "G" | "H"))
+            && !v[1..].contains(&v[0])
+        {
+            return err("unknown", &**c);
+        }
         // The formula of a line or a parabola. Of an equation, `Solve` needs all.
         for e in &mut v {
             if let Expr::Ref(i) = e
@@ -2098,16 +2225,58 @@ impl Parser<'_> {
                 let n = (0..v.len()).filter(|&i| fixed(i)).count();
                 k.iter().all(|&k| formula(k) || matches!(k, Kind::Bool | Kind::Line | Kind::Circle | Kind::Conic)) && (n == 0 || n == 2 && crate::algebra::command::range(&v, self.s).is_some())
             }
+            op if op.is_limit() => {
+                let to = v.len() - 1;
+                let x = limit_letter(&v);
+                (1..3).contains(&to) && formula(k[0]) && (to == 1 || unknown(&v[1])) && formula(k[to]) && !letters(&v[to]).contains(&x) && (op == Op::Limit || v[to].infinite().is_none())
+            }
             _ => v.len() == 1 && formula(k[0]),
         };
         if !fits {
             let k: Vec<_> = k.iter().map(|k| k.name()).collect();
             return err("arguments", format!("{n}({})", k.join(", ")));
         }
-        let x = |e: &Expr| letters(e).iter().all(|l| *l == Expr::Var(0));
+        let own = op.is_limit().then(|| limit_letter(&v));
+        let x = |e: &Expr| letters(e).iter().all(|l| *l == Expr::Var(0) || Some(l) == own.as_ref());
         let plain = op != Op::Solve && k.iter().all(|&k| k != Kind::Formula) && v.iter().all(x);
         self.grow(0)?;
         Ok(Expr::Cmd(op, if plain { Kind::Num } else { Kind::Formula }, v))
+    }
+    /// `Limit(f, x→2⁺)` becomes `LimitAbove(f, x, 2)`, and the names of ∞ become a number. None if there is nothing to do.
+    fn goes_to(&mut self, n: &str, op: Op, parts: &[(usize, usize)]) -> Result<Option<Op>, Error> {
+        let Some(&(a, b)) = parts.last().filter(|p| p.0 < p.1) else { return Ok(None) };
+        if let Some(i) = (a..b).find(|&i| self.t[i] == Tok::Sym('→')) {
+            if parts.len() != 2 || i != a + 1 {
+                return err("syntax", "→");
+            }
+            self.t[i] = Tok::Sym(',');
+            return Ok(Some(op));
+        }
+        if let Tok::Sym(c @ ('+' | '-' | '⁺' | '⁻')) = self.t[b - 1]
+            && b - a > 1
+        {
+            if op != Op::Limit {
+                return err("arguments", format!("{n}(…{})", sign(c)));
+            }
+            self.t.remove(b - 1);
+            return Ok(Some(if matches!(c, '+' | '⁺') { Op::LimitAbove } else { Op::LimitBelow }));
+        }
+        let s = match (&self.t[a], b - a) {
+            (Tok::Sym('+'), 2) => 1.0,
+            (Tok::Sym('-'), 2) => -1.0,
+            (_, 1) => 1.0,
+            _ => return Ok(None),
+        };
+        let is = match &self.t[b - 1] {
+            Tok::Sym('∞') => true,
+            Tok::Name(n) => matches!(&n.to_lowercase()[..], "infinity" | "infty" | "inf" | "oo") && self.s.lookup(n).is_none(),
+            _ => false,
+        };
+        if !is {
+            return Ok(None);
+        }
+        self.t.splice(a..b, [Tok::Num(s * f64::INFINITY)]);
+        Ok(Some(op))
     }
     /// In `Solve(1/f = 1/b + 1/g, f)`, f is a letter, whatever else has this name in the figure. The arguments
     /// in front of it end at `to`.
@@ -2145,6 +2314,17 @@ impl Parser<'_> {
         (self.equal, self.free) = (equal, free);
         v
     }
+}
+
+/// The letter that goes somewhere in the limit with these arguments: the one that is named, x, or the only one
+pub fn limit_letter(v: &[Expr]) -> Expr {
+    let l = letters(&v[0]);
+    if v.len() > 2 { v[1].clone() } else if l.len() == 1 { l[0].clone() } else { Expr::Var(0) }
+}
+/// x, y and z in the arguments of a limit, if they are not what goes somewhere
+fn free_vars(v: &[Expr]) -> impl Iterator<Item = Expr> {
+    let x = limit_letter(v);
+    v.iter().flat_map(letters).filter(move |l| *l != x && matches!(l, Expr::Var(_)))
 }
 
 fn is_number(s: &dyn Scope, e: &Expr) -> bool {

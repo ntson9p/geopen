@@ -144,15 +144,18 @@ ops! {
     Locus, Polyline, Net,
     Root, Extremum, Inflection, AsymptoteF, Meet, TangentF, TangentAt, TangentParF,
     Integral, AreaF, LowerSum, UpperSum, RectangleSum, TrapezoidalSum,
-    Simplify, Expand, Factor, Derivative, Antiderivative, Solve,
+    Simplify, Expand, Factor, Derivative, Antiderivative, Solve, Limit, LimitBelow, LimitAbove,
 }
 
 /// Commands that get formulas instead of values. The parser reads what is in their brackets in another way.
 pub const ALGEBRA: &[(&str, Op)] = &[
     ("Simplify", Op::Simplify), ("Expand", Op::Expand), ("Factor", Op::Factor), ("Derivative", Op::Derivative), ("Integral", Op::Antiderivative),
-    ("Solve", Op::Solve),
+    ("Solve", Op::Solve), ("Limit", Op::Limit), ("LimitBelow", Op::LimitBelow), ("LimitAbove", Op::LimitAbove),
 ];
 impl Op {
+    pub fn is_limit(self) -> bool {
+        matches!(self, Op::Limit | Op::LimitBelow | Op::LimitAbove)
+    }
     pub fn is_algebra(self) -> bool {
         ALGEBRA.iter().any(|a| a.1 == self)
     }
@@ -1134,7 +1137,7 @@ fn compute(op: Op, a: &[Value], st: [f64; 3]) -> Option<Value> {
     match op {
         Op::Free | Op::Expr | Op::Locus => None,
         // They need formulas, not values.
-        Op::Simplify | Op::Expand | Op::Factor | Op::Derivative | Op::Antiderivative | Op::Solve => None,
+        Op::Simplify | Op::Expand | Op::Factor | Op::Derivative | Op::Antiderivative | Op::Solve | Op::Limit | Op::LimitBelow | Op::LimitAbove => None,
         Op::Dot | Op::Cross => {
             let (Value::Vector { at, v: a }, Value::Vector { v: b, .. }) = (v(0)?, v(1)?) else { return None };
             if op == Op::Dot { Some(Value::num(a.dot(*b))) } else { Some(Value::Vector { at: *at, v: a.cross(*b) }) }

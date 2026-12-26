@@ -193,6 +193,10 @@ Results are exact: `√2` and not 1.41. Here `f` is a function, and `a` and `b` 
 | `Factor(x^2 - 5x + 6)`, `Factor(f)` | A product of factors: (x − 3)(x − 2) |
 | `Derivative(f)`, `Derivative(f, 2)`, `Derivative(a t^2, t)` | Derivative as a formula, the second one, the one for the letter t |
 | `Integral(f)`, `Integral(a t^2, t)`, `Integral(1/(x^2 + a), x)` | Antiderivative as a formula. It is one of them; any number can be added to it (+ C) |
+| `Limit(sin(x)/x, 0)`, `Limit(f, 2)`, `Limit((a^x - 1)/x, x, 0)` | Limit where x, or another letter, goes to a number: 1, f(2) and ln(a) |
+| `Limit(1/x, ∞)`, `Limit(e^x, -∞)`, `Limit((1 + 1/n)^n, ∞)` | Limit far out: 0, 0 and e. `infinity` or `oo` can be typed for ∞ |
+| `Limit(1/x, 0+)`, `Limit(1/x, 0-)`, `LimitAbove(1/x, 0)`, `LimitBelow(1/x, 0)` | One-sided limits, from above and from below: ∞ and −∞ |
+| `lim(x→0) sin(x)/x`, `lim(x->0+) ln(x)`, `lim(n→∞) (1 + x/n)^n` | The same as on paper. Everything up to the end of the line or of the bracket belongs to the limit |
 | `Solve(x^2 = 2)`, `Solve(f(x) = 1)`, `Solve(x^2 - 2)` | Solutions of an equation. Without a sign, the formula has to be 0 |
 | `Solve(a x^2 = b, x)`, `Solve(x^2 = a)` | Solutions for one letter, with the conditions for the others |
 | `Solve(T = 2pi sqrt(L/g), g)` | A formula rearranged for another letter: g = 4π²·L/T² for T > 0 and L ≠ 0 |
@@ -211,6 +215,11 @@ If there is no formula, the command says so and makes nothing: `Integral(e^(x^2)
 Where an equation has no exact solution, like `cos(x) = x`, the solutions are decimal numbers with `≈` in front. They have only
 digits that are proven, also with 12 decimals.
 Every result is compared with the numbers that the calculation of graphs gives before it is shown.
+
+A limit has to be the same on both sides. If it is not, the list shows `?` and what happens on each side: `Limit(1/x, 0)` gives
+`? (0⁻: −∞; 0⁺: ∞)`. A `?` there means that this side has no limit, or no values at all, like the left side of `sqrt(x)` at 0.
+`Limit(sin(x), ∞)` is a `?` alone. For a letter n that goes to ∞, `(-1)^n` and `cos(n π)` are those of whole numbers n. ∞ is not a
+number: the calculation with it, as in `1 + ∞`, has no result.
 
 A condition such as `x ≠ 1` or `a ≠ 0` belongs to the result. Outside of it, the result says nothing: `Solve(a x = 1, x)` gives
 x = 1/a for a ≠ 0. Other conditions say everything: `Solve(a x^2 = a^2, x)` gives x = −√a ∧ a > 0 ∨ x = √a ∧ a > 0 ∨ a = 0,

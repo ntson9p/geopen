@@ -13,7 +13,7 @@ use super::simplify::{Way, all, bin, flat, rewrite};
 use super::solve::{Why, solve};
 use super::system::system;
 use super::write::{decimals, has_decimals, too_large};
-use crate::expr::{Expr, Func, Id, Scope};
+use crate::expr::{Expr, Func, Id, Scope, limit_letter};
 use crate::formula;
 use crate::ops::{Kind, Op};
 use crate::value::Value;
@@ -42,6 +42,7 @@ impl Fail {
             (Fail::Unknown, _) => "which",
             (_, Op::Antiderivative) => "nointegral",
             (_, Op::Solve) => "unsolved",
+            (_, op) if op.is_limit() => "nolimit",
             _ => "noformula",
         })
     }
@@ -180,13 +181,18 @@ pub fn range(args: &[Expr], s: &dyn Scope) -> Option<usize> {
     args[i..].iter().all(number).then_some(i)
 }
 pub(super) fn recall(op: Op, v: Vec<Expr>) -> Result<Answer, Fail> {
-    let key = (op, v, super::is_brief());
+    let key = (op, v, super::is_brief() || crate::calculus::is_brief());
     let i = short(&key);
     if let Some(r) = MEMORY.with_borrow_mut(|m| m.get(i, &key)) {
         return r;
     }
     // In `x ≈ 1.50` it is said already.
     let alone = op == Op::Solve && key.1.iter().flat_map(letters).all(|l| Some(&l) == letters(&key.1[0]).first());
+    // The limit of something measured is a decimal number like others.
+    let alone = alone || op.is_limit() && {
+        let x = limit_letter(&key.1);
+        !key.1.iter().flat_map(letters).any(|l| l != x)
+    };
     let said = |e: &Expr| alone || op == Op::Solve && any(e, |e| matches!(e, Expr::Bin('≈', ..)));
     let mut r = run(op, &key.1).map(|a| Answer { sure: a.sure && (!key.1.iter().any(is_measured) || said(&a.e)), ..a });
     if r.as_ref().is_ok_and(|a| too_large(&a.e)) {
@@ -266,7 +272,7 @@ pub fn closed(e: &Expr, s: &dyn Scope, left: &mut usize) -> Result<Expr, Fail> {
         Expr::Fn(Func::X | Func::Y | Func::Z, _) => measured(e, s)?,
         Expr::Fn(f, v) => Expr::Fn(*f, v.iter().map(|a| closed(a, s, left)).collect::<Result<_, _>>()?),
         Expr::Cmd(op, _, v) if op.is_algebra() => {
-            let a = answer(*op, v, s)?;
+            let a = answer(*op, v, s)?.finite()?;
             *left = left.checked_sub(size(&a.e)).ok_or(Fail::Hard)?;
             a.e
         }
@@ -426,14 +432,18 @@ fn run(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
     if op == Op::Solve {
         return solutions(v);
     }
+    if op.is_limit() {
+        return limit(op, v);
+    }
     match rewritten(op, v)? {
         // A condition that never holds
         Answer { e: Expr::Cmd(Op::If, _, p), .. } if p.len() == 2 && p[0] == Expr::Bool(false) => Err(Fail::Undefined),
         a => Ok(a),
     }
 }
-fn rewritten(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
-    let f = lift(v.first().ok_or(Fail::Hard)?, &mut LONGEST.clone())?;
+/// Pieces outside of everything else. An error if there is no value anywhere.
+fn ready(f: &Expr) -> Result<Expr, Fail> {
+    let f = lift(f, &mut LONGEST.clone())?;
     let f = alone(|| Some(super::simplify::settled(&f))).ok_or(Fail::Hard)?.ok_or(Fail::Undefined)?;
     let nowhere = alone(|| {
         let mut r = super::read::Reader::default();
@@ -442,6 +452,118 @@ fn rewritten(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
     if nowhere || is_nothing(&f) || alone(|| Some(flat(&f, &|_| None).is_none())) == Some(true) {
         return Err(Fail::Undefined);
     }
+    Ok(f)
+}
+/// `Limit(f, a)`, `Limit(f, x, a)`, the same from one side, or with ∞ in the place of a
+fn limit(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
+    use super::limit::{End, To, confirmed, differ, is_same, of_parity, seen};
+    use crate::limits::Lim;
+    let (Some(f), Some(a)) = (v.first(), v.last()) else { return Err(Fail::Hard) };
+    if let (Op::Limit, None) = (op, a.infinite()) {
+        let [l, r] = [Op::LimitBelow, Op::LimitAbove].map(|op| recall(op, v.to_vec()));
+        if [&l, &r].iter().any(|s| matches!(s, Err(Fail::Undefined))) {
+            return Err(Fail::Undefined);
+        }
+        let (l, r) = (l?, r?);
+        // √(x + b) at 0 goes to √b, on the left only for b ≠ 0.
+        let end = |a: &Answer| match &a.e {
+            Expr::Cmd(Op::If, _, p) if p.len() == 2 => (Some(p[0].clone()), End::At(p[1].clone())),
+            e => (None, e.infinite().map_or_else(|| End::At(e.clone()), End::Far)),
+        };
+        let sure = l.sure && r.sure;
+        let ((c, a), (d, b)) = (end(&l), end(&r));
+        if is_same(&a, &b) {
+            return match (c, d, b) {
+                (Some(c), Some(d), End::At(e)) if c != d => Ok(Answer { e: Expr::Cmd(Op::If, Kind::Formula, vec![bin('∧', c, d), e]), k: None, sure }),
+                (Some(_), None, _) => Ok(Answer { sure, ..l }),
+                _ => Ok(Answer { sure, ..r }),
+            };
+        }
+        if l.e.infinite().is_some() || r.e.infinite().is_some() {
+            return Err(if sure { Fail::Undefined } else { Fail::Hard });
+        }
+        // Values that are known only as numbers, on both sides of a place where nothing happens
+        return match alike(&l.e, &r.e) {
+            Verdict::Same => Ok(Answer { sure: false, ..r }),
+            Verdict::Other if sure => Err(Fail::Undefined),
+            _ => Err(Fail::Hard),
+        };
+    }
+    let f = ready(f)?;
+    let x = variable(&f, v.get(1).filter(|_| v.len() > 2))?;
+    let to = match (a.infinite(), op) {
+        (Some(dir), Op::Limit) => To::Far(dir),
+        (Some(_), _) => return Err(Fail::Undefined),
+        (_, op) => To::Beside(a.clone(), if op == Op::LimitBelow { -1 } else { 1 }),
+    };
+    if let To::Beside(a, _) = &to {
+        let nowhere = alone(|| {
+            let mut r = super::read::Reader::default();
+            r.read(a).is_none() && r.nowhere
+        });
+        if nowhere {
+            return Err(Fail::Undefined);
+        }
+    }
+    let is = |e: Expr, sure: bool| Ok(Answer { e, k: None, sure });
+    let far = |s: i32| Expr::Num(f64::from(s) * f64::INFINITY);
+    let find = |f: &Expr| -> Option<Result<(End, bool), Fail>> {
+        // sin²(x) + cos²(x) is found to be 1 only by somebody who looks for it.
+        // What it says only for x > 0 is no help.
+        let fits = |a: &Answer| a.sure && a.e != *f && (matches!(f, Expr::Cmd(..)) || !matches!(a.e, Expr::Cmd(..)));
+        let shorter = || recall(Op::Simplify, vec![f.clone()]).ok().filter(fits).and_then(|a| super::limit::limit(&a.e, &x, &to))
+            // ln(x^b) becomes b ln(x), which has no values for x < 0. For b = 2 the first one does.
+            .filter(|e| *e != End::Nothing || super::check::letters(f).iter().all(|l| *l == x));
+        let end = super::limit::limit(f, &x, &to).or_else(shorter)?;
+        Some(match confirmed(f, &x, &to, &end) {
+            Some(false) => Err(Fail::Mistake),
+            r => Ok((end, r.is_some())),
+        })
+    };
+    let end = if to == To::Far(1) && matches!(&x, Expr::Letter(c) if matches!(&**c, "n" | "m" | "k" | "N"))
+        && let (Some(a), Some(b)) = (of_parity(&f, &x, false), of_parity(&f, &x, true))
+    {
+        // (−1)ⁿ/n is a sequence: whole numbers n, first the even ones and then the odd ones
+        let (a, b) = (find(&a).ok_or(Fail::Hard)??, find(&b).ok_or(Fail::Hard)??);
+        if is_same(&a.0, &b.0) {
+            Some((a.0, a.1 && b.1))
+        } else if differ(&a.0, &b.0) && a.1 && b.1 {
+            return Err(Fail::Undefined);
+        } else {
+            return Err(Fail::Hard);
+        }
+    } else {
+        find(&f).transpose()?
+    };
+    if let Some((end, sure)) = end {
+        return match end {
+            End::Nothing | End::Waves if sure => Err(Fail::Undefined),
+            End::Nothing | End::Waves => Err(Fail::Hard),
+            End::Far(s) => is(far(s), sure),
+            End::At(e) => match recall(Op::Simplify, vec![e.clone()]) {
+                Ok(a) if a.sure => is(a.e, sure),
+                _ => is(e, sure),
+            },
+        };
+    }
+    // Only as a number, if there are no letters
+    if letters(&f).iter().any(|l| *l != x) || letters(a).iter().any(|l| *l != x) {
+        return Err(Fail::Hard);
+    }
+    let s = seen(&with(&f, &x, &Expr::Var(0)), &to).ok_or(Fail::Hard)?;
+    match s.lim {
+        Lim::Undefined if s.sure => Err(Fail::Undefined),
+        Lim::Pole(dir) => is(far(dir), s.sure),
+        Lim::At(i) => match Rat::of(s.q) {
+            Some(q) => is(super::write::rat(&q), s.sure),
+            None if crate::function::enough(i) => is(if i == crate::interval::ZERO { Expr::Num(0.0) } else { Expr::Near(i.known()) }, s.sure),
+            None => Err(Fail::Hard),
+        },
+        _ => Err(Fail::Hard),
+    }
+}
+fn rewritten(op: Op, v: &[Expr]) -> Result<Answer, Fail> {
+    let f = ready(v.first().ok_or(Fail::Hard)?)?;
     let asked = v.get(1).filter(|x| matches!(x, Expr::Var(_) | Expr::Letter(_)));
     match op {
         Op::Derivative => {
@@ -653,6 +775,10 @@ fn holds(e: &Expr) -> bool {
 }
 
 impl Answer {
+    /// Nothing can be calculated with ∞.
+    pub fn finite(self) -> Result<Answer, Fail> {
+        if self.e.infinite().is_some() { Err(Fail::Undefined) } else { Ok(self) }
+    }
     /// As it is written by hand
     pub fn text(&self, s: &dyn Scope) -> String {
         let t = crate::show::formula(&sets(&self.e), s);
@@ -683,6 +809,12 @@ fn sets(e: &Expr) -> Expr {
 
 /// Longest exact value that is shown when nobody has asked for it
 pub const SHOWN: usize = 24;
+
+/// A formula in its shortest form, as a text
+#[cfg(test)]
+pub fn simple(e: &Expr, s: &dyn Scope) -> String {
+    recall(Op::Simplify, vec![e.clone()]).map_or("?".into(), |a| a.text(s))
+}
 
 /// Is a number without letters exactly this fraction? None if that is not known.
 pub fn is_fraction(e: &Expr, q: crate::rational::Q, s: &dyn Scope) -> Option<bool> {

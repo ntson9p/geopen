@@ -596,6 +596,19 @@ const PIECES: u64 = 80_000_000;
 const TORN: u64 = 40_000_000;
 /// For an integral with up to 13, 8 and 3 digits
 const DIGITS: [u64; 3] = [80_000_000, 20_000_000, 40_000_000];
+thread_local! {
+    static SHARE: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+}
+pub fn is_brief() -> bool {
+    SHARE.get() > 1
+}
+/// Searches and integrals in `f` give up early. This is for a suggestion, which can also be left out.
+pub fn brief<T>(f: impl FnOnce() -> T) -> T {
+    let before = SHARE.replace(8);
+    let r = f();
+    SHARE.set(before);
+    r
+}
 /// Nobody reads longer lists.
 const MANY: usize = 100;
 
@@ -727,7 +740,7 @@ impl<'a> Hunt<'a> {
         // At a hundred poles, one closer than the other, this is a lot of work.
         let start = work();
         for (i, s) in f.list.iter().enumerate() {
-            if self.stops(start + TORN) {
+            if self.stops(start + TORN / SHARE.get()) {
                 return;
             }
             // The function is surely not 0 beside many of these places.
@@ -833,7 +846,7 @@ impl<'a> Hunt<'a> {
         let at = |i: usize| if i == 0 { a } else if i == n { b } else { a + (b - a) * (i as f64 + 0.137) / n as f64 };
         let mut todo: Vec<(f64, f64)> = (0..n).rev().map(|i| (at(i), at(i + 1))).collect();
         self.rest.clear();
-        let enough = work() + (self.start + PIECES).saturating_sub(work()) / 2;
+        let enough = work() + (self.start + PIECES / SHARE.get()).saturating_sub(work()) / 2;
         while let Some((l, r)) = todo.pop() {
             if self.stops(enough) {
                 break;
@@ -1247,7 +1260,7 @@ pub fn integral(t: &Tape, a: f64, b: f64, around: (f64, f64)) -> Result<I, bool>
     let fine = (size * 1e-13).min((size * 3e-15).max(4e-12));
     let mut best = ALL;
     for (tol, enough, n, good) in [(fine, DIGITS[0], 14, 1e-6), (size * 1e-8, DIGITS[1], 8, 1e-4), (size * 1e-3, DIGITS[2], 5, 2e-3)] {
-        let (v, reached) = match area(t, a, b, &special, tol, enough, n) {
+        let (v, reached) = match area(t, a, b, &special, tol, enough / SHARE.get(), n) {
             Ok(v) => v,
             Err(Stop::Nothing) => return Err(true),
             Err(Stop::Hard) => continue,

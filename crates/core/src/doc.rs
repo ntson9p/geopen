@@ -170,7 +170,7 @@ impl Scope for Doc {
             (Op::Free, Kind::Angle, _) => Ok(Expr::Deg(Box::new(Expr::Num(in_degrees(n.st[0]))))),
             (Op::Expr, Kind::Function, Some(e)) => closed(e, &Within(top, n.var()), left),
             (Op::Expr, Kind::Num | Kind::Angle | Kind::Bool, Some(e)) => closed(e, top, left),
-            (op, _, _) if op.is_algebra() => Ok(answer(op, &n.args, top)?.e),
+            (op, _, _) if op.is_algebra() => Ok(answer(op, &n.args, top)?.finite()?.e),
             (Op::Expr, Kind::Line | Kind::Conic, Some(e)) if let Some(f) = closed(e, top, left).ok().and_then(|e| by_equation(&e)) => Ok(f),
             // How it depends on an unknown is not known.
             _ if top.is_open(id) => Err(Fail::Hard),
@@ -498,6 +498,35 @@ impl Doc {
         });
         id.map_or("x", |i| self.var_of(i))
     }
+    /// What is shown for a limit that is no number: ∞, or what the function does on both sides if that is not the same
+    pub fn limit_text(&self, op: Op, args: &[Expr]) -> Option<String> {
+        let far = |s: i32| if s > 0 { "∞" } else { "−∞" };
+        if !op.is_limit() {
+            return None;
+        }
+        match answer(op, args, self) {
+            Ok(a) => a.e.infinite().map(|s| far(s).into()),
+            Err(Fail::Undefined) if op == Op::Limit && args.last().is_some_and(|a| a.infinite().is_none()) => {
+                let side = |op: Op| match answer(op, args, self) {
+                    Ok(a) => Some(match (a.e.infinite(), a.e.eval(self)) {
+                        (Some(s), _) => far(s).into(),
+                        (_, v @ Value::Num(_)) => format!("{}{}", if a.sure { "" } else { "≈ " }, exact_number(&a.e, v.number()?, self.digits, SHOWN, self).flatten().unwrap_or_else(|| crate::show::value(&v, self.digits))),
+                        _ => a.text(self),
+                    }),
+                    Err(Fail::Undefined) => Some("?".into()),
+                    Err(_) => None,
+                };
+                let (l, r) = (side(Op::LimitBelow)?, side(Op::LimitAbove)?);
+                let place = match args.last()? {
+                    e @ (Expr::Num(0.0..) | Expr::Pi | Expr::E | Expr::Letter(_)) => crate::show::formula(e, self),
+                    Expr::Ref(i) => self.name(*i).into(),
+                    e => format!("({})", crate::show::formula(e, self)),
+                };
+                (l != "?" || r != "?").then(|| format!("? ({place}⁻: {l}; {place}⁺: {r})"))
+            }
+            Err(_) => None,
+        }
+    }
     fn text(&self, n: &Node) -> String {
         let mut s = String::new();
         crate::function::set_digits(self.digits);
@@ -512,7 +541,13 @@ impl Doc {
                     e => e.eval(self),
                 });
                 s.push_str(if doubt && v.is_defined() { "≈" } else { "" });
-                s.push_str(&crate::show::value(&v, self.digits));
+                // `{L}` for a limit L that is ∞
+                let limit = match e {
+                    Expr::Ref(i) => self.get(*i).and_then(|n| self.limit_text(n.op, &n.args)),
+                    Expr::Cmd(op, _, args) => self.limit_text(*op, args),
+                    _ => None,
+                }.filter(|_| !v.is_defined());
+                s.push_str(&limit.unwrap_or_else(|| crate::show::value(&v, self.digits)));
             }
         }
         s
@@ -859,7 +894,7 @@ impl Doc {
             "unsolved" | "range" if args.len() < 3 => vec![(op, args.len(), ends(-5.0, 5.0))],
             _ => vec![],
         };
-        let works = |t: String| {
+        let works = |t: String| crate::calculus::brief(|| {
             let (_, defs) = self.read_as(&t, None, None, &[]).ok()?;
             let d = defs.first()?;
             let fine = if d.op.is_algebra() {
@@ -868,7 +903,7 @@ impl Doc {
                 defs.len() > 1 || Expr::Cmd(d.op, d.kind, d.args.clone()).eval(self).is_defined()
             };
             fine.then_some(t)
-        };
+        });
         let typed = arguments(src).filter(|t| t.1.len() == args.len());
         let example = tries.into_iter().find_map(|(op, i, new)| {
             // As it was typed, if there is nothing else around it

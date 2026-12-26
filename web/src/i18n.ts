@@ -159,8 +159,10 @@ const en: Dict = {
   "e.which": "Which letter is meant?", "e.which+": " Say so, as in {e}", "e.noformula": "No formula was found for this: {d}",
   "e.nointegral": "No formula was found for this antiderivative; many functions have none", "e.nointegral+": ". Between two limits there is a value, as in {e}",
   "e.unsolved": "No exact solution was found: {d}", "e.unsolved+": ". Within a range they can be found as decimal numbers, as in {e}",
+  "e.nolimit": "This limit was not found: {d}", "e.limitless": "There is no limit there", "e.sides": "There is no limit there, because the two sides differ",
+  "e.infinity": "∞ is not a number. It can only be used in limits, as in Limit(1/x, ∞)",
   // Algebra
-  algebra: "Algebra", "a.expand": "Expand", "a.factor": "Factor", "a.simplify": "Simplify", "a.derivative": "Derivative as a formula", "a.integral": "Antiderivative",
+  algebra: "Algebra", "a.expand": "Expand", "a.factor": "Factor", "a.simplify": "Simplify", "a.derivative": "Derivative as a formula", "a.integral": "Antiderivative", "a.limit": "Limit for x → ∞",
   or: "or", and: "and", nothing: "no solution", everything: "all numbers",
   // Kinds
   "k.function": "Function", "k.formula": "Formula", "k.equation": "Equation",
@@ -322,7 +324,9 @@ const vi: Dict = {
   "e.which": "Chữ cái nào là ẩn?", "e.which+": " Hãy ghi rõ, ví dụ {e}", "e.noformula": "Không tìm được công thức cho: {d}",
   "e.nointegral": "Không tìm được công thức cho nguyên hàm này; nhiều hàm số không có", "e.nointegral+": ". Giữa hai cận vẫn có giá trị, ví dụ {e}",
   "e.unsolved": "Không tìm được nghiệm chính xác: {d}", "e.unsolved+": ". Trong một khoảng, có thể tìm nghiệm dạng số thập phân, ví dụ {e}",
-  algebra: "Đại số", "a.expand": "Khai triển", "a.factor": "Phân tích thành nhân tử", "a.simplify": "Rút gọn", "a.derivative": "Công thức đạo hàm", "a.integral": "Nguyên hàm",
+  "e.nolimit": "Không tìm được giới hạn này: {d}", "e.limitless": "Không tồn tại giới hạn tại đó", "e.sides": "Không tồn tại giới hạn tại đó, vì giới hạn hai bên khác nhau",
+  "e.infinity": "∞ không phải là một số. Chỉ dùng được ∞ trong giới hạn, ví dụ Limit(1/x, ∞)",
+  algebra: "Đại số", "a.expand": "Khai triển", "a.factor": "Phân tích thành nhân tử", "a.simplify": "Rút gọn", "a.derivative": "Công thức đạo hàm", "a.integral": "Nguyên hàm", "a.limit": "Giới hạn khi x → ∞",
   or: "hoặc", and: "và", nothing: "vô nghiệm", everything: "mọi số thực",
   "k.function": "Hàm số", "k.formula": "Công thức", "k.equation": "Phương trình",
   "k.number": "Số", "k.text": "Văn bản", "k.point": "Điểm", "k.vector": "Vectơ", "k.line": "Đường thẳng", "k.ray": "Tia", "k.segment": "Đoạn thẳng",
