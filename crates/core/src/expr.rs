@@ -919,40 +919,110 @@ enum Tok {
     End,
 }
 
+/// Where a comma may be a decimal one, see [`with_points`]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Commas {
+    /// Not in a pair of numbers, which is a point, unless it is what a function gets or has a power: `ln(0,5)`, `(0,5)^2`
+    Numbers,
+    /// Also in `(0,5)x`. This makes sense only where a formula is expected and no point.
+    Pairs,
+    /// Also between the arguments of commands: `Circle(A, 1,5)`
+    Commands,
+}
+
+/// In this order
+pub const COMMAS: [Commas; 3] = [Commas::Numbers, Commas::Pairs, Commas::Commands];
+
 /// `0,5x` for people who write 0.5 with a comma. Only for text that cannot be read as it is: `(0,5)` is a point.
-/// Never between the arguments of a command, where `Area(f, 0,5, 2)` could mean two things.
-pub fn with_points(src: &str) -> Option<String> {
+/// A comma between two digits without a blank is taken as a decimal one, all others separate things.
+pub fn with_points(src: &str, s: &dyn Scope, which: Commas) -> Option<String> {
     let c: Vec<char> = src.chars().collect();
-    let digit = |i: usize| c.get(i).is_some_and(char::is_ascii_digit);
     let mut text = false;
-    // For every open bracket: do commas separate things in it?
+    // For every open bracket: do commas between digits separate things in it?
     let mut lists: Vec<bool> = vec![];
-    // The dot in `1.5,2` shows that this comma is none.
-    let number = |i: usize| c[..i].iter().rev().take_while(|c| c.is_ascii_digit() || **c == '.').any(|c| *c == '.') || c[i + 1..].iter().take_while(|c| c.is_ascii_digit() || **c == '.').any(|c| *c == '.');
     let out: String = (0..c.len())
         .map(|i| {
             text ^= matches!(c[i], '"' | '“' | '”');
             match c[i] {
                 '(' | '{' | '[' if !text => {
                     let blank = c[..i].iter().rev().take_while(|c| **c == ' ').count();
-                    let name: Vec<char> = c[..i - blank].iter().rev().take_while(|c| c.is_alphanumeric() || **c == '_').copied().collect();
+                    let name: Vec<char> = c[..i - blank].iter().rev().take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '\'')).copied().collect();
                     let name: String = name.into_iter().rev().collect();
-                    lists.push(crate::ops::is_cmd(&name) || FUNCS.iter().any(|f| f.0 == name && f.2 > 1));
+                    // `max(1, 2,3)` is most likely the maximum of three numbers.
+                    let several = FUNCS.iter().any(|f| f.0 == name && f.2 > 1);
+                    let command = which < Commas::Commands && crate::ops::is_cmd(&name);
+                    let n = c[i..].iter().position(|c| *c == ')').unwrap_or(0);
+                    let numbers = n > 0 && c[i + 1..i + n].iter().all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | ' ' | '-' | '+' | '−'));
+                    let called = name.chars().next().is_some_and(char::is_alphabetic) && s.lookup(&name).is_none_or(|i| matches!(s.kind(i), Kind::Function | Kind::Line | Kind::Conic));
+                    let power = c[(i + n + 1).min(c.len())..].iter().find(|c| **c != ' ').is_some_and(|&c| c == '^' || raised(c).is_some());
+                    lists.push(several || command || which != Commas::Pairs && numbers && !called && !power);
                 }
                 ')' | '}' | ']' if !text => drop(lists.pop()),
                 _ => {}
             }
-            if c[i] == ',' && !text && lists.last() != Some(&true) && i > 0 && digit(i - 1) && digit(i + 1) && !number(i) { '.' } else { c[i] }
+            if c[i] == ',' && !text && lists.last() != Some(&true) && between(&c, i) && !pointed(&c, i) { '.' } else { c[i] }
         })
         .collect();
     (out != src).then_some(out)
+}
+/// Is there a digit on both sides?
+fn between(c: &[char], i: usize) -> bool {
+    let digit = |i: usize| c.get(i).is_some_and(char::is_ascii_digit);
+    i > 0 && digit(i - 1) && digit(i + 1)
+}
+/// The dot in `1.5,2` shows that this comma is none.
+fn pointed(c: &[char], i: usize) -> bool {
+    let number = |c: &&char| c.is_ascii_digit() || **c == '.';
+    c[..i].iter().rev().take_while(number).chain(c[i + 1..].iter().take_while(number)).any(|c| *c == '.')
+}
+
+/// Where a semicolon separates things, a comma is a decimal one: `(1,5; 2)` and `Circle((0; 0); 2,5)`.
+fn semicolons(c: &mut [char]) -> Result<(), Error> {
+    // For every open bracket: where it begins, its commas, and whether there is a semicolon in it
+    let mut open: Vec<(usize, Vec<usize>, bool)> = vec![];
+    let mut i = 0;
+    while i < c.len() {
+        match c[i] {
+            '"' => {
+                i += 1;
+                while i < c.len() && c[i] != '"' {
+                    i += 1 + usize::from(c[i] == '\\');
+                }
+            }
+            '(' | '{' | '[' => open.push((i, vec![], false)),
+            ';' => open.last_mut().into_iter().for_each(|o| o.2 = true),
+            ',' => open.last_mut().into_iter().for_each(|o| o.1.push(i)),
+            ')' | '}' | ']' => {
+                for k in open.pop().filter(|o| o.2).map(|o| o.1).unwrap_or_default() {
+                    let far = |d: Option<&char>| d.is_some_and(char::is_ascii_digit);
+                    if between(c, k) && !pointed(c, k) {
+                        c[k] = '.';
+                    } else if far(c[..k].iter().rev().find(|c| **c != ' ')) && far(c[k + 1..].iter().find(|c| **c != ' ')) {
+                        // `(1, 5; 2)`
+                        let numbers = |c: &char| c.is_ascii_digit() || matches!(c, '.' | ' ' | ',');
+                        let from = k - c[..k].iter().rev().take_while(|c| numbers(c)).count();
+                        let to = k + 1 + c[k + 1..].iter().take_while(|c| numbers(c)).count();
+                        return err("unclear", c[from..to].iter().collect::<String>().trim());
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    Ok(())
 }
 
 fn lex(src: &str) -> Result<Vec<Tok>, Error> {
     // Signs that keyboards of phones write instead of ' and "
     let mut c: Vec<char> = Vec::with_capacity(src.len());
     let mut chars = src.chars();
+    let mut last = None;
     while let Some(ch) = chars.next() {
+        let last = last.replace(ch).filter(|l| ('₀'..='₉').contains(l));
+        if last.is_some() && ch.is_alphanumeric() && !('₀'..='₉').contains(&ch) {
+            c.push(' '); // `log₂x`
+        }
         match ch {
             '"' | '“' | '”' => {
                 // A text stays as it is.
@@ -970,9 +1040,17 @@ fn lex(src: &str) -> Result<Vec<Tok>, Error> {
             }
             '′' | '’' | '‘' | '´' => c.push('\''),
             '″' => c.extend(['\'', '\'']),
+            // `log₂(x)` and `A₁`
+            '₀'..='₉' => {
+                if last.is_none() {
+                    c.push('_');
+                }
+                c.extend(char::from_digit(ch as u32 - '₀' as u32, 10));
+            }
             _ => c.push(ch),
         }
     }
+    semicolons(&mut c)?;
     let mut out = vec![];
     let mut i = 0;
     while i < c.len() {
@@ -988,6 +1066,13 @@ fn lex(src: &str) -> Result<Vec<Tok>, Error> {
             if i < c.len() && matches!(c[i], 'e' | 'E') {
                 let k = i + 1 + usize::from(matches!(c.get(i + 1), Some('+' | '-')));
                 if c.get(k).is_some_and(char::is_ascii_digit) {
+                    // `2e+1` is 2·e + 1 in a lesson and 20 on a calculator. The numbers that programs print this way are
+                    // very small or very large, like 1e-7 and 1e+21.
+                    let n = c[k..].iter().take_while(|c| c.is_ascii_digit()).fold(0.0, |n, c| n * 10.0 + f64::from(*c as u32 - 48));
+                    if c[i] == 'e' && k > i + 1 && n < if c[i + 1] == '-' { 7.0 } else { 21.0 } {
+                        let (a, b): (String, String) = (c[s..i].iter().collect(), c[k..].iter().take_while(|c| c.is_ascii_digit()).collect());
+                        return err("unclear", format!("{a}e{0}{b}\u{1f}{a}e {0} {b}  /  {a}E{0}{b}", c[i + 1]));
+                    }
                     i = k;
                     while i < c.len() && c[i].is_ascii_digit() {
                         i += 1;
@@ -1130,6 +1215,8 @@ struct Parser<'a> {
     missing: Option<String>,
     /// In the conditions of `If(x = 1, 2, x)`, a single `=` compares.
     equal: bool,
+    /// Were there semicolons between the things in the bracket that was read last?
+    semicolon: bool,
     /// Inside of a command for algebra, letters without a meaning stay letters. These do even if they have one:
     /// the unknowns of an equation.
     free: Option<Vec<String>>,
@@ -1151,12 +1238,24 @@ fn parser<'a>(src: &str, s: &'a dyn Scope, var: Option<&str>) -> Result<Parser<'
     if src.len() > 100_000 {
         return err("syntax", "too long");
     }
-    let t = lex(src)?;
+    let mut t = lex(src)?;
     // In `E - a^2`, where E is a formula with letters, a is one of them. In `E = a^2` it is not.
     let formula = |t: &Tok| matches!(t, Tok::Name(n) if s.lookup(n).is_some_and(|i| s.kind(i) == Kind::Formula));
+    // `x > 0 and x < 3`
+    for t in t.iter_mut().skip(1) {
+        let Tok::Name(n) = t else { continue };
+        let sign = match &n[..] {
+            "and" | "và" => '∧',
+            "or" | "hoặc" => '∨',
+            _ => continue,
+        };
+        if s.lookup(n).is_none() {
+            *t = Tok::Sym(sign);
+        }
+    }
     let own = matches!(t.get(1), Some(Tok::Sym('=' | ':')));
     let free = t.iter().skip(own.into()).any(formula).then(Vec::new);
-    Ok(Parser { t, i: 0, s, depth: 0, high: 0, var: var.map(String::from), bars: 0, missing: None, equal: false, free })
+    Ok(Parser { t, i: 0, s, depth: 0, high: 0, var: var.map(String::from), bars: 0, missing: None, equal: false, semicolon: false, free })
 }
 
 /// The letter in a function or an equation that has no meaning yet: `a` in `f(x) = a x^2`.
@@ -1169,6 +1268,34 @@ pub fn missing(src: &str, s: &dyn Scope, var: Option<&str>) -> Option<String> {
     }
     p.stmt(src).err()?;
     p.missing
+}
+
+/// Curves that cannot be drawn yet. A slider in place of their parameter would make a number or a point of them.
+pub fn trap(src: &str, s: &dyn Scope) -> Option<Error> {
+    let t = lex(src).ok()?;
+    let new = |t: &Tok, names: &[&str]| matches!(t, Tok::Name(n) if names.contains(&&n[..]) && s.lookup(n).is_none());
+    let own = usize::from(matches!(t.get(1), Some(Tok::Sym('=' | ':')))) * 2;
+    if own > 0 && matches!(&t[0], Tok::Name(n) if matches!(&n[..], "r" | "ρ")) && t[own..].iter().any(|t| new(t, &["θ", "ϑ", "φ", "ϕ"])) {
+        return err::<()>("polar", src).err();
+    }
+    // `(cos(t), sin(t))` and `C = (t, t^2), 0 <= t <= 1`
+    let mut depth = 0;
+    let mut things = 1;
+    let mut end = None;
+    for (i, t) in t.iter().enumerate().skip(own) {
+        match t {
+            Tok::Sym('(') => depth += 1,
+            Tok::Sym(')') => depth -= 1,
+            Tok::Sym(',' | ';') if depth == 1 => things += 1,
+            _ => {}
+        }
+        if depth == 0 {
+            end = Some(i);
+            break;
+        }
+    }
+    let end = end.filter(|&i| t[own] == Tok::Sym('(') && matches!(t.get(i + 1), Some(Tok::End | Tok::Sym(','))))?;
+    ((2..=3).contains(&things) && t[own..end].iter().any(|t| new(t, &["t"]))).then(|| err::<()>("parameter", src).err()).flatten()
 }
 
 /// Reads a condition such as `a > 2 && b`. A single `=` compares here as well.
@@ -1192,6 +1319,27 @@ impl Parser<'_> {
         let [Tok::Name(f), Tok::Sym('('), Tok::Name(x), Tok::Sym(')'), Tok::Sym('=' | ':'), ..] = &self.t[..] else { return None };
         let fine = !reserved(f) && !matches!(x.as_str(), "e" | "pi" | "π" | "true" | "false");
         fine.then(|| (f.clone(), x.clone()))
+    }
+
+    /// The name in `A(1, 2)`, which is another way to write `A = (1, 2)`
+    fn point(&self) -> Option<String> {
+        let (Tok::Name(n), Some(Tok::Sym('('))) = (&self.t[0], self.t.get(1)) else { return None };
+        let mut c = n.chars();
+        let fits = c.next().is_some_and(char::is_uppercase) && c.all(|c| !c.is_alphabetic()) && self.s.lookup(n).is_none_or(|i| self.s.kind(i) == Kind::Point);
+        let mut depth = 0;
+        let mut things = 1;
+        for (i, t) in self.t.iter().enumerate().skip(1) {
+            match t {
+                Tok::Sym('(' | '{') => depth += 1,
+                Tok::Sym(')' | '}') => depth -= 1,
+                Tok::Sym(',' | ';') if depth == 1 => things += 1,
+                _ => {}
+            }
+            if depth == 0 {
+                return (fits && (2..=3).contains(&things) && self.t.get(i + 1) == Some(&Tok::End)).then(|| n.clone());
+            }
+        }
+        None
     }
 
     fn stmt(&mut self, src: &str) -> Result<(Option<String>, Stmt), Error> {
@@ -1218,6 +1366,8 @@ impl Parser<'_> {
             if self.t[4] == Tok::Sym(':') {
                 self.eat('=');
             }
+        } else if let Some(n) = self.point() {
+            (name, self.i) = (Some(n), 1);
         } else if let (Tok::Name(n), Tok::Sym(c @ ('=' | ':'))) = (&self.t[0], self.t.get(1).unwrap_or(&Tok::End)) {
             // `y = 2x` is an equation, `r = 3` a definition.
             if *c == ':' || !matches!(n.as_str(), "x" | "y" | "z" | "xy" | "yz" | "xz") {
@@ -1230,6 +1380,9 @@ impl Parser<'_> {
             }
         }
         if let Tok::Str(t) = self.peek().clone() {
+            if head {
+                return err("type", Kind::Text.name());
+            }
             self.i += 1;
             return if self.peek() == &Tok::End { Ok((name, Stmt::Text(t))) } else { err("syntax", t) };
         }
@@ -1280,7 +1433,8 @@ impl Parser<'_> {
         }
         // `f(x) = S` with the solutions S of an equation
         match e.kind(self.s)? {
-            k @ Kind::Formula if head => err("type", k.name()),
+            // A line `t(x) = Tangent(2, f)` is a function, but `f(x) = (1, 2)` is none.
+            k if head && !matches!(k, Kind::Function | Kind::Line | Kind::Conic) => err("type", k.name()),
             _ => Ok((name, Stmt::Expr(e))),
         }
     }
@@ -1451,13 +1605,16 @@ impl Parser<'_> {
             return Ok(v);
         }
         let bars = std::mem::take(&mut self.bars);
+        let mut semicolon = false;
         loop {
             v.push(self.logic()?);
             self.grow(high)?;
             high = self.high - 1;
-            if !(self.eat(',') || self.eat(';')) {
+            let next = self.eat(';');
+            semicolon |= next;
+            if !(next || self.eat(',')) {
                 self.need(')')?;
-                self.bars = bars;
+                (self.bars, self.semicolon) = (bars, semicolon);
                 return Ok(v);
             }
         }
@@ -1471,8 +1628,17 @@ impl Parser<'_> {
             Tok::Num(v) => Ok(Expr::Num(v)),
             Tok::Sym('(') => {
                 let mut v = self.args()?;
+                let angle = |e: &Expr| e.kind(self.s) == Ok(Kind::Angle);
                 match v.len() {
                     1 => Ok(v.remove(0)),
+                    // `(5; 60°)`: a distance and a direction
+                    2 if self.semicolon && angle(&v[1]) && !angle(&v[0]) => {
+                        let (Some(a), Some(r)) = (v.pop(), v.pop()) else { return err("syntax", "( )") };
+                        self.grow(0)?;
+                        self.grow(0)?;
+                        Ok(Expr::Tuple([Func::Cos, Func::Sin].map(|f| Expr::Bin('*', Box::new(r.clone()), Box::new(Expr::Fn(f, vec![a.clone()])))).into()))
+                    }
+                    3 if self.semicolon && v[1..].iter().any(angle) && !angle(&v[0]) => err("type", Kind::Angle.name()),
                     2 | 3 => Ok(Expr::Tuple(v)),
                     _ => err("syntax", "( )"),
                 }
@@ -1677,6 +1843,11 @@ impl Parser<'_> {
                 cmd = find_cmd(&n, &k);
                 self.grow(0)?;
             }
+            if cmd.is_none() && self.complete(&n, &k, &mut v) {
+                k = kinds(&v)?;
+                cmd = find_cmd(&n, &k);
+                self.grow(0)?;
+            }
             return match cmd {
                 Some((op, out, _)) => Ok(Expr::Cmd(op, resolve_kind(op, out, &k), v)),
                 None => {
@@ -1732,13 +1903,18 @@ impl Parser<'_> {
             }
         }
         if let Some((f, t)) = self.glued(&n, call) {
+            if let Some(g) = [("asin", "sin"), ("acos", "cos"), ("atan", "tan")].iter().find(|p| p.0 == f).map(|p| p.1) {
+                // a·sin(x) or arcsin(x)?
+                let x = &n[f.len()..];
+                return err("unclear", format!("{n}\u{1f}a {g}({x})  /  arc{g}({x})"));
+            }
             self.i -= 1;
             self.t.splice(self.i..=self.i, std::iter::once(Tok::Name(f)).chain(t));
             return self.atom();
         }
         // `log_2(x)`, `log2(x)`
         let short = n.strip_prefix("log").filter(|b| b.parse::<u32>().is_ok());
-        if let Some(b) = n.strip_prefix("log_").or(short).filter(|_| call) {
+        if let Some(b) = n.strip_prefix("log_").or(short.filter(|_| call)) {
             let base = match b.parse::<u32>() {
                 Ok(b) => Expr::Num(f64::from(b)),
                 _ => match self.s.lookup(b).filter(|&i| matches!(self.s.kind(i), Kind::Num | Kind::Angle)) {
@@ -1747,13 +1923,16 @@ impl Parser<'_> {
                     None => return err("unknown", b),
                 },
             };
-            self.i += 1;
-            let mut v = self.args()?;
-            if v.len() != 1 {
-                return err("arguments", n);
-            }
-            self.grow(0)?;
-            return Ok(Expr::Fn(Func::LogB, vec![base, v.remove(0)]));
+            let with_base = |e: Expr| match e {
+                Expr::Fn(Func::Log, mut v) => Some(Expr::Fn(Func::LogB, vec![base.clone(), v.remove(0)])),
+                _ => None,
+            };
+            // Also `log_2 x` and `log_2^3(x)`
+            let e = match self.applied("log")? {
+                Expr::Bin('^', a, k) => with_base(*a).map(|a| Expr::Bin('^', Box::new(a), k)),
+                e => with_base(e),
+            };
+            return e.map_or_else(|| err("arguments", n), Ok);
         }
         if let Some(v) = self.letters(&n, call) {
             self.i -= 1;
@@ -1774,9 +1953,35 @@ impl Parser<'_> {
             if self.loose() {
                 return Ok(Expr::Letter(n.into()));
             }
+            if n == "i" {
+                // `z = 2 + 3i` is not the plane z = 5.
+                return err("complex", n);
+            }
             self.missing.get_or_insert(n.clone());
         }
         err("unknown", n)
+    }
+
+    /// Shorter forms of some commands: `Rotate(A, 90°)` around the origin, `Pyramid(A, B, C, S)` with the corners of its base
+    fn complete(&self, n: &str, k: &[Kind], v: &mut Vec<Expr>) -> bool {
+        let is = |names: &[&str]| names.iter().any(|m| crate::ops::is_same(n, m));
+        let points = k.iter().take_while(|k| **k == Kind::Point).count();
+        let number = |k: &Kind| matches!(k, Kind::Num | Kind::Angle);
+        let corners = |v: Vec<Expr>| Expr::Cmd(Op::Polygon, Kind::Polygon, v);
+        if is(&["Rotate", "Dilate"]) && k.len() == 2 && number(&k[1]) {
+            v.push(Expr::Tuple(vec![Expr::Num(0.0), Expr::Num(0.0)]));
+        } else if is(&["Translate"]) && k.len() == 2 && matches!(v[1], Expr::Tuple(_)) {
+            let to = v.remove(1);
+            v.push(Expr::Cmd(Op::VectorOf, Kind::Vector, vec![to]));
+        } else if is(&["Pyramid", "Prism"]) && points > 2 && (points > 3 && points == k.len() || points + 1 == k.len() && number(&k[points])) {
+            let top = v.remove(k.len() - 1);
+            *v = vec![corners(std::mem::take(v)), top];
+        } else if is(&["Area", "Perimeter"]) && points > 2 && points == k.len() {
+            *v = vec![corners(std::mem::take(v))];
+        } else {
+            return false;
+        }
+        true
     }
 
     /// May a letter without a meaning stay a letter? In `f(x) = Expand(a (x + 1))`, a is a slider.

@@ -5,6 +5,7 @@ accepts them, and `figure.run("…")` runs them from a page. Commands ignore upp
 
 ```
 A = (1, 2)                    a point; (1, 2, 3) in space
+B = (3; 60°)                  a point by its distance from the origin and its direction
 c = Circle(A, 3)              a new object with a name of its own
 Midpoint(A, B)                a name is chosen
 r = 2.5                       a number; it gets a slider
@@ -22,11 +23,19 @@ A command with several results makes all of them, `Intersect(c, d)` for example 
 circles do not meet), it is shown as `?` and comes back later.
 
 Numbers: `+ - * / ^`, `2r` for `2*r`, `3x 4y` for `3*x*4*y` (but there is no blank inside of a number: `10000`), `pi`, `e`, `°`, `sqrt`, `abs`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `ln`, `log`,
-`exp`, `floor`, `ceil`, `round`, `min(a, b)`, `max(a, b)`, `cbrt`, `root(n, x)` (or `∛x`, `⁴√x`), `log(b, x)` or `log_2(x)` for another base, `cot`, `sec`,
+`exp`, `floor`, `ceil`, `round`, `min(a, b)`, `max(a, b)`, `cbrt`, `root(n, x)` (or `∛x`, `⁴√x`), `log(b, x)` or `log_2(x)` or `log₂x` for another base, `cot`, `sec`,
 `csc`, `sinh`, `cosh`, `tanh`, `sign`, and `x(A)`, `y(A)`, `z(A)` for coordinates. Angles are in radians unless they carry `°`. Names of objects start with a letter; `A_1` is shown with a subscript. `xAxis`, `yAxis`, `zAxis` and
 `xOyPlane` exist in every drawing.
 
-Conditions: `<`, `>`, `<=`, `>=`, `==`, `!=` (or `≤ ≥ ≠`), `0 < r < 2`, `&&` (and), `||` (or), `!` (not), `true`, `false`. Every object can
+**Decimal comma.** Things are separated by commas or by semicolons. Beside a semicolon, a comma belongs to a number: `(1,5; 2)` is the
+point (1.5, 2), and `Circle((0; 0); 2,5)` has the radius 2.5. Without semicolons, a comma separates two things wherever it can:
+`(1,5)` is a point. Where this makes no sense, as in `y = 0,5x` or `Circle(A, 1,5)`, a comma between two digits is a decimal comma.
+
+What could mean two things is not guessed: `2e+1` is an error, `2e + 1` is a calculation with the number e, and `2E+1` is 20. So is
+`asinx`, which could be `a sin(x)` or `arcsin(x)`. Very small and very large numbers may be written the way programs print them,
+such as `1.5e-9`.
+
+Conditions: `<`, `>`, `<=`, `>=`, `==`, `!=` (or `≤ ≥ ≠`), `0 < r < 2`, `&&` or `and`, `||` or `or`, `!` (not), `true`, `false`. Every object can
 have a condition in the style card ("Show only if") and is drawn only while it is true. Equal means equal except for rounding errors.
 
 In the tables, `A B C D E` are points, `f g` lines, `s` a segment, `u` a vector, `c d` circles or other conics, `p q` planes, `t` a
@@ -90,7 +99,7 @@ plane it lies in, and a segment, ray or vector mostly for a line.
 | `Plane(A, p)` | Parallel plane |
 | `PerpendicularPlane(A, f)`, `PerpendicularPlane(A, u)` | Plane perpendicular to a line or vector |
 | `PlaneBisector(A, B)`, `PlaneBisector(s)` | Plane of equal distance to two points |
-| `Pyramid(t, D)`, `Pyramid(t, 3)`, `Prism(t, D)`, `Prism(t, 3)` | Solid over a polygon with an apex, a first top corner, or a height |
+| `Pyramid(t, D)`, `Pyramid(t, 3)`, `Prism(t, D)`, `Prism(t, 3)` | Solid over a polygon with an apex, a first top corner, or a height. The corners of the base can also stand in the command: `Pyramid(A, B, C, D)` |
 | `Frustum(t, D, 0.5)`, `Frustum(c, D, 0.5)` | Pyramid or cone without its top: cut parallel to the base at this part of the way to the apex |
 | `Frustum(A, B, 3, 1)` | Truncated cone with the centres of its ends and their radii |
 | `Cube(A, B)`, `Tetrahedron(A, B)`, `Octahedron(A, B)`, `Dodecahedron(A, B)`, `Icosahedron(A, B)` | The five regular solids over an edge |
@@ -224,9 +233,9 @@ In the list, numbers and points are shown with their exact value, if there is a 
 | Command | Result |
 |---|---|
 | `Reflect(o, f)`, `Reflect(o, A)`, `Reflect(o, p)`, `Reflect(A, c)` | Reflection in a line, point or plane, inversion in a circle |
-| `Rotate(o, 40°, A)`, `Rotate(o, 40°, f)` | Rotation around a point (in the plane of the drawing) or an axis |
-| `Translate(o, u)`, `Translate(o, A, B)` | Translation |
-| `Dilate(o, 2, A)` | Enlargement from a point |
+| `Rotate(o, 40°, A)`, `Rotate(o, 40°, f)`, `Rotate(o, 40°)` | Rotation around a point (in the plane of the drawing), an axis, or the origin |
+| `Translate(o, u)`, `Translate(o, A, B)`, `Translate(o, (2, 1))` | Translation |
+| `Dilate(o, 2, A)`, `Dilate(o, 2)` | Enlargement from a point or from the origin |
 | `Locus(M, P)`, `Locus(M, r)` | Path of `M` while `P` moves on its object or the slider `r` runs |
 
 Other spellings that are understood: `Perpendicular`, `Parallel`, `Bisector`, `Centre`, `Circumcentre`, `Incentre`, `Orthocentre`,

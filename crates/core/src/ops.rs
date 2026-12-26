@@ -385,6 +385,11 @@ pub fn is_later(name: &str) -> bool {
     algebra(name).is_some() && !CMDS.iter().any(|c| c.name.eq_ignore_ascii_case(name))
 }
 
+/// Is it another spelling of this command?
+pub fn is_same(name: &str, cmd: &str) -> bool {
+    ALIASES.iter().find(|a| a.0.eq_ignore_ascii_case(name)).map_or(name, |a| a.1).eq_ignore_ascii_case(cmd)
+}
+
 pub fn is_cmd(name: &str) -> bool {
     name.eq_ignore_ascii_case("polygon")
         || algebra(name).is_some()

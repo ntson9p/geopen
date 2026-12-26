@@ -886,8 +886,16 @@ impl Doc {
     /// with the variable of a function. `letters` are names that stand for nothing in formulas with letters.
     fn read_as(&self, src: &str, known: Option<Kind>, var: Option<&str>, letters: &[String]) -> Result<(Option<String>, Vec<Def>), Error> {
         self.read_once(src, known, var, letters).or_else(|e| {
-            let Some(other) = with_points(src) else { return Err(e) };
-            self.read_once(&other, known, var, letters).map_err(|o| if o.key == "unknown" { o } else { e })
+            let mut first = None;
+            for which in COMMAS {
+                let Some(other) = with_points(src, self, which) else { continue };
+                match self.read_once(&other, known, var, letters) {
+                    Ok(r) if which != Commas::Pairs || r.1.iter().any(|d| d.args.iter().any(Expr::has_vars)) => return Ok(r),
+                    Ok(_) => {}
+                    Err(o) => drop(first.get_or_insert(o)),
+                }
+            }
+            Err(first.filter(|o| o.key == "unknown").unwrap_or(e))
         })
     }
     fn read_once(&self, src: &str, known: Option<Kind>, var: Option<&str>, letters: &[String]) -> Result<(Option<String>, Vec<Def>), Error> {
@@ -1119,7 +1127,12 @@ impl Doc {
                 Ok(v) => return Ok((v, sliders)),
                 Err(e) => e,
             };
-            let other = with_points(src).filter(|s| self.read_once(src, None, var.as_deref(), &[]).is_err() && missing(s, self, var.as_deref()).is_some());
+            if let Some(t) = Some(&e).filter(|e| e.key == "unknown").and_then(|_| crate::expr::trap(src, self)) {
+                self.delete(&sliders);
+                return Err(t);
+            }
+            let mut others = COMMAS.into_iter().filter_map(|which| with_points(src, self, which));
+            let other = others.find(|s| self.read_once(src, None, var.as_deref(), &[]).is_err() && missing(s, self, var.as_deref()).is_some());
             match missing(other.as_deref().unwrap_or(src), self, var.as_deref()).filter(|_| e.key == "unknown" && sliders.len() < 8) {
                 Some(n) => sliders.push(self.add(Some(n), Def::free(Kind::Num, [1.0, 0.0, 0.0]))),
                 None => {
@@ -2115,12 +2128,67 @@ mod tests {
             ("A = (1,5)", "(1, 5)"),
             ("f(x) = 0,5x, 0 < x < 2,5;; f(2,4)", "1.2"),
             ("f(x) = sqrt(0,25) + (0,5x + 1);; f(2)", "2.5"),
-            // Between arguments, a comma is no part of a number: that would be Area(x, 0, -1.1).
-            ("Area(x, 0, -1,1)", "arguments Area(function, number, number, number)"),
-            ("Area(x, 1,5, 2,5)", "arguments Area(function, number, number, number, number)"),
-            ("Circle((0,0), 1,5)", "arguments Circle(point, number, number)"),
+            // A comma between the arguments of a command is a decimal one only if there is no other way to read it.
+            ("Integral(x, 0,1)", "0.5"),
+            ("Area(x, 1,5, 2,5)", "2"),
+            ("Circle((0,0), 1,5)", "x² + y² = 2.25"),
+            ("Integral(0,5x, 0, 2)", "1"),
+            ("Integral(0,5x,0,2)", "arguments Integral(number, function, number, number)"),
             ("If(1 < 2, 1,5, 2,5, 7, 8)", "arguments If(boolean, number, number, number, number, number, number)"),
             ("max(1,2,3)", "arguments max"),
+            ("max(1,2,3,4)", "arguments max"),
+            ("max(1, 2,3)", "arguments max"),
+            // Beside a semicolon it always is.
+            ("A = (1,5; 2)", "(1.5, 2)"),
+            ("A = (1; 2,5)", "(1, 2.5)"),
+            ("A = (1; 2)", "(1, 2)"),
+            ("A = (1,5; -2; 3,25)", "(1.5, −2, 3.25)"),
+            ("Circle((0;0); 2,5)", "x² + y² = 6.25"),
+            ("Circle((1,5; 0), 2)", "(x − 1.5)² + y² = 4"),
+            ("Distance((0,5; 1); (3,5; 5))", "5"),
+            ("max(1,5; 2)", "2"),
+            ("Solve(0,5x + y = 2; x - y = 1)", "x = 2 ∧ y = 1"),
+            ("A = (1, 5; 2)", "unclear 1, 5"),
+            ("A = (1.5,2; 3)", "unclear 1.5,2"),
+            ("A = (1,5,2; 3)", "unclear 1.5,2"),
+            ("\"1, 5; {(1,5; 2)} (1, 5; 2)\"", "1, 5; (1.5, 2) (1, 5; 2)"),
+            // A pair of numbers is a point and no number.
+            ("(1,2) + 1", "type point + number"),
+            ("(1,2)*(3,4)", "type point * point"),
+            ("f(x) = (1,2)", "type point"),
+            ("a = (0,5)^2", "0.25"),
+            ("f(x) = (0,5)^x", "0.5^x"),
+            ("y = (1,5)x + 2", "3x − 2y = −4"),
+            // A distance and a direction
+            ("(4; 60°)", "(2, 3.4641)"),
+            ("α = 90°;; r = 2;; (r; α)", "(0, 2)"),
+            ("(4, 60°)", "(4, 1.0472)"),
+            ("α = 60°;; (α; sin(α))", "(1.0472, 0.86603)"),
+            ("(4; 60°; 30°)", "type angle"),
+            ("A(1; 2)", "(1, 2)"),
+            ("A'(1,5; 2)", "(1.5, 2)"),
+            ("B_1(1, 2, 3)", "(1, 2, 3)"),
+            ("A = (3, 1);; A(1, 2);; A", "(1, 2)"),
+            ("A = (3, 1);; B = A(1, 2)", "type point * point"),
+            ("a = 3;; a(1, 2)", "(3, 6)"),
+            ("P(2)", "unknown P"),
+            // 2·e + 1 or 20?
+            ("2e+1", "unclear 2e+1\u{1f}2e + 1  /  2E+1"),
+            ("f(x) = x - 1.5e-3", "unclear 1.5e-3\u{1f}1.5e - 3  /  1.5E-3"),
+            ("2e + 1", "6.43656"),
+            ("2E+1", "20"),
+            ("a = 1e3 + 2e-7 + 1e+21 + 1.5E-3", "1.000e21"),
+            ("a = 2e", "5.43656"),
+            // What cannot be drawn yet is not something else.
+            ("z = 2 + 3i", "complex i"),
+            ("i = 1;; z = 2 + 3i", "z = 5"),
+            ("Rotate((1, 0), 90°)", "(0, 1)"),
+            ("Dilate((1, 2), 3)", "(3, 6)"),
+            ("Translate((1, 0), (1,5; 2))", "(2.5, 2)"),
+            ("Pyramid((0,0,0), (3,0,0), (3,3,0), (0,3,0), (0,0,4))", "12"),
+            ("Prism((0,0,0), (3,0,0), (0,3,0), 2)", "9"),
+            ("Pyramid((0,0,0), (3,0,0), (3,3,0))", "arguments Pyramid(point, point, point)"),
+            ("Area((0,0), (3,0), (3,3))", "4.5"),
             ("f(x) = x^3;; f’(2)", "12"),
             ("f(x) = x^3;; f″(2)", "12"),
             ("“5′ long”", "5′ long"),
@@ -2132,6 +2200,18 @@ mod tests {
             ("f(x) = xlnx", "x·ln(x)"),
             ("f(x) = log2(x);; f(8)", "3"),
             ("f(x) = log2x", "unknown log2x"),
+            ("f(x) = log_2 x + 1;; f(8)", "4"),
+            ("f(x) = log₂(x)²;; f(8)", "9"),
+            ("f(x) = log_2^3(x);; f(4)", "8"),
+            ("f(x) = log₂x;; f(8)", "3"),
+            ("log_2(3, 4)", "arguments log_2"),
+            ("log_2(4,0)", "2"),
+            ("A₁₂ = (1, 2);; A_12", "(1, 2)"),
+            ("f(x) = asinx", "unclear asinx\u{1f}a sin(x)  /  arcsin(x)"),
+            ("f(x) = asin(x)", "arcsin(x)"),
+            ("f(x) = a cosx + acos2x", "unknown a"),
+            ("f(x) = x², x > 0 and x < 3", "x², x > 0 ∧ x < 3"),
+            ("f(x) = x², x < 0 hoặc x > 3;; f(-2)", "4"),
             ("f(x) = sin2(x)", "command sin2"),
             ("f(x) = x**2", "x²"),
             ("f(x) = x^2;; UpperSum(f, 0, 1, 0)", "bars 0"),
@@ -2139,6 +2219,18 @@ mod tests {
         ] {
             assert_eq!(value(src), want, "{src}");
         }
+        // Some letters do not become sliders.
+        for (src, want) in [
+            ("r = 2sin(3θ)", "polar"), ("ρ = 1 + cos(φ)", "polar"), ("(cos(t), sin(t))", "parameter"), ("C = (t; t^2)", "parameter"), ("(2cos(t), t), 0 <= t <= 2pi", "parameter"),
+            ("z = 2 + 3i", "complex"), ("f(x) = i x", "complex"), ("r = 2sin(3a)", ""), ("a = 2sin(3θ)", ""), ("(cos(α), sin(α))", ""), ("r(θ) = 2sin(3θ)", ""),
+        ] {
+            let mut d = Doc::new();
+            let made = d.define_with_sliders(src, None).map_or_else(|e| e.key, |_| "");
+            assert_eq!((made, d.is_empty()), (want, !want.is_empty()), "{src}");
+        }
+        let mut d = Doc::new();
+        d.define("t = 1").unwrap();
+        assert!(d.define("(cos(t), sin(t))").is_ok());
         // A new formula for a function, written as an equation or with x
         let mut d = Doc::new();
         let i = d.define("s(t) = t + 1").unwrap()[0];

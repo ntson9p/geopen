@@ -134,3 +134,22 @@ test("letters stay letters in files", async (t) => {
   eq((await rows(t)).filter((r) => /^[EF]/.test(r)).map((r) => r.split("| ")[1]), ["a² + 2ab + b²", "b² + 6b + 9"]);
   near(await t.value("a"), 3);
 });
+
+test("what could mean two things is not guessed", async (t) => {
+  const say = (line) => t.g((g, s) => { try { g.run(s); return g.objects.map((o) => o.value).join(); } catch (e) { return e.message; } finally { g.clear(); } }, line);
+  for (const [line, want] of [
+    ["A = (1,5; 2)", "(1.5, 2)"], ["Circle((0; 0); 2,5)", "x² + y² = 6.25"], ["(4; 60°)", "(2, 3.46)"], ["A(1; 2)", "(1, 2)"],
+    ["A = (1, 5; 2)", "This can mean two things: 1, 5"], ["a = 2e+1", "This can mean two things: 2e+1. Write 2e + 1  /  2E+1"], ["y = asinx", "This can mean two things: asinx. Write a sin(x)  /  arcsin(x)"],
+    ["(1, 2) + 1", "Wrong kind of object: point + number"], ["z = 2 + 3i", "Complex numbers cannot be used yet. If i is meant as a number, give it a value first"],
+    ["r = 2sin(3θ)", "Curves in polar form cannot be drawn yet: r = 2sin(3θ)"],
+    ["(cos(t), sin(t))", "Curves with a parameter cannot be drawn yet. If a point is meant, give the letter a value first: (cos(t), sin(t))"],
+  ]) eq(await say(line), want, line);
+  // In the input line nothing is made of it, not even a slider.
+  const input = t.el(".cmd input").first();
+  for (const [line, want] of [["r = 2sin(3θ)", 0], ["(1,5; 2)", 1]]) {
+    await input.fill(line);
+    await input.press("Enter");
+    await t.settle();
+    eq((await t.names()).length, want, line);
+  }
+});

@@ -1295,7 +1295,7 @@ impl Engine {
                 k => err("type", k.name()),
             }
         };
-        read(text).or_else(|e| with_points(text).and_then(|t| read(&t).ok()).ok_or(e))
+        read(text).or_else(|e| with_points(text, &self.doc, Commas::Pairs).and_then(|t| read(&t).ok()).ok_or(e))
     }
 
     /// Answers a question for a number or a text.
