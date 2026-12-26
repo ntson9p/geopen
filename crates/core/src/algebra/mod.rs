@@ -785,7 +785,14 @@ mod tests {
         // tan(2e^π x) = 1/4 has more solutions than those.
         let surely = |v, b| k.is_none() || among(v, 1000) == Some(b);
         let (mut leaves, mut zeros) = (vec![], vec![]);
+        // −4.0000000015 is close to −4, but not in −4 ≤ x.
+        let (mut least, mut most) = (from, to);
         check::change(e, &mut |e| {
+            match e {
+                Expr::Bin('≤', a, b) if **b == x => least = a.eval(&check::Nobody).number().map_or(least, |a| least.max(a)),
+                Expr::Bin('≤', a, b) if **a == x => most = b.eval(&check::Nobody).number().map_or(most, |b| most.min(b)),
+                _ => {}
+            }
             if let Expr::Bin(o @ ('≡' | '≠' | '<' | '>' | '≤' | '≥'), l, r) = e {
                 let f = Expr::Bin('-', l.clone(), r.clone());
                 if *o == '≡' {
@@ -859,7 +866,8 @@ mod tests {
                 let twelfth = (a * 12.0).round() / 12.0;
                 let hole = hole || (twelfth - a).abs() < 0.02 && empty(twelfth) && value(f, a).is_some_and(|w| w.abs() < 1e-200);
                 let hole = hole || beside || flat(there) || flat((a / step).round() * step);
-                if !hole && near(a) && near(b) && plainly(&at(e, a), true) != Some(false) && said(a) == Some(false) && surely(a, false) {
+                let outside = a < least - 1e-13 * (1.0 + least.abs()) || a > most + 1e-13 * (1.0 + most.abs());
+                if !hole && !outside && near(a) && near(b) && plainly(&at(e, a), true) != Some(false) && said(a) == Some(false) && surely(a, false) {
                     return Some(format!("{a} is missing"));
                 }
             }

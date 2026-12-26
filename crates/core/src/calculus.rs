@@ -1802,9 +1802,20 @@ fn slant(t: &Tape, dir: i32, s: &Side) -> Option<Slant> {
 }
 /// A line is not its own asymptote. None if that is not known.
 pub fn straight(t: &Tape, dir: i32, (m, b): (I, I)) -> Option<bool> {
-    let d = Tape::new(vec![Op::X, Op::Call(std::sync::Arc::new(t.clone()), 1)]);
-    if look(&d, Place::Far(dir)).flat {
+    let even = |t: &Tape| look(&Tape::new(vec![Op::X, Op::Call(std::sync::Arc::new(t.clone()), 1)]), Place::Far(dir)).flat;
+    if even(t) {
         return Some(true);
+    }
+    // 10²⁰ + 1/x is a line if 1/x is one, and only that shows how close it comes.
+    if let Some((Op::Add | Op::Sub, rest)) = t.ops.split_last()
+        && let Some(k) = t.operand()
+    {
+        let (u, w) = (Tape::new(rest[..k].to_vec()), Tape::new(rest[k..].to_vec()));
+        if let Some(w) = if even(&u) { Some(w) } else if even(&w) { Some(u) } else { None }
+            && let Some((Some(line), _)) = slant(&w, dir, &look(&w, Place::Far(dir)))
+        {
+            return straight(&w, dir, line);
+        }
     }
     // (x² − 4) / (x − 2): exactly, at more places than such a formula can have in common with a line
     let (p, q) = (Q::within(m), Q::within(b));
@@ -1821,6 +1832,7 @@ pub fn straight(t: &Tape, dir: i32, (m, b): (I, I)) -> Option<bool> {
     }
     // Rounding can hide that. But who comes close to a line is not on it from the start.
     const PLACES: [f64; 8] = [0.013, 0.11, 0.37, 1.7, 3.1, 7.3, 19.9, 101.3];
+    const MORE: [f64; 8] = [1.1e-9, 1.3e-6, 1.7e-3, 511.3, 2001.7, 1.3e4, 1.1e6, 1.7e9];
     let off = |x: f64| {
         let y = t.range(I::at(x));
         !y.is_empty() && !y.sub(m.mul(I::at(x)).add(b)).has(0.0)
@@ -1831,7 +1843,11 @@ pub fn straight(t: &Tape, dir: i32, (m, b): (I, I)) -> Option<bool> {
     }
     // tanh(2x + 20) − π is so close to 1 − π from the start that the numbers of the machine show no difference, but it is not
     // on that line further to the left. If there is no gap and no corner in between, it is on it nowhere.
-    let Some(x) = PLACES.iter().find(|x| off(-**x * to)) else { return Some(true) };
+    // If there is no difference anywhere, it may be such a line, like ln(πˣ), or the step is somewhere else.
+    if MORE.iter().any(|x| off(x * to)) {
+        return Some(false);
+    }
+    let x = PLACES.iter().chain(&MORE).find(|x| off(-**x * to))?;
     let j = t.jet(if dir > 0 { I { lo: -x, hi: f64::INFINITY } } else { I { lo: f64::NEG_INFINITY, hi: *x } }, 1);
     (j.def && j.cont && j.smooth == FREE).then_some(false)
 }
@@ -2095,6 +2111,14 @@ mod tests {
         for (f, want) in [("tanh(2x + 20) - pi", 2), ("1/(1 + e^(-x - 40)) - pi", 2), ("pi x + e^(-x - 40)", 1), ("pi abs(x)", 0), ("pi x + x", 0), ("ln(pi^x)", 0), ("tanh(x) - pi", 2)] {
             let r = asymptotes(&tape(f), None).unwrap();
             assert!(r.all && r.others.len() == want, "{f}: {r:?}");
+        }
+        // What is added is so large that nobody sees the rest in the sum, or the step is so far away that no place shows it.
+        for (f, want) in [("10^20 + 1/x", 1), ("cosh(6)^9 + (x + 1) pi/x^2", 1), ("pi x + tanh(x + 300)", 2), ("pi 10^30 + sqrt(x^2 + 1)", 2)] {
+            let r = asymptotes(&tape(f), None).unwrap();
+            assert!(r.others.len() == want, "{f}: {r:?}");
+        }
+        for f in ["tanh(x + 1000)", "pi + tanh(x - 1000)", "pi x + 1/(1 + e^(-x - 1000))"] {
+            assert!(asymptotes(&tape(f), None).is_none_or(|r| !r.all || r.others.len() == 2), "{f}");
         }
         assert!(asymptotes(&tape("tan(x)"), None).is_none());
         assert!(asymptotes(&tape("tan(x)"), Some((-5.0, 5.0))).is_some_and(|r| r.all && r.vertical.len() == 4));
