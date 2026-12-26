@@ -17,7 +17,12 @@ const html = `<!doctype html><html lang="en"><title>Phone</title><meta name="vie
 <style>body{margin:0}geo-pen{height:100vh;height:100dvh}</style><script>window.bad=[];addEventListener("error",e=>bad.push(e.message));addEventListener("unhandledrejection",e=>bad.push(String(e.reason)))</script>
 <script>window.seen=[];for(const k of ["pointerdown","pointermove","pointerup","pointercancel","click","keydown","input"])addEventListener(k,e=>seen.push([k,Math.round(performance.now()),Math.round(e.clientX??0),Math.round(e.clientY??0),e.key??e.data??""]),true)</script>
 <script type="module" src="geopen.js"></script><geo-pen lang="en"></geo-pen>`;
+const shots = join(import.meta.dirname, "../phone");
+mkdirSync(shots, { recursive: true });
 const code = (f, arg) => (typeof f === "string" ? f : `(${f})(${JSON.stringify(arg) ?? ""})`);
+
+/** Nothing here may wait for ever: a run that hangs says nothing about why. */
+const within = (ms, what, p) => Promise.race([p, wait(ms).then(() => { throw new Error(`${what} took longer than ${ms / 1000} s`); })]);
 
 /** Safari in the simulator, by the WebDriver protocol. A finger is a list of places, one every 40 ms. */
 async function ios() {
@@ -25,7 +30,7 @@ async function ios() {
   const driver = spawn("safaridriver", ["-p", String(port)], { stdio: "inherit" });
   process.on("exit", () => driver.kill());
   const ask = async (method, path, body) => {
-    const r = await fetch(`http://localhost:${port}${path}`, { method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) });
+    const r = await within(180_000, path, fetch(`http://localhost:${port}${path}`, { method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) }));
     const { value } = await r.json();
     if (!r.ok) throw new Error(`${path}: ${value?.error} ${value?.message}`);
     return value;
@@ -63,8 +68,8 @@ async function ios() {
   return {
     evaluate,
     go: (url) => ask("POST", `${at}/url`, { url }),
-    touch: (...fingers) =>
-      ask("POST", `${at}/actions`, {
+    async touch(...fingers) {
+      await ask("POST", `${at}/actions`, {
         actions: fingers.map((f, i) => ({
           type: "pointer",
           id: `finger${i}`,
@@ -72,11 +77,16 @@ async function ios() {
           actions: [
             { type: "pointerMove", duration: 0, origin: "viewport", x: Math.round(f[0][0]), y: Math.round(f[0][1]) },
             { type: "pointerDown", button: 0 },
+            { type: "pause", duration: 40 },
             ...f.slice(1).map(([x, y, duration = 40]) => ({ type: "pointerMove", duration, origin: "viewport", x: Math.round(x), y: Math.round(y) })),
             { type: "pointerUp", button: 0 },
+            { type: "pause", duration: 40 },
           ],
         })),
-      }),
+      });
+      // Safari lifts the fingers only when the next command comes. This one does nothing else.
+      await ask("DELETE", `${at}/actions`);
+    },
     async type(find, text) {
       const e = await ask("POST", `${at}/execute/sync`, { script: `return ${code(find)}`, args: [] });
       await ask("POST", `${at}/element/${Object.values(e)[0]}/value`, { text: text.replaceAll("\n", "\ue007") });
@@ -90,11 +100,19 @@ async function ios() {
 async function chrome(port) {
   let context, end;
   if (kind === "android") {
-    const [d] = await _android.devices();
+    const [d] = await within(60_000, "adb", _android.devices());
     ok(d, "adb knows no phone");
+    // Only then does Chrome read the options it is started with, on systems that are not made for development.
+    await d.shell("am set-debug-app --persistent com.android.chrome");
     console.log(d.model(), (await d.shell("getprop ro.build.version.release; dumpsys package com.android.chrome | grep versionName | head -1")).toString().trim());
     execFileSync("adb", ["reverse", `tcp:${port}`, `tcp:${port}`]);
-    context = await d.launchBrowser();
+    try {
+      context = await within(120_000, "the start of Chrome", d.launchBrowser());
+    } catch (e) {
+      console.log((await d.shell("cat /data/local/tmp/chrome-command-line; cat /proc/net/unix | grep devtools; dumpsys activity activities | grep -i resumed")).toString());
+      await d.screenshot({ path: join(shots, "start.png") });
+      throw e;
+    }
     end = () => context.close().then(() => d.close());
   } else {
     const b = await chromium.launch();
@@ -326,8 +344,6 @@ test("a slider moves without stopping", async (t) => {
 const server = await serve(0, undefined, undefined, (path) => (path === "/phone.html" ? html : undefined));
 const { port } = server.address();
 const d = kind === "ios" ? await ios() : await chrome(port);
-const shots = join(import.meta.dirname, "../phone");
-mkdirSync(shots, { recursive: true });
 let failed = 0;
 const list = tests.filter((t) => !only || t.name.includes(only));
 for (const [i, { name, f }] of list.entries()) {
@@ -336,7 +352,7 @@ for (const [i, { name, f }] of list.entries()) {
   try {
     await d.go(`http://localhost:${port}/phone.html?${i}`);
     await d.evaluate(() => customElements.whenDefined("geo-pen").then(() => document.querySelector("geo-pen").ready).then(() => 1));
-    await f(t);
+    await within(120_000, "the test", f(t));
     eq(await d.evaluate(() => window.bad), []);
     console.log("ok  ", name);
   } catch (e) {
@@ -348,7 +364,7 @@ for (const [i, { name, f }] of list.entries()) {
   }
   await d.shot(join(shots, `${String(i).padStart(2, "0")} ${name}.png`)).catch((e) => console.log(String(e)));
 }
-await d.end();
+await within(20_000, "the end", d.end()).catch((e) => console.log(String(e)));
 server.close();
 console.log(`${list.length - failed} of ${list.length} passed (${kind})`);
 process.exit(failed ? 1 : 0);
