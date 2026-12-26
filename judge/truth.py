@@ -35,6 +35,7 @@ def whole(v, up):
 def sign(v):
     return arb(1) if less(arb(0), v) else arb(-1) if less(v, arb(0)) else arb(0)
 def root(v, n):
+    v = snap(v)
     if n % 2 and less(v, arb(0)): return -((-v).root(n))
     return arb(0) if v == 0 else v.root(n) if less(arb(0), v) else NAN
 def exact_root(v, n):
@@ -62,6 +63,7 @@ def rational(node):
         return a + b if op is ast.Add else a - b if op is ast.Sub else a * b if op is ast.Mult else a / b if b else None
 def power(b, e):
     """With an exponent that is not a whole number, or not a fixed one: only for b > 0, and 0^e = 0 for e > 0"""
+    b = snap(b)
     return (e * b.log()).exp() if less(arb(0), b) else arb(0) if b == 0 and less(arb(0), e) else NAN
 def times(a, n):
     """a^n. The power of Arb is no number for a tiny ball around 0."""
@@ -86,8 +88,12 @@ def same(v):
     """v / v, which has no value where v is 0. A tiny ball around 0 can be 0: (2x - 0.1) / (2x - 0.1) at 0.05."""
     if v.contains(0) and not v == 0 and v.rad() < 1e-12: raise Unsure
     return v / v if v == 0 or not v.is_finite() else arb(1)
+def snap(v):
+    """sin(pi) is 0 and not a ball around it, or its root has no value."""
+    return arb(n) if ALIKE and v.is_finite() and abs(v) < 1e6 and abs(v - (n := round(float(v)))) < arb(10) ** -50 else v
 def within(v): return v if less(abs(v), arb(1), True) else NAN
 def positive(v, f, eq=False):
+    v = snap(v)
     return f(v) if less(arb(0), v, eq) else NAN
 def logarithm(*a):
     """log(x), or log(b, x) to the base b"""
@@ -96,7 +102,7 @@ def logarithm(*a):
 ENV = dict(arb=arb, times=times, inverse=inverse, over=over, same=same, within=within, NAN=NAN, less=less, power=power, root=root, sign=sign,
     sin=arb.sin, cos=arb.cos, tan=tangent, exp=arb.exp, sinh=arb.sinh, cosh=arb.cosh, tanh=arb.tanh, atan=arb.atan, abs=abs,
     ln=lambda v: positive(v, arb.log), log=logarithm, sqrt=lambda v: positive(v, arb.sqrt, True),
-    asin=lambda v: v.asin() if less(abs(v), arb(1), True) else NAN, acos=lambda v: v.acos() if less(abs(v), arb(1), True) else NAN,
+    asin=lambda v: snap(v).asin() if less(abs(v), arb(1), True) else NAN, acos=lambda v: snap(v).acos() if less(abs(v), arb(1), True) else NAN,
     floor=lambda v: whole(v, False), ceil=lambda v: whole(v, True), cbrt=lambda v: root(v, 3),
     round=lambda v: sign(v) * whole(abs(v) + arb(0.5), False),
     min=lambda a, b: pick(a, b, lambda: less(a, b, True)), max=lambda a, b: pick(b, a, lambda: less(a, b, True)))

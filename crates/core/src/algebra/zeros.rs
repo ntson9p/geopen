@@ -353,10 +353,33 @@ fn trouble_free(s: &Sum, v: K) -> bool {
         _ => false,
     })
 }
-/// Is the formula the same after a step?
+/// Is the formula the same after a step, and does it have values at the same places?
 pub fn repeats(u: &Frac, v: K, step: &Frac) -> bool {
-    let next = || put(u, v, &Frac::sum(Sum::kernel(v)).add(step)?).ok();
-    next().is_some_and(|w| deep::same(&w, u))
+    let next = |u: &Frac| put(u, v, &Frac::sum(Sum::kernel(v)).add(step)?).ok();
+    if !next(u).is_some_and(|w| deep::same(&w, u)) {
+        return false;
+    }
+    // ln(−cos(x)) and ln(cos(x)) have the same derivative, but nowhere both of them have a value.
+    let mut logs = vec![];
+    under_logs(u, v, &mut logs);
+    logs.iter().all(|l| next(l).is_some_and(|w| logs.iter().any(|l| deep::same(&w, l))))
+}
+/// All that stands in logarithms
+fn under_logs(u: &Frac, v: K, out: &mut Vec<Frac>) {
+    for k in u.kernels().into_iter().filter(|k| has(*k, v)) {
+        let x = kernel(k);
+        match &*x {
+            Kernel::Fn(f, a) => {
+                if *f == Func::Ln {
+                    out.push(a[0].clone());
+                }
+                a.iter().for_each(|a| under_logs(a, v, out));
+            }
+            Kernel::Exp(a) => under_logs(a, v, out),
+            Kernel::Root(_, s) | Kernel::Abs(s) => under_logs(&Frac::sum(s.clone()), v, out),
+            _ => {}
+        }
+    }
 }
 /// The same solutions with a step after which the formulas are the same again: for √(sin x), 0 + πk are 0 + 2πk and π + 2πk.
 pub fn lasting(z: &One, v: K, all: &[&Frac]) -> Option<Vec<One>> {

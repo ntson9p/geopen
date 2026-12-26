@@ -222,6 +222,9 @@ A limit has to be the same on both sides. If it is not, the list shows `?` and w
 `Limit(sin(x), ∞)` is a `?` alone. For a letter n that goes to ∞, `(-1)^n` and `cos(n π)` are those of whole numbers n. ∞ is not a
 number: the calculation with it, as in `1 + ∞`, has no result.
 
+The table of a study stands in the list. A click on it opens a window with everything that was found, and with buttons for a picture (PNG, SVG)
+and for LaTeX with the package `tkz-tab`. "Function study" in the menu of a function, or the tool with this name, does the same as the command.
+
 A table of variation shows only what is proven. A number in it with `≈` is a decimal number, and a `?` stands for a limit that is not known
 or does not exist. A function with a period is studied for one period, and one that goes up and down for ever, like
 `x + sin(x)`, needs a range: `Study(x + sin(x), -5, 5)`. A formula with letters is studied for the values that its sliders have now.

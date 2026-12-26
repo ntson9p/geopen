@@ -469,6 +469,48 @@ fn known_arc(u: &Frac, tan: bool) -> Option<Rat> {
     None
 }
 
+/// The angle from −π/2 to π/2 with a sine (or tangent) that is written as the one of another angle: arcsin(sin(2)) is π − 2.
+fn turned(u: &Frac, tan: bool) -> Option<Frac> {
+    if !u.is_fixed() {
+        return None;
+    }
+    let half_pi = pi().scale(&half());
+    // Is it a sine (or a cosine) of what, and is there a minus in front?
+    let one = |s: &Sum| {
+        let [(m, c)] = &s.0[..] else { return None };
+        let [(k, Power::ONE)] = m[..] else { return None };
+        let Kernel::Fn(f @ (Func::Sin | Func::Cos), a) = &*kernel(k) else { return None };
+        (c.abs() == Rat::ONE).then(|| (*f == Func::Sin, a[0].clone(), c.sign() < 0))
+    };
+    let (sine, mut a, minus) = one(&u.n)?;
+    match (tan, u.d.is_one()) {
+        (false, true) => {}
+        (true, false) if one(&u.d).is_some_and(|d| d.0 != sine && d.1 == a && !d.2) => {}
+        _ => return None,
+    }
+    if !sine {
+        a = half_pi.sub(&a)?;
+    }
+    if minus {
+        a = a.neg();
+    }
+    let turn = if tan { pi() } else { pi().scale(&Rat::int(2)) };
+    let n = (a.interval()?.mid() / turn.interval()?.mid()).round();
+    a = a.sub(&turn.scale(&exact(n)?))?;
+    for _ in 0..2 {
+        let (above, below) = (sign_of(&a.sub(&half_pi)?)?, sign_of(&a.add(&half_pi)?)?);
+        if above <= 0 && below >= 0 {
+            return Some(a);
+        }
+        // sin(π − a) = sin(a)
+        a = if above > 0 { pi() } else { pi().neg() }.sub(&a)?;
+        if tan {
+            return None;
+        }
+    }
+    None
+}
+
 /// The absolute value. `fine` splits it into the ones of all factors.
 pub fn abs(u: &Frac, conds: &[Cond], fine: bool) -> Option<Frac> {
     let one = |s: &Sum| -> Option<Frac> {
@@ -999,15 +1041,15 @@ impl Reader {
             Func::Asin | Func::Acos => {
                 // 1 − u² ≥ 0
                 self.not_negative(&Frac::int(1).sub(&u.mul(u)?)?)?;
-                match known_arc(u, false) {
-                    Some(t) if f == Func::Asin => pi().scale(&t),
-                    Some(t) => pi().scale(&half().sub(&t)),
+                match known_arc(u, false).map(|t| pi().scale(&t)).or_else(|| turned(u, false)) {
+                    Some(t) if f == Func::Asin => t,
+                    Some(t) => pi().scale(&half()).sub(&t)?,
                     None if f == Func::Asin => odd(f, u),
                     None => func(f, u.clone()),
                 }
             }
-            Func::Atan => match known_arc(u, true) {
-                Some(t) => pi().scale(&t),
+            Func::Atan => match known_arc(u, true).map(|t| pi().scale(&t)).or_else(|| turned(u, true)) {
+                Some(t) => t,
                 None => odd(f, u),
             },
             Func::Sinh if u.is_zero() => Frac::int(0),

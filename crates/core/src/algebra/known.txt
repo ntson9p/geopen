@@ -1423,3 +1423,16 @@ Solve(x^2-10^-700 <= 1/2, 0, 3)  →  0 ≤ x ≤ 0.70…
 Solve((1-x)^2-10^-2000 = 1)     →  x ≈ 0 ∨ x ≈ 2
 Solve(exp((abs(x-1)^0.01-0.001)/100)-2 <= 1/2, 0, 3)  →  0 ≤ x ≤ 3
 Integral(abs(x^2-10^-20))       →  {x³/3 − x/100000000000000000000, x ≤ −1/10000000000; x/100000000000000000000 − x³/3 + 1/750000000000000000000000000000, −1/10000000000 < x < 1/10000000000; x³/3 − x/100000000000000000000 + 1/375000000000000000000000000000, x ≥ 1/10000000000}
+Simplify(asin(sin(2)))          →  π − 2
+Simplify(acos(cos(5)))          →  2π − 5
+Simplify(acos(-cos(5)))         →  5 − π
+Simplify(atan(tan(1/100)))      →  1/100
+Simplify(atan(tan(4)))          →  4 − π
+Simplify(atan(1/tan(1)))        →  π/2 − 1
+Simplify(asin(cos(10)))         →  arcsin(cos(10))
+Simplify(asin(sin(100)))        →  100 − 32π
+Simplify(acos(sin(-3)))         →  3π/2 − 3
+Simplify(asin(2sin(1/4)))       →  arcsin(2sin(1/4))
+Solve(acos(x) = acos(cos(4)))   →  x = cos(4)
+Solve(ln(cos(x)*cos(2x))^2 = 0)  →  x = 2kπ, k ∈ ℤ
+Solve(sin(4x)*ln(cos(x)*cos(2x)) = 0)  →  x = 2kπ, k ∈ ℤ

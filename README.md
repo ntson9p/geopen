@@ -94,6 +94,10 @@ g.addEventListener("change", (e) => {
 });
 g.load(g.save());
 const picture = await g.png({ scale: 2 });         // or g.svg(), g.tikz()
+
+g.run("f(x) = x^3 - 3x\ns = Study(f)");            // the table of variation of a function
+g.study("s").max;                                 // → [["−1", "2"]], with everything else that was found
+g.studySvg("s");                                  // the table as a picture, or g.studyTikz("s") for LaTeX
 ```
 
 All members are described in [`web/geopen.d.ts`](web/geopen.d.ts), the commands in [`docs/commands.md`](docs/commands.md). A frame understands the

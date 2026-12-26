@@ -184,7 +184,13 @@ Each step is complete and usable on its own.
 - Every result is checked by the engine of step 1 before it is shown. If the two disagree, there is no result, and if the check
   finds too few places to compare, the result carries `≈`.
 
-**Step 3: more kinds of curves**
+**Step 3: limits and the study of a function (built)**
+- `Limit`, also from one side, far out and with letters, written `lim(x→0)` as on paper.
+- `Study`: domain, sign of the derivative, extrema, limits, asymptotes, symmetry, period and zeros in one step, with the table of variation
+  as it is drawn at school. The table is a picture or LaTeX for a work sheet.
+- Everything in the table is proven. Where something is not, there is no table and the command says so.
+
+**Step 4: more kinds of curves**
 - Equations like `x³ + y³ = 3xy`, curves with a parameter, polar curves, inequalities as areas.
 - Taylor polynomials, sequences, slope fields.
 
@@ -195,8 +201,8 @@ Each step is complete and usable on its own.
   without values, have logarithms or shifted powers, or have values almost nowhere. A last kind has zeros so close to a gap that
   the machine has no numbers between them, like ln(x) = −1000; it is for the judges of calculus and algebra only. The judge checks the graphs (`graphs.py`), zeros,
   extrema and integrals in a range (`calculus.py`), and what a command says without one, with asymptotes, tangents, sums and
-  derivatives at special places (`commands.py`), and the algebra: formulas, derivatives, antiderivatives and solutions of equations
-  and inequalities (`algebra.py`). A complaint of the judge can be its own mistake, so every one is looked at before something is
+  derivatives at special places (`commands.py`), the algebra: formulas, derivatives, antiderivatives and solutions of equations
+  and inequalities (`algebra.py`), limits (`limits.py`), and everything in the study of a function (`studies.py`). A complaint of the judge can be its own mistake, so every one is looked at before something is
   changed.
 - Every rule for intervals is checked with exact fractions, every function with Arb.
 - Whatever the kernel claims for one side of a place, such as a limit, a sign or a range of values, is compared with proven

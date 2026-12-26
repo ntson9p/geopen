@@ -112,7 +112,7 @@ impl Studied {
         if let Some(s) = n.infinite() {
             return Shown { t: if s < 0 { "−∞" } else { "+∞" }.into(), full: None };
         }
-        let v = n.i.mid();
+        let v = n.about();
         let near = || format!("≈ {}", show::about(v, digits(v, others, d)));
         if n.rough {
             return Shown { t: near(), full: None };
@@ -183,13 +183,13 @@ impl<'a> Table<'a> {
                 levels[k] = [start, level(done)];
             }
         }
-        let xs: Vec<f64> = marks.iter().map(|m| m.x.i.mid()).collect();
+        let xs: Vec<f64> = marks.iter().map(|m| m.x.about()).collect();
         // All heights in their order, for the comparison with their neighbours
         let columns = marks.iter().enumerate().map(|(i, m)| {
             let x = of.shown(&m.x, &[i.checked_sub(1), Some(i + 1)].into_iter().flatten().filter_map(|i| xs.get(i).copied()).collect::<Vec<_>>(), d);
-            let mut near: Vec<f64> = m.sides.iter().flatten().chain(&m.y).map(|n| n.i.mid()).collect();
-            near.extend(i.checked_sub(1).and_then(|i| marks[i].sides[1].as_ref()).map(|n| n.i.mid()));
-            near.extend(marks.get(i + 1).and_then(|m| m.sides[0].as_ref()).map(|n| n.i.mid()));
+            let mut near: Vec<f64> = m.sides.iter().flatten().chain(&m.y).map(|n| n.about()).collect();
+            near.extend(i.checked_sub(1).and_then(|i| marks[i].sides[1].as_ref()).map(|n| n.about()));
+            near.extend(marks.get(i + 1).and_then(|m| m.sides[0].as_ref()).map(|n| n.about()));
             let show = |n: &Num| of.shown(n, &near, d);
             let level = [i.checked_sub(1).map_or(0.5, |i| levels[i][1]), levels.get(i).map_or(0.5, |l| l[0])];
             let [l, r] = &m.sides;
@@ -693,6 +693,18 @@ mod tests {
         }
         assert_eq!(d.define("Study(x + sin(x))").unwrap_err().detail, "Study(x + sin(x))\u{1f}Study(x + sin(x), -5, 5)");
         assert_eq!(studied("VariationTable(x + sin(x), -5, 5)").line(2).matches('↗').count(), 3);
+    }
+
+    #[test]
+    fn rounded_numbers() {
+        for (src, t) in [
+            // A limit that is only seen
+            ("exp(exp(-x)*exp(sqrt(abs(ln(x)))))", "‖ +∞ ↘ e^(e⁻¹) ↗ ≈ 1.59 ↘ ≈ 1"),
+            // No digit of this height is known, only that it is very close to 0.
+            ("exp(-2x^2) - (x/2 + 5)^2", "−∞ ↗ ≈ 0 ↘ −∞"),
+        ] {
+            assert_eq!(studied(&format!("Study({src})")).line(2), t);
+        }
     }
 
     /// Whatever is in a table: its picture is well formed, and tkz-tab knows all that is written for it.

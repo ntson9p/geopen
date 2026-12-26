@@ -41,6 +41,12 @@ impl Num {
     pub fn infinite(&self) -> Option<i32> {
         self.e.infinite()
     }
+    /// The number that is shown if there is no room for the formula. A limit that is only seen, but not proven, can be anywhere (`i`),
+    /// and `e` is what it seems to be.
+    pub fn about(&self) -> f64 {
+        let i = if self.i.is_finite() || self.infinite().is_some() { self.i } else { super::limit::number(&self.e).unwrap_or(self.i) };
+        i.known()
+    }
     fn near(i: I) -> Num {
         Num { e: Expr::Near(i.known()), i, rough: true }
     }
@@ -333,10 +339,12 @@ impl Work {
             (first, last) = (place(a)?, place(b)? + 1);
             (spans[first], spans[last]) = (Span::Nothing, Span::Nothing);
             let all = (first, last);
-            while first + 2 < last && spans[first + 1] == Span::Nothing && !there.0[first] {
+            // The value of √(sin(x)) at −π comes again at π.
+            let again = |other: usize| self.period.is_some() && spans[other] != Span::Nothing;
+            while first + 2 < last && spans[first + 1] == Span::Nothing && (!there.0[first] || first == all.0 && again(last - 1)) {
                 first += 1;
             }
-            while first + 2 < last && spans[last - 1] == Span::Nothing && !there.0[last - 1] {
+            while first + 2 < last && spans[last - 1] == Span::Nothing && (!there.0[last - 1] || last == all.1 && first == all.0 && again(first + 1)) {
                 last -= 1;
             }
             ring = self.period.is_some() && all == (first, last);
@@ -379,8 +387,33 @@ impl Work {
     /// The shortest step after which the function is the same again
     fn period_of(&self, s: &Signs) -> Option<Frac> {
         let step = s.all().iter().filter_map(|s| s.step.clone()).reduce(|a, b| if order(&a, &b) == Some(1) { a } else { b })?;
-        let u = Reader::default().read(&self.f)?;
-        (1..=12).map(|n| step.scale(&Rat::int(n))).find(|t| repeats(&u, self.v, t))
+        let mut r = Reader::default();
+        let u = r.read(&self.f)?;
+        let n = (1..=12).find(|n| self.again(&u, &r.conds, &step.scale(&Rat::int(*n))))?;
+        let t = step.scale(&Rat::int(n));
+        // Nobody could see in this formula that a part of it is a period as well.
+        [2, 3, 5, 7, 11].into_iter().filter(|p| n % p == 0).all(|p| self.changes(&t.scale(&Rat::frac(1, p)))).then_some(t)
+    }
+    /// Is the function surely another one after a step?
+    fn changes(&self, t: &Frac) -> bool {
+        let Some(t) = t.interval() else { return false };
+        (0..200).any(|k| {
+            // sin(x)²/sin(x)² + tan(2x) has a gap at 0 that tan(2x) has not.
+            let x = if k == 0 { I::at(0.0) } else { I::at(f64::from(k * 37 % 200 - 100) * 0.03125 + 0.013671875).mul(t) };
+            let ((a, b), doubt) = with_doubt(|| (self.fun.tape.jet(x, 1), self.fun.tape.jet(x.add(t), 1)));
+            !doubt && (a.def && b.is_none() || a.is_none() && b.def || a.def && b.def && a.der(0).and(b.der(0)).is_empty())
+        })
+    }
+    /// Is everything the same after a step? √(cos(x))⁴ is only another way to write cos(x)², but not where cos(x) is negative.
+    fn again(&self, u: &Frac, conds: &[Cond], t: &Frac) -> bool {
+        let next = |u: &Frac| put(u, self.v, &Frac::sum(Sum::kernel(self.v)).add(t)?).ok();
+        let same = |a: &Sum, b: &Sum| next(&Frac::sum(a.clone())).is_some_and(|a| deep::same(&a, &Frac::sum(b.clone())));
+        repeats(u, self.v, t) && conds.iter().all(|c| conds.iter().any(|d| match (c, d) {
+            (Cond::NonZero(a), Cond::NonZero(b)) => same(a, b) || same(a, &b.neg()),
+            (Cond::NonNeg(a), Cond::NonNeg(b)) | (Cond::Pos(a), Cond::Pos(b)) => same(a, b),
+            (Cond::Power(a, v), Cond::Power(b, w)) => next(a).is_some_and(|a| deep::same(&a, b)) && next(v).is_some_and(|v| deep::same(&v, w)),
+            _ => false,
+        }))
     }
     /// The same from the formula alone: x stands only in sines, cosines and tangents
     fn own_period(&self) -> Option<Frac> {
@@ -407,15 +440,23 @@ impl Work {
             }
             Some(())
         }
-        let u = Reader::default().read(&self.f)?;
+        let mut r = Reader::default();
+        let u = r.read(&self.f)?;
         let mut all = vec![];
         step(&u, self.v, &mut all)?;
+        for c in &r.conds {
+            match c {
+                Cond::NonZero(s) | Cond::NonNeg(s) | Cond::Pos(s) => step(&Frac::sum(s.clone()), self.v, &mut all)?,
+                Cond::Power(b, w) => [b, w].into_iter().try_for_each(|u| step(u, self.v, &mut all))?,
+            }
+        }
         let mut t = all.pop()?;
         for s in all {
             let n = ratio(&s, &t)?.n;
             t = t.scale(&Rat::whole(n));
         }
-        (1..=6).rev().map(|n| t.scale(&Rat::frac(1, n))).find(|t| repeats(&u, self.v, t))
+        let t = (1..=6).rev().map(|n| t.scale(&Rat::frac(1, n))).find(|t| self.again(&u, &r.conds, t))?;
+        [2, 3, 5, 7, 11].into_iter().all(|p| self.changes(&t.scale(&Rat::frac(1, p)))).then_some(t)
     }
 
     fn point(p: &Frac) -> Option<Point> {
@@ -461,7 +502,18 @@ impl Work {
             && let Some(n) = Num::exact(a.e)
         {
             let other = |i: I| i.and(n.i).is_empty();
-            return if seen.is_some_and(other) && (p.q.known() || self.fun.plain(p.i).is_none_or(other)) { Err(Fail::Mistake) } else { Ok(n) };
+            if seen.is_some_and(other) && (p.q.known() || self.fun.plain(p.i).is_none_or(other)) {
+                return Err(Fail::Mistake);
+            }
+            // Cases that nobody could tell apart are not an answer.
+            let mut cases = false;
+            change(&n.e, &mut |e| {
+                cases |= matches!(e, Expr::Cmd(..));
+                None
+            });
+            if !cases {
+                return Ok(n);
+            }
         }
         if x.rough {
             // √(x³ − 3x − 1) at a zero of x³ − 3x − 1: what is surely 0 there becomes 0.
@@ -831,7 +883,6 @@ mod tests {
             Err(e) => format!("{e:?}"),
         }
     }
-    /// Not a test: shows the tables of the formulas in a file.
     /// Functions from schoolbooks and their tables, which were checked by hand. With WRITE, the file is written anew.
     #[test]
     fn tables() {
@@ -928,6 +979,7 @@ mod tests {
         println!("{all} functions, {good} tables");
         assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
     }
+    /// Not a test: shows the tables of the formulas in a file.
     #[test]
     #[ignore]
     fn shown() {

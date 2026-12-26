@@ -1,6 +1,6 @@
 //! Prints what the engine makes of formulas, for the independent checks in `judge/`.
 //!
-//! `cargo run --release --example judge -- graphs < cases`, or `calculus`, `commands`, `algebra` or `limits` instead of `graphs`:
+//! `cargo run --release --example judge -- graphs < cases`, or `calculus`, `commands`, `algebra`, `limits` or `studies` instead of `graphs`:
 //! one case per line, `formula ; x0 x1 y0 y1`
 //!
 //! `speed` judges by itself: no command and no drawing may be more work than [`MOST`]. Work is counted and not measured, so
@@ -84,6 +84,36 @@ fn algebra(d: &Doc, src: &str) -> String {
         r => panic!("{src}: {r:?}"),
     };
     format!("[{src:?},{r},{:.1}]", start.elapsed().as_secs_f64() * 1000.0)
+}
+
+/// A study as the page gets it, with the formula of each text in it: `sqrt(2)` for `√2`
+fn study(d: &mut Doc, src: &str) -> String {
+    let start = std::time::Instant::now();
+    let r = d.define(src);
+    let ms = start.elapsed().as_secs_f64() * 1000.0;
+    let id = match r {
+        Ok(ids) => ids[0],
+        Err(e) => return format!("[{src:?},[\"no\",{:?}],{ms:.1}]", e.key),
+    };
+    let Value::Study(s) = d.value(id).clone() else { panic!("{src}") };
+    let (text, mut read) = (s.json(12), std::collections::BTreeMap::new());
+    let mut look = |t: &str| {
+        let t = t.trim_start_matches("≈ ");
+        if let Ok((_, Stmt::Expr(e) | Stmt::Function(_, e))) = parse(t, d) {
+            let list = if let Expr::Tuple(v) = &e { v.iter().collect() } else { vec![&e] };
+            read.insert(t.to_string(), format!("{:?}", list.iter().map(|e| e.show(d)).collect::<Vec<_>>()));
+        }
+    };
+    // No text in it contains a quotation mark.
+    for t in text.split('"').skip(1).step_by(2) {
+        look(t);
+        [" = ", " ≈ "].iter().filter_map(|m| t.split_once(m)).for_each(|p| look(p.1));
+    }
+    let read: Vec<_> = read.iter().map(|(k, v)| format!("{k:?}:{v}")).collect();
+    let letter = |k: &Option<Expr>| k.as_ref().map_or("null".into(), |k| format!("{:?}", k.show(d)));
+    let domain = s.s.domain.as_ref().map_or("true".into(), |e| tree(e, d));
+    let zeros = s.s.zeros.as_ref().map_or("null".into(), |a| format!("[{},{}]", tree(&a.e, d), letter(&a.k)));
+    format!("[{src:?},{{\"study\":{text},\"read\":{{{}}},\"domain\":[{domain},{}],\"zeros\":{zeros},\"slope\":{}}},{ms:.1}]", read.join(","), letter(&s.s.k), tree(&s.s.slope, d))
 }
 
 /// Commands whose numbers can have an exact value
@@ -220,6 +250,10 @@ fn main() {
                 out.push(format!("{{\"f\":{:?},\"all\":[{}],\"exact\":[{}]}}", f.trim(), all.join(","), exact.join(",")));
             }
             "limits" => out.push(format!("{{\"f\":{:?},\"all\":[{}]}}", f.trim(), limits(&d).join(","))),
+            "studies" => {
+                let all: Vec<_> = ["Study(f)", "Study(f, -2, 3)", "Study(f, 0, 2pi)"].iter().map(|c| study(&mut d, c)).collect();
+                out.push(format!("{{\"f\":{:?},\"all\":[{}]}}", f.trim(), all.join(",")));
+            }
             _ => panic!("{mode}?"),
         }
     }
