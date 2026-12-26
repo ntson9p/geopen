@@ -241,7 +241,7 @@ Option 1, from the kernel to the finished editor. [README](../README.md) describ
 | 5. Hardening | Chromium, Firefox and WebKit on every change; compiles for iOS on every change | GitHub Actions |
 
 The finished editor downloaded **330 KB** (brotli), about a ninth of GeoGebra's embed. With function graphs, calculus and exact algebra,
-which came later, it is **974 KB**, under a third of it. In a drawing with 602 objects, one
+which came later, it was **974 KB**, under a third of it, and with limits and the study of functions it is **1,144 KB**. In a drawing with 602 objects, one
 step of dragging takes 0.6 ms in the kernel. Painting is the browser's work: 130 objects at normal density ran at 60
 frames per second on the test machine, which has no graphics card, and 602 objects at 20.
 

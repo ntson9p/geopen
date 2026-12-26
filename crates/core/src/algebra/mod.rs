@@ -807,7 +807,8 @@ mod tests {
         let seen = |leaves: &[Expr], v: f64| leaves.iter().all(|f| {
             use crate::function::with_doubt;
             let (y, doubt) = with_doubt(|| crate::function::Fun::new(f, &check::Nobody).on(crate::limits::Point::at(v), 0));
-            y.is_some_and(|y| y.1 && y.0.mag() < 1e300) && !doubt || y.is_none() && !doubt && value(f, v).is_none()
+            // sinh(5/x) · 0 is 0 for x = 0.001, but not for plain numbers.
+            y.is_some_and(|y| y.1 && y.0.mag() < 1e300) && !doubt && value(f, v).is_some() || y.is_none() && !doubt && value(f, v).is_none()
         });
         let n = 700;
         let place = |i: usize| from + (to - from) * (i as f64 + 0.37) / n as f64;

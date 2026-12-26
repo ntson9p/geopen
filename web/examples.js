@@ -126,6 +126,15 @@ Extremum(f)`,
     "Hàm số phân thức", "Tiệm cận và cực trị thay đổi theo thanh trượt. Khi m = −2, tiệm cận đứng biến mất và đồ thị chỉ khuyết một điểm."],
 
   ["2d", `
+m = 1
+f(x) = x^3/3 - m x
+Extremum(f)
+Study(f)`,
+    { "A,B": { color: red }, m: { range: [-3, 4, 0.5] } },
+    "Table of variation", "The whole study of a function in one command. In the editor, the table stands in the list and follows the slider: for m ≤ 0 there are no extrema.",
+    "Bảng biến thiên", "Khảo sát hàm số chỉ bằng một lệnh. Trong trình soạn thảo, bảng biến thiên nằm trong danh sách và thay đổi theo thanh trượt: khi m ≤ 0, hàm số không có cực trị."],
+
+  ["2d", `
 f(x) = x^3/6 - 1.5x
 P = Point(f)
 t = Tangent(P, f)

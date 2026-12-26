@@ -29,11 +29,12 @@ class Number:
         self.v = algebra.value(self.src, arb(0))
         if self.v is None or self.v is UNKNOWN: raise Wrong("no number", text)
         if text.startswith("≈"):
-            # Half a unit of the last of 12 decimals; zeros at the end are not written.
+            # Half a unit of the last of 12 decimals; zeros at the end are not written. A number has at most 14 digits.
             m = re.fullmatch(r"−?\d+(?:\.(\d+))?(?:·10(.*))?", t)
             if not m: raise Wrong("not a decimal number", text)
             power = int((m[2] or "0").translate(str.maketrans("⁻⁰¹²³⁴⁵⁶⁷⁸⁹", "-0123456789")))
-            self.r = arb(10) ** (power - 12) * 0.5001
+            whole = len(re.match(r"−?(\d+)", t)[1])
+            self.r = arb(10) ** (power - min(12, max(0, 14 - whole))) * 0.5001
     @property
     def rough(self): return bool(self.r > 0)
 

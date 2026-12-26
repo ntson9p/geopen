@@ -122,7 +122,7 @@ prototype marks a place as unsure.
 **Cons**
 - [Giac](https://www.npmjs.com/package/giac) is under the GPL 3. A website that must not become open source needs a paid licence; its authors offer
   one [on request](https://xcas.univ-grenoble-alpes.fr/en.html). No price is published.
-- 11.5 MB unpacked, against 3.4 MB for the whole of GeoPen with its own algebra.
+- 11.5 MB unpacked, against 4.2 MB for the whole of GeoPen with its own algebra and the study of functions.
 - Written in C++: a second toolchain for the web and for iOS.
 - Its answers would still have to be checked by our engine.
 
