@@ -656,6 +656,27 @@ impl Writer<'_> {
             return v;
         }
         let d = Rat::whole(u.n.content().d);
+        // sin x/(x cos x + 2 cos x) = tan x/(x + 2)
+        let fits = |(k, e): &(K, Power)| {
+            let Kernel::Fn(f, v) = &*kernel(*k) else { return false };
+            let other = match f {
+                Func::Cos => Func::Sin,
+                Func::Sin => Func::Cos,
+                Func::Cosh => Func::Sinh,
+                Func::Sinh => Func::Cosh,
+                _ => return false,
+            };
+            // Every term has enough of them, so that no fraction is left above the other one.
+            let is_other = |k: K| matches!(&*kernel(k), Kernel::Fn(g, w) if *g == other && w == v);
+            u.n.0.iter().all(|t| t.0.iter().filter(|p| p.0 == *k || is_other(p.0)).map(|p| p.1.n).sum::<i64>() >= e.n)
+        };
+        let below: Mono = u.d.common().into_iter().filter(fits).collect();
+        if !below.is_empty()
+            && let Some(rest) = u.d.div_exact(&Sum(vec![(below.clone(), Rat::ONE)]))
+        {
+            let top = self.over(&u.n.scale(&d), &Rat::ONE, &below);
+            return vec![Expr::Bin('/', bx(top), bx(self.sum(&rest.scale(&d))))];
+        }
         let top = self.sum(&u.n.scale(&d));
         let e = Expr::Bin('/', bx(top), bx(self.sum(&u.d.scale(&d))));
         vec![e]

@@ -192,11 +192,14 @@ Each step is complete and usable on its own.
 
 - The judge from this study runs in CI on every change, with chosen and with new random formulas: `judge/run.sh 7` does the same
   with the random formulas number 7. Some of them can be anything, others are like those of a school book, have steps with stretches
-  without values, or have logarithms. It checks the graphs (`graphs.py`), zeros, extrema and integrals in a range (`calculus.py`), and
-  what a command says without one, with asymptotes, tangents, sums and derivatives at special places (`commands.py`), and the algebra:
-  formulas, derivatives, antiderivatives and solutions of equations and inequalities (`algebra.py`). A complaint of the judge can be
-  its own mistake, so every one is looked at before something is changed.
+  without values, have logarithms or shifted powers, or have values almost nowhere. It checks the graphs (`graphs.py`), zeros,
+  extrema and integrals in a range (`calculus.py`), and what a command says without one, with asymptotes, tangents, sums and
+  derivatives at special places (`commands.py`), and the algebra: formulas, derivatives, antiderivatives and solutions of equations
+  and inequalities (`algebra.py`). A complaint of the judge can be its own mistake, so every one is looked at before something is
+  changed.
 - Every rule for intervals is checked with exact fractions, every function with Arb.
+- Whatever the kernel claims for one side of a place, such as a limit, a sign or a range of values, is compared with proven
+  values on that side, for random formulas (`random_sides`).
 - A second look at difficult pictures by eye, as for the geometry.
 - GeoGebra is not used as a judge: its licence restricts commercial use, and Arb gives guaranteed limits.
 

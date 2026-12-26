@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use super::int::Rat;
-use crate::expr::{Expr, Id, Scope};
+use crate::expr::{Expr, Func, Id, Scope};
 use crate::function::{Fun, with_doubt};
 use crate::interval::I;
 use crate::limits::Point;
@@ -137,16 +137,10 @@ fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool
     let rounds = if others.is_empty() { 1 } else { 6 };
     let mut bare = 0;
     let mut gap = false;
-    // 3⁸⁶⁴ is too large for the numbers of the engine, so that x⁸⁶⁴/x⁸⁶⁴ is not known there. That is no gap.
-    let mut large = false;
     // Every case must be looked at.
     let (own, theirs) = (cases(a, x), cases(b, x));
     let all: Vec<_> = own.iter().chain(&theirs).filter(|c| c.0.len() + c.1.len() > 0).collect();
     let mut unseen = false;
-    change(b, &mut |e| {
-        large |= matches!(e, Expr::Bin('^', _, n) if !n.has_vars() && letters(n).is_empty() && n.eval(&Nobody).number().is_some_and(|n| n.abs() > 100.0));
-        None
-    });
     for r in 0..rounds + 2 * all.len() {
         let case = r.checked_sub(rounds).map(|i| all[i / 2]);
         let mut v: Vec<Expr> = vec![];
@@ -250,7 +244,7 @@ fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool
                 (Some(_), None) if !dw => gap = true,
                 // Perhaps 0/0, which nobody can see from numbers. At a single place, or close to 0 and far away, it can be
                 // that the numbers are not fine enough or too large: e^(1/x) for x = 1/1000.
-                (Some(_), None) if (0.2..12.0).contains(&p.i.mag()) && !large => dim += 1,
+                (Some(_), None) if (0.2..12.0).contains(&p.i.mag()) && !is_large(&put(b), p) => dim += 1,
                 _ => {}
             }
         }
@@ -262,6 +256,23 @@ fn look_at(a: &Expr, d: u8, b: &Expr, x: &Expr, at: &[I], more: bool, wide: bool
         return Verdict::Gap;
     }
     if !unseen && (good >= if wide { 3 } else { 5 } || good + bare >= 25 && good > 0) { Verdict::Same } else { Verdict::Unknown }
+}
+
+/// Is something in the formula too large for the numbers of the engine at this place, or too close to 0? 3⁸⁶⁴ is, so that
+/// x⁸⁶⁴/x⁸⁶⁴ is not known at 3, and so is sinh(1000). That is no gap.
+fn is_large(e: &Expr, p: Point) -> bool {
+    let size = |e: &Expr| with_doubt(|| Fun::new(e, &Nobody).on(p, 0)).0.map_or(0.0, |v| v.0.mag());
+    let mut large = false;
+    change(e, &mut |e| {
+        large = large
+            || match e {
+                Expr::Fn(Func::Exp | Func::Sinh | Func::Cosh | Func::Tanh, v) => size(&v[0]) > 700.0,
+                Expr::Bin('^', a, n) => size(&Expr::Bin('*', n.clone(), Box::new(Expr::Fn(Func::Ln, vec![Expr::Fn(Func::Abs, vec![(**a).clone()])])))) > 700.0,
+                _ => false,
+            };
+        None
+    });
+    large
 }
 
 /// The formula with something else in the place of a letter

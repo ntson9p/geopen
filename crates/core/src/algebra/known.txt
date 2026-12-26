@@ -1322,6 +1322,10 @@ Derivative(arcsin(x^2+1))       →  ?
 Simplify(ln(-a^2) x)            →  ?
 Integral(sqrt(-x) + sqrt(x-1))  →  ?
 Expand(tan(x)^(1/4+x))          →  |cos(x)|(sin(x)·cos³(x))^(1/4)·tan(x)^x/cos²(x), sin(x)·cos(x) > 0
+Expand(tan(x)/(x+2))            →  tan(x)/(x + 2)
+Expand((x tan(x)+1)/(x+2))      →  (x·tan(x) + 1)/(x + 2)
+Expand(sin(x)/(cos(x)^2*(x+1)))  →  sin(x)/(x·cos²(x) + cos²(x))
+Expand(tanh((x a)^3)*exp(log(3/4))/(x+2))  →  tanh(a³x³)/(e^(log(4) − log(3))·x + 2e^(log(4) − log(3)))
 Solve(pi - x = sin(x))          →  x = π
 Solve(pi - x > sin(x))          →  x < π
 Solve(pi - x >= sin(x) && 0 <= x <= 5)  →  0 ≤ x ≤ π
