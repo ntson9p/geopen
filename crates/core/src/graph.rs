@@ -367,6 +367,16 @@ fn refine(t: &Tape, g: I, size: f64, budget: &mut usize, list: &mut Vec<Special>
             if fine && s.calm() && s.sides.iter().all(|s| s.flat) {
                 continue;
             }
+            // What is proven around it needs no other look: only the rest is searched. On both sides of 0, nobody can tell at
+            // once that arccos(1/(1 + 4x²) + sin²(2x)) has no values.
+            let proven = |s: &Side| s.reach > 0.0 && (s.whole || s.lim == Lim::Undefined && s.sure);
+            if !fine && !gap && !s.calm() && s.sure() && proven(l) && proven(r) {
+                let (a, b) = ((p.hi - l.reach).next_up().max(g.lo), (p.lo + r.reach).next_down().min(g.hi));
+                if a <= p.lo && b >= p.hi && (a > g.lo || b < g.hi) {
+                    todo.extend([I::new(b, g.hi), I::new(a, b), I::new(g.lo, a)].into_iter().filter(|i| i.lo < i.hi));
+                    continue;
+                }
+            }
             // Where nothing happens at the fraction itself, the place is another one close to it.
             let tiny = g.width() <= 1e-6 * px;
             if fine || !gap && !s.calm() && (tiny || g.width() <= 16.0 * f64::EPSILON * g.mag()) {
@@ -578,6 +588,10 @@ fn marks(t: &Tape, v: &Frame, tears: &Tears) -> Vec<Mark> {
     let one = |s: &&Special| s.sides.iter().filter(|s| s.lim == Lim::Undefined).count() == 1;
     let ends: Vec<f64> = tears.list.iter().filter(one).map(Special::x).collect();
     let all: Vec<Vec<Mark>> = all.filter(|m| !m.is_empty()).collect();
+    // Beside the only point of arccos(1/(1 + 4x²) + sin²(2x)) around 0, nobody can tell at once that there are no values, but
+    // there is no graph either.
+    let empty = |c: &I| (0..64).all(|i| t.val(c.lo + c.width() * (f64::from(i) + 0.5) / 64.0).is_nan());
+    let crowds: Vec<&I> = tears.crowds.iter().filter(|c| c.width() * v.sx > 0.01 && !empty(c)).collect();
     // Where they are too dense, marks would only hide the graph. But small steps never hide its end, like 0 in
     // 1 / sqrt(floor(1 / x)).
     let alone = |i: usize| {
@@ -585,7 +599,7 @@ fn marks(t: &Tape, v: &Frame, tears: &Tears) -> Vec<Mark> {
         let end = ends.contains(&x);
         let close = |j: usize| all.get(j).is_some_and(|q| (q[0].x - x).abs() * v.sx < 12.0 && (!end || ends.contains(&q[0].x)));
         let dense = close(i + 1) && (i > 0 && close(i - 1) || close(i + 2)) || i > 1 && close(i - 1) && close(i - 2);
-        let crowd = tears.crowds.iter().any(|c| c.width() * v.sx > 0.01 && (c.mid() - x).abs() < c.width() * 0.5 + if end { 0.0 } else { 12.0 / v.sx });
+        let crowd = crowds.iter().any(|c| (c.mid() - x).abs() < c.width() * 0.5 + if end { 0.0 } else { 12.0 / v.sx });
         !dense && !crowd
     };
     (0..all.len()).filter(|&i| alone(i)).flat_map(|i| all[i].iter().copied()).collect()
@@ -961,6 +975,16 @@ mod tests {
             assert!(r.windows(2).all(|w| w[0].0 <= w[1].0 + 1e-9 * (x1 - x0)), "{f}");
         }
         p
+    }
+    /// The only point around 0, where the numbers cannot tell at once that there is nothing else, and a circle at the end
+    /// of a graph whose sign only a logarithm shows
+    #[test]
+    fn single_points_and_ends_are_marked() {
+        for (a, b) in [(-5.52, 5.45), (-4.7, 6.1), (-3.0, 3.0), (-1.0, 1.0), (-20.0, 20.0)] {
+            let marks = |f: &str| draw(f, a, b, -15.0, 15.0).marks.into_iter().filter(|m| m.x.abs() < 0.1).map(|m| (m.x, m.y, m.open, m.sure)).collect::<Vec<_>>();
+            assert_eq!(marks("acos((1/(1+(2x)^2)+sin(2x)^2-2)+2)"), [(0.0, 0.0, false, true)], "{a} {b}");
+            assert_eq!(marks("sign(cbrt(x)/ln(x)^3)"), [(0.0, -1.0, true, true)], "{a} {b}");
+        }
     }
     /// Quotients of two functions that are both 0 at the same irrational place have a gap there, and surely no pole. The
     /// place itself is always in the interval that was found, from wherever it is looked at.

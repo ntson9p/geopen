@@ -907,13 +907,18 @@ impl Walk {
             }
         }
     }
-    /// Functions with steps
-    fn step(&mut self, op: &Op, v: &Near, part: &[Op]) -> Res {
+    /// Functions with steps. `way` is the sign of `v`, if its series does not show that.
+    fn step(&mut self, op: &Op, v: &Near, way: i32, part: &[Op]) -> Res {
         if *op == Op::Sign {
-            let s = self.sign(v)?;
+            let s = if way != 0 { way } else { self.sign(v)? };
             return Ok(Near { q: Exact::num(Q::int(s.into())), ..Near::num(I::at(f64::from(s))) });
         }
         let f = |x: I| unary(op, &Jet::<2>::x(x, 1)).c[0];
+        let one = |r: I| if r.lo == r.hi { Ok(Near { q: Exact::num(Q::exact(r.lo)), ..Near::num(r) }) } else { Err(Fail::Closer) };
+        if way != 0 {
+            let (all, least) = (v.values(self.eps), f64::from_bits(1));
+            return one(f(if way > 0 { I::new(least, all.hi.max(least)) } else { I::new(all.lo.min(-least), -least) }));
+        }
         if v.far() {
             self.rough = true;
             return self.add(v, &Near::any(0, I::new(-1.0, 1.0)));
@@ -939,8 +944,7 @@ impl Walk {
             let r = v0.add(w.values(self.eps));
             if v0.lo < v0.hi { r } else if w.range(self.eps).sign() > 0 { I::new(v0.hi.next_up(), r.hi) } else { I::new(r.lo, v0.lo.next_down()) }
         };
-        let r = f(all);
-        if r.lo == r.hi { Ok(Near { q: Exact::num(Q::exact(r.lo)), ..Near::num(r) }) } else { Err(Fail::Closer) }
+        one(f(all))
     }
 
     fn unary(&mut self, op: &Op, v: &Near, part: &[Op]) -> Res {
@@ -978,7 +982,18 @@ impl Walk {
             _ => {}
         }
         // e^(−∞) is a number like others, but e^(+∞) is not.
-        let v = &if v.u.is_some() && self.limit(v) == Lim::At(ZERO) { self.flatten(v)? } else { v.clone() };
+        let small = v.u.is_some() && self.limit(v) == Lim::At(ZERO);
+        // It is never 0, and x ln x is below 0 right beside 0.
+        let way = if small && matches!(op, Op::Floor | Op::Ceil | Op::Round | Op::Sign) { self.sign(v)? } else { 0 };
+        let whole = v;
+        let v = &if small { self.flatten(v)? } else { v.clone() };
+        if small && matches!(op, Op::Sin | Op::Asin | Op::Atan | Op::Sinh | Op::Tanh) && v.values(self.eps).mag() <= 0.1 {
+            // sin v = v (1 + r) with |r| ≤ v²
+            let r = self.mul(v, v)?;
+            let r = Near { c: r.c.iter().map(|c| c.or(c.neg())).collect(), ..r };
+            let r = self.add(&Near { q: Exact::num(Q::ONE), ..Near::num(ONE) }, &r)?;
+            return self.mul(whole, &r);
+        }
         let far = v.far();
         let own = |x: I, n: usize| unary(op, &Jet::x(x, n));
         let one = Near { q: Exact::num(Q::ONE), ..Near::num(ONE) };
@@ -986,7 +1001,7 @@ impl Walk {
         match op {
             Op::Sin | Op::Cos if far => Ok(Near::any(0, I::new(-1.0, 1.0))),
             Op::Tan => {
-                let (s, c) = (self.unary(&Op::Sin, v, part)?, self.unary(&Op::Cos, v, part)?);
+                let (s, c) = (self.unary(&Op::Sin, whole, part)?, self.unary(&Op::Cos, whole, part)?);
                 let c = self.settle(c, || [part, &[Op::Cos]].concat());
                 let s = self.settle(s, || [part, &[Op::Sin]].concat());
                 self.div(&s, &c)
@@ -1041,7 +1056,7 @@ impl Walk {
                     _ => self.add(&Near::num(PI_I), &twice.neg()),
                 }
             }
-            Op::Floor | Op::Ceil | Op::Round | Op::Sign => self.step(op, v, part),
+            Op::Floor | Op::Ceil | Op::Round | Op::Sign => self.step(op, v, way, part),
             _ if far => Err(Fail::Unknown),
             _ => self.smooth(Some(op), &own, v),
         }
@@ -1833,5 +1848,14 @@ mod tests {
         let t = tape(&[&[X, Op::Pow(3), n(3.0), X, Op::Pow(2), Op::Mul, Op::Sub, n(3.0), X, Op::Mul, Op::Add, n(1.0), Op::Sub]]);
         let (l, r) = (left(&t, 1.0), right(&t, 1.0));
         assert!(l.sign == -1 && r.sign == 1 && l.reach > 0.05 && r.reach > 0.05 && r.lim == Lim::At(ZERO));
+        // x ln x goes to 0 from below, and so does everything that is like it.
+        let log: &[Op] = &[X, X, Op::Ln, Op::Mul];
+        for f in [&[][..], &[Op::Sin], &[Op::Asin], &[Op::Atan], &[Op::Sinh], &[Op::Tanh], &[Op::Tan], &[Op::Root(3)]] {
+            for (step, v) in [(Op::Sign, -1.0), (Op::Floor, -1.0), (Op::Ceil, 0.0), (Op::Round, 0.0)] {
+                is(right(&tape(&[log, f, &[step]]), 0.0), v);
+            }
+            is(right(&tape(&[log, f, &[Op::Neg, Op::Floor]]), 0.0), 0.0);
+            is(right(&tape(&[log, f, &[Op::Neg, Op::Ceil]]), 0.0), 1.0);
+        }
     }
 }
