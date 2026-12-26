@@ -10,7 +10,7 @@ export const FLAT: Group[] = [
   { id: "polygon", tools: ["polygon", "regularPolygon", "polyline"] },
   { id: "circle", tools: ["circle", "circleRadius", "circle3", "compass", "incircle", "excircle", "semicircle", "arc", "arc3", "sector", "sector3"] },
   { id: "conic", tools: ["ellipse", "hyperbola", "parabola", "conic5"] },
-  { id: "function", tools: ["function", "derivative", "root", "extremum", "inflection", "asymptote", "integral", "areaBetween", "lowerSum", "upperSum", "table"] },
+  { id: "function", tools: ["function", "derivative", "root", "extremum", "inflection", "asymptote", "study", "integral", "areaBetween", "lowerSum", "upperSum", "table"] },
   { id: "measure", tools: ["angle", "angleSize", "distance", "area", "slope", "relation"] },
   { id: "transform", tools: ["reflectLine", "reflectPoint", "rotate", "translate", "dilate", "reflectCircle"] },
   { id: "more", tools: ["slider", "checkbox", "text", "label", "hide", "copyStyle", "delete"] },

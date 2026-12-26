@@ -24,13 +24,13 @@ button { background: none; border: 0; padding: 0; cursor: pointer; touch-action:
 button:disabled { opacity: .35; cursor: default; }
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-svg { width: 24px; height: 24px; display: block; overflow: visible; }
-svg path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-svg path.d { stroke-dasharray: 2 2.6; stroke-width: 1.3; }
-svg path.a { stroke: var(--accent); stroke-width: 1.8; }
-svg path.f { fill: var(--accent); fill-opacity: .16; stroke: none; }
-svg circle { fill: var(--accent); }
-svg text { fill: currentColor; font-weight: 600; font-family: inherit; }
+:where(svg:not(.pic)) { width: 24px; height: 24px; display: block; overflow: visible; }
+:where(svg:not(.pic)) path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+:where(svg:not(.pic)) path.d { stroke-dasharray: 2 2.6; stroke-width: 1.3; }
+:where(svg:not(.pic)) path.a { stroke: var(--accent); stroke-width: 1.8; }
+:where(svg:not(.pic)) path.f { fill: var(--accent); fill-opacity: .16; stroke: none; }
+:where(svg:not(.pic)) circle { fill: var(--accent); }
+:where(svg:not(.pic)) text { fill: currentColor; font-weight: 600; font-family: inherit; }
 
 .top { display: flex; align-items: center; gap: 2px; padding: 4px 6px; background: var(--bar); border-bottom: 1px solid var(--line); flex: none; }
 .tools { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; flex: 1; min-width: 0; }
@@ -128,6 +128,16 @@ th, td { padding: 4px 10px; text-align: right; white-space: nowrap; border-botto
 thead th { position: sticky; top: 0; background: var(--bar); font-weight: 600; border-bottom: 1px solid var(--line) !important; } tbody th { font-weight: 400; background: var(--bar); }
 th i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--c); margin-right: 5px; } :host(.dark) th i { filter: brightness(1.7) saturate(.8); }
 td.gap { color: var(--soft); }
+/* Tables of variation */
+.pic { display: block; flex: none; } .pic text { font-weight: 400; }
+.draw { grid-column: 1 / -1; display: block; width: 100%; padding: 2px 12px 10px; border-radius: 0; overflow-x: auto; overscroll-behavior-x: contain; text-align: left; }
+.draw:empty { display: none; }
+.study { right: 8px; top: 8px; width: max-content; max-width: calc(100% - 16px); padding: 12px; }
+.study .head { font-weight: 700; font-size: 15px; display: flex; align-items: center; gap: 4px; overflow-wrap: anywhere; } .study .head span { flex: 1; margin-right: 8px; min-width: 0; }
+.study .head .btn { padding: 2px 10px; min-height: 28px; font-weight: 400; font-size: 14px; }
+.study .wide { overflow-x: auto; margin: 10px 0; padding: 2px; overscroll-behavior-x: contain; }
+.study dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px; margin: 0; width: min-content; min-width: 100%; } .study dt { color: var(--soft); max-width: 130px; } .study dd { margin: 0; overflow-wrap: anywhere; }
+.study p { margin: 4px 0 0; color: var(--soft); grid-column: 1 / -1; }
 .ask { inset: 0; margin: auto; height: fit-content; width: min(320px, calc(100% - 24px)); padding: 16px; display: grid; gap: 10px; }
 .ask label { font-weight: 600; } .ask small { color: var(--soft); }
 .acts { display: flex; justify-content: flex-end; gap: 8px; }

@@ -1218,7 +1218,7 @@ impl Engine {
     fn build(&mut self, form: usize, number: Option<&str>) {
         if let Some(e) = self.try_build(form, number).err() {
             // Attaching a point to something that depends on it is the user's mistake.
-            debug_assert!(self.tool.id == "attach" || ["range", "flat", "many", "graph", "circular"].contains(&e.key), "{} {e:?}", self.tool.id);
+            debug_assert!(self.tool.id == "attach" || ["range", "flat", "many", "graph", "circular", "nostudy", "novalues"].contains(&e.key), "{} {e:?}", self.tool.id);
             self.cancel();
             self.notice = Some(e);
         }
@@ -1908,6 +1908,24 @@ impl Engine {
             let n = self.doc.get(id).filter(|_| !self.doc.value(id).is_defined())?;
             self.doc.limit_text(n.op, &n.args).filter(|t| t.ends_with('∞'))
         })
+    }
+    fn studied(&self, id: Id) -> Option<&crate::table::Studied> {
+        match self.doc.value(id) {
+            Value::Study(s) if self.doc.get(id).is_some() => Some(s),
+            _ => None,
+        }
+    }
+    /// The table of variation and everything else that `Study(f)` has found, as JSON
+    pub fn study(&self, id: Id) -> Option<String> {
+        self.studied(id).map(|s| s.json(self.set.digits as usize))
+    }
+    /// The table as a picture in the color `ink`, on `paper` if there is one
+    pub fn study_svg(&self, id: Id, ink: &str, paper: Option<&str>) -> Option<String> {
+        self.studied(id).map(|s| s.svg(self.set.digits as usize, ink, paper))
+    }
+    /// The table for LaTeX documents that use the package `tkz-tab`
+    pub fn study_tikz(&self, id: Id) -> Option<String> {
+        self.studied(id).map(|s| s.tikz(self.set.digits as usize))
     }
     /// This text is another one if the exact value can have changed.
     pub fn exact_key(&self, id: Id) -> String {

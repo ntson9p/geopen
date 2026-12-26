@@ -1,5 +1,5 @@
 import { FONT, paint } from "./canvas";
-import { copy, h, rich, saveFile } from "./dom";
+import { copy, h, picture, pixels, rich, saveFile } from "./dom";
 import { LANGS, pickLang, translator, type T } from "./i18n";
 import { icon } from "./icons";
 import { CSS } from "./style";
@@ -34,6 +34,29 @@ type State = {
   steps: number; step?: number; traces: boolean; notice?: string; ratio: number;
 };
 type Table = { x: string[]; columns: { id: number; name: string; values: (string | null)[] }[] };
+/** What a function study has found. Numbers are texts, like everything that can be exact: `√2`, `≈ 1.53`. */
+export type Study = {
+  /** `f(x)`, `f′(x)`, `x`, and the formula of the derivative */
+  label: string; slope: string; var: string; derivative: string;
+  /** Is it only about the range that was asked for? */
+  ranged: boolean;
+  /** Where the function has values, if that is not everywhere */
+  domain?: string;
+  /** The columns of the table. `slope` is what stands in the row of the derivative: 0, any other number, none although there is
+   *  a value, a gap, or far out. `left` and `right` are the heights beside the column. */
+  columns: { x: string; slope: "0" | "any" | "none" | "gap" | "far"; y?: string; left?: string; right?: string }[];
+  /** What happens between two columns */
+  spans: ("up" | "down" | "flat" | "none")[];
+  rising: [string, string][]; falling: [string, string][]; constant: [string, string][];
+  /** x and y of the local extrema */
+  max: [string, string][]; min: [string, string][];
+  /** y and all x where it is, or `?` if it is not known. Missing if there is none. */
+  largest?: string[] | "?"; smallest?: string[] | "?";
+  /** Where x goes, and where the function goes */
+  limits: [string, string][];
+  lines: { kind: "vertical" | "horizontal" | "oblique" | "unknown"; text?: string; side?: "left" | "right" | "both" }[];
+  axis?: string; center?: string; period?: string; zeros?: string; start?: string;
+};
 export type Layout = "2d" | "3d" | "split";
 
 /** Bits of `Figure.changes()`. */
@@ -107,7 +130,7 @@ export class GeoPen extends Base {
   #size?: ResizeObserver;
   #scroll?: IntersectionObserver;
   #darkQuery?: MediaQueryList;
-  #rows = new Map<number, { el: HTMLElement; key: string; val?: HTMLElement; exact?: HTMLElement; now?: string; asked?: string; input?: HTMLInputElement; play?: HTMLElement }>();
+  #rows = new Map<number, { el: HTMLElement; key: string; val?: HTMLElement; exact?: HTMLElement; now?: string; asked?: string; input?: HTMLInputElement; play?: HTMLElement; draw?: HTMLElement; drawn?: string }>();
   #chosen: Record<string, string> = {};
   #playing = new Map<number, { dir: number; last: number }>();
   #styleOpen = false;
@@ -131,7 +154,7 @@ export class GeoPen extends Base {
   #ui!: {
     root: HTMLElement; top: HTMLElement; tools: HTMLElement; undo: HTMLButtonElement; redo: HTMLButtonElement; main: HTMLElement;
     panel: HTMLElement; rows: HTMLElement; cmd: HTMLInputElement; err: HTMLElement; sugg: HTMLElement; views: HTMLElement;
-    tips: HTMLElement; hint: HTMLElement; card: HTMLElement; ask: HTMLElement; sliders: HTMLElement; steps: HTMLElement; low: HTMLElement; facts: HTMLElement; sheet: HTMLElement; layout: HTMLElement; list: HTMLElement; style: HTMLElement;
+    tips: HTMLElement; hint: HTMLElement; card: HTMLElement; ask: HTMLElement; sliders: HTMLElement; steps: HTMLElement; low: HTMLElement; facts: HTMLElement; sheet: HTMLElement; study: HTMLElement; layout: HTMLElement; list: HTMLElement; style: HTMLElement;
   };
 
   constructor() {
@@ -500,6 +523,19 @@ export class GeoPen extends Base {
     const id = this.#fig.find(name);
     return id === undefined ? undefined : this.#guard(() => this.#fig.exact(id));
   }
+  /** Everything that `Study(f)` has found, or undefined if there is no table at the moment. */
+  study(name: string): Study | undefined {
+    const text = this.#fig.study(this.#fig.find(name) ?? 0);
+    return text === undefined ? undefined : (JSON.parse(text) as Study);
+  }
+  /** The table of variation as a picture. Without `paper`, it is transparent. */
+  studySvg(name: string, ink = "#000", paper?: string): string | undefined {
+    return this.#fig.studySvg(this.#fig.find(name) ?? 0, ink, paper);
+  }
+  /** The table of variation for LaTeX documents that use the package `tkz-tab`. */
+  studyTikz(name: string): string | undefined {
+    return this.#fig.studyTikz(this.#fig.find(name) ?? 0);
+  }
   /** Moves a free point or changes a free number. */
   set(name: string, value: number | boolean | readonly number[]): boolean {
     const id = this.#fig.find(name);
@@ -800,8 +836,9 @@ export class GeoPen extends Base {
     const card = h("div", { class: "pop card", role: "dialog" });
     const ask = h("div", { class: "pop ask", role: "dialog" });
     const sheet = h("div", { class: "pop sheet", role: "dialog" });
-    card.hidden = ask.hidden = sheet.hidden = true;
-    const main = h("div", { class: "main" }, panel, views, card, sheet, ask);
+    const study = h("div", { class: "pop study", role: "dialog", tabindex: "-1" });
+    card.hidden = ask.hidden = sheet.hidden = study.hidden = true;
+    const main = h("div", { class: "main" }, panel, views, card, sheet, study, ask);
     const all = h("div", { class: "root", keydown: (e: KeyboardEvent) => this.#key(e), pointerdown: (e: Event) => this.#outside(e) }, top, main, h("div", { class: "sr said", role: "status" }));
     // Safari gives buttons and sliders no focus when they are clicked, and the keys would be lost.
     all.addEventListener("click", (e) => {
@@ -826,7 +863,7 @@ export class GeoPen extends Base {
       });
     }
     root.append(all);
-    this.#ui = { root: all, top, tools, undo, redo, main, panel, rows, cmd, err, sugg, views, tips, hint, card, ask, sliders, steps, low, facts, sheet, layout, list, style };
+    this.#ui = { root: all, top, tools, undo, redo, main, panel, rows, cmd, err, sugg, views, tips, hint, card, ask, sliders, steps, low, facts, sheet, study, layout, list, style };
 
     for (const i of [0, 1] as const) {
       const canvas = h("canvas", { tabindex: "0", role: "application" });
@@ -882,6 +919,7 @@ export class GeoPen extends Base {
     this.#rows.clear();
     this.#ui.rows.replaceChildren();
     this.#ui.sheet.replaceChildren();
+    this.#studyNow = "";
     this.#ui.tools.replaceChildren();
     if (this.#alive) {
       this.#showRows();
@@ -1444,6 +1482,7 @@ export class GeoPen extends Base {
       this.#rows.clear();
       box.replaceChildren(h("div", { class: "empty", role: "listitem" }, this.#t("empty")));
       this.#showTable();
+      this.#showStudy();
       return;
     }
     if (!this.#rows.size) box.replaceChildren();
@@ -1455,6 +1494,7 @@ export class GeoPen extends Base {
       }
     }
     let last: Element | null = null;
+    let made: number | undefined;
     for (const o of this.#objects) {
       const key = [o.name, o.free && o.kind !== "text" ? "" : o.def, o.color, o.visible, o.range, o.kind, o.free, o.when, isInput(o) && o.caption, o.plain, o.var, this.readOnly].join();
       let r = this.#rows.get(o.id);
@@ -1464,6 +1504,7 @@ export class GeoPen extends Base {
       } else if (!r || r.key !== key) {
         const el = this.#row(o);
         if (r) r.el.replaceWith(el.el);
+        else if (o.kind === "study" && this.#state?.tool === "study") made = o.id;
         this.#rows.set(o.id, (r = { ...el, key }));
       }
       const next: Element | null = last ? last.nextElementSibling : box.firstElementChild;
@@ -1471,6 +1512,7 @@ export class GeoPen extends Base {
       last = r.el;
     }
     this.#showValues();
+    if (made !== undefined) this.#openStudy(made);
   }
   #showValues(): void {
     if (!this.#alive) return;
@@ -1483,6 +1525,19 @@ export class GeoPen extends Base {
       if (!r) return;
       const text = o.value === "≈ ?" ? `? (${this.#t("unsure")})` : o.kind === "formula" ? this.#words(o.value) : o.value;
       if (r.val && r.val.textContent !== text) (r.val.textContent = text), (r.val.title = /^≈ [^?]/.test(text) ? this.#t("about") : "");
+      if (r.draw) {
+        const pic = this.#fig.studySvg(o.id, "currentColor") ?? "";
+        if (pic !== r.drawn) {
+          r.draw.replaceChildren(...(pic ? [picture(pic)] : []));
+          const svg = r.draw.querySelector("svg");
+          const wide = Number(svg?.getAttribute("width"));
+          // As wide as the list, if it can still be read then. A longer one can be moved.
+          const k = Math.min(0.8, Math.max(0.64, ((r.draw.clientWidth || 280) - 24) / wide));
+          for (const side of ["width", "height"]) svg?.setAttribute(side, (Number(svg.getAttribute(side)) * k).toFixed(1));
+        }
+        r.drawn = pic;
+        r.val?.classList.toggle("sr", !!pic);
+      }
       r.el.classList.toggle("undef", text.startsWith("?"));
       r.el.classList.toggle("off", !o.visible || this.#unmet.has(o.id));
       if (r.exact) {
@@ -1505,6 +1560,7 @@ export class GeoPen extends Base {
     if (search) this.#later(150);
     this.#showSliders();
     this.#showTable();
+    this.#showStudy();
   }
   #later(ms: number): void {
     clearTimeout(this.#exactTimer);
@@ -1535,7 +1591,7 @@ export class GeoPen extends Base {
     for (const [sign, key] of [[" ∨ ", "or"], [" ∧ ", "and"], ["∅", "nothing"], ["ℝ", "everything"]] as const) s = s.replaceAll(sign, sign[0] === " " ? ` ${this.#t(key)} ` : this.#t(key));
     return s;
   }
-  #row(o: ObjectInfo): { el: HTMLElement; val: HTMLElement; exact?: HTMLElement; input?: HTMLInputElement; play?: HTMLElement } {
+  #row(o: ObjectInfo): { el: HTMLElement; val: HTMLElement; exact?: HTMLElement; input?: HTMLInputElement; play?: HTMLElement; draw?: HTMLElement } {
     const val = h("span", { class: "val" }, o.value);
     const derived = o.kind === "function" && !!o.formula?.includes("′");
     const exact = !o.free && (o.kind === "number" || o.kind === "point") || derived ? h("span", { class: "exact" }) : undefined;
@@ -1555,8 +1611,7 @@ export class GeoPen extends Base {
         else this.#act(() => this.#fig.select(new Uint32Array([o.id])));
       }
     });
-    // There is nothing to be seen of a formula in the drawing.
-    const eye = o.kind === "formula" ? h("span") : h("button", { type: "button", class: "eye", disabled: this.readOnly, "aria-pressed": String(o.visible), "aria-label": `${this.#t("showObject")} ${o.name}`, "--c": o.color, title: o.when && `${this.#t("when")} ${o.when}`,
+    const eye = unseen(o) ? h("span") : h("button", { type: "button", class: "eye", disabled: this.readOnly, "aria-pressed": String(o.visible), "aria-label": `${this.#t("showObject")} ${o.name}`, "--c": o.color, title: o.when && `${this.#t("when")} ${o.when}`,
       click: () => this.#act(() => this.#fig.style(new Uint32Array([o.id]), `{"visible":${!this.#nameOf(o.id)?.visible}}`, true)) }, h("i"));
     const more = h("button", { type: "button", class: "b", style: "width:34px;height:34px", "aria-label": `${this.#t("menu")} ${o.name}`, click: (e: Event) => this.#objectMenu(o.id, e.currentTarget as Element) }, icon("more"));
     const el = h("div", { class: "row", role: "listitem", contextmenu: (e: MouseEvent) => {
@@ -1567,6 +1622,11 @@ export class GeoPen extends Base {
       const box = this.#check(o);
       el.append(h("div", { class: "slide" }, box));
       return { el, val, input: box.querySelector("input")! };
+    }
+    if (o.kind === "study") {
+      const draw = h("button", { type: "button", class: "draw", "aria-label": `${this.#t("s.table")} ${o.name}`, "aria-haspopup": "dialog", click: () => this.#openStudy(o.id) });
+      el.append(draw);
+      return { el, val, draw };
     }
     if (!o.free || !o.range) return { el, val, exact };
     const input = this.#range(o);
@@ -1696,16 +1756,18 @@ export class GeoPen extends Base {
     this.#menu(at, [
       { label: h("b", {}, `${t("k." + o.kind)} `, ...rich(o.name)) },
       ...(o.graph ? [{ label: t("table").split("|")[0] + "…", run: () => this.#openTable(ids.filter((i) => this.#nameOf(i)?.graph)) }] : []),
+      ...(o.kind === "study" ? [{ label: t("s.table") + "…", run: () => this.#openStudy(id) }] : []),
       ...(this.readOnly ? [] : [
+        ...(o.kind === "function" ? [{ label: t("k.study") + "…", run: () => this.#studyOf(o) }] : []),
         ...(o.kind === "function" || o.kind === "formula" ? [{ label: t("algebra") + "…", run: () => this.#algebraMenu(o, at) }] : []),
-        ...(isInput(o) || o.kind === "text" || o.kind === "formula" ? [] : [{ label: t("showLabel"), on: lab, run: style({ label: lab ? "none" : "name" }) }]),
-        ...(o.kind === "formula" ? [] : [{ label: t("showObject"), on: o.visible, run: style({ visible: !o.visible }) }]),
+        ...(isInput(o) || o.kind === "text" || unseen(o) ? [] : [{ label: t("showLabel"), on: lab, run: style({ label: lab ? "none" : "name" }) }]),
+        ...(unseen(o) ? [] : [{ label: t("showObject"), on: o.visible, run: style({ visible: !o.visible }) }]),
         ...((o.movable || o.fixed) && !isInput(o) ? [{ label: t("fixed"), on: o.fixed, run: style({ fixed: !o.fixed }) }] : []),
         ...(canTrace(o) ? [{ label: t("trace"), on: o.trace, run: style({ trace: !o.trace }) }] : []),
         null,
         { label: t("rename") + "…", run: () => this.#form(t("rename"), [{ key: "v", value: o.name }], ({ v }) => this.#try(() => this.#fig.rename(id, v!))) },
         { label: t("redefine") + "…", run: () => this.#form(t("redefine"), [{ key: "v", value: o.def }], ({ v }) => this.#try(() => this.#fig.redefine(id, point(v!)))) },
-        ...(o.kind === "formula" ? [] : [{ label: t("properties"), run: () => {
+        ...(unseen(o) ? [] : [{ label: t("properties"), run: () => {
           this.#styleOpen = true;
           this.#showCard();
         } }]),
@@ -1742,13 +1804,13 @@ export class GeoPen extends Base {
     const t = this.#t;
     this.#ui.style.setAttribute("aria-pressed", String(this.#styleOpen));
     if (this.#styleOpen && this.#table) this.#closeTable();
+    if (this.#styleOpen) this.#closeStudy();
     if (!this.#styleOpen || this.readOnly) {
       card.hidden = true;
       card.replaceChildren();
       return;
     }
-    // A formula with letters has no place in the drawing.
-    const list = this.#state!.selected.flatMap((i) => this.#nameOf(i) ?? []).filter((o) => o.kind !== "formula");
+    const list = this.#state!.selected.flatMap((i) => this.#nameOf(i) ?? []).filter((o) => !unseen(o));
     const chosen = list.map((o) => o.id);
     const key = JSON.stringify([this.#lang, list.map((o) => [o.id, o.name, o.color, o.fill, o.width, o.size, o.dash, o.label, o.caption, o.fixed, o.ticks, o.trace, o.range, o.when])]);
     card.hidden = false;
@@ -1862,6 +1924,7 @@ export class GeoPen extends Base {
   #openTable(ids: number[]): void {
     this.#table = { from: "-5", to: "5", step: "1", ...this.#table, ids };
     this.#styleOpen = false;
+    this.#closeStudy();
     this.#showCard();
     this.#showTable();
     this.#ui.sheet.querySelector<HTMLElement>("input")?.focus({ preventScroll: true });
@@ -1930,6 +1993,122 @@ export class GeoPen extends Base {
   #copyTable(): void {
     const rows = [...this.#ui.sheet.querySelectorAll("tr")].map((r) => [...r.children].map((c) => (c.classList.contains("gap") ? "" : c.textContent!.replace(/−/g, "-"))).join("\t"));
     if (rows.length) void copy(rows.join("\n"), this.#ui.root).then((ok) => ok && this.#say(this.#t("copied")));
+  }
+
+  // ------------------------------------------------------------------ function study
+
+  /** The study that is shown large, with everything that was found */
+  #study?: number;
+  #studyNow = "";
+  /** Shows the study of a function, which is made if there is none yet. */
+  #studyOf(o: ObjectInfo): void {
+    const def = `Study(${o.name})`;
+    let id = this.#objects.find((k) => k.kind === "study" && k.def === def)?.id;
+    if (id === undefined) this.#tell(() => ([id] = this.#fig.command(def)));
+    if (id !== undefined) this.#openStudy(id);
+  }
+  #openStudy(id: number): void {
+    if (this.#table) this.#closeTable();
+    this.#styleOpen = false;
+    this.#showCard();
+    this.#study = id;
+    this.#showStudy();
+    this.#ui.study.focus({ preventScroll: true });
+  }
+  #closeStudy(): void {
+    if (this.#study === undefined) return;
+    const inside = this.#ui.study.contains(this.shadowRoot!.activeElement);
+    const row = this.#rows.get(this.#study)?.draw;
+    this.#study = undefined;
+    this.#showStudy();
+    if (inside) row?.offsetParent ? row.focus({ preventScroll: true }) : this.#focus();
+  }
+  #showStudy(): void {
+    const box = this.#ui.study;
+    const t = this.#t;
+    const o = this.#study === undefined ? undefined : this.#nameOf(this.#study);
+    box.hidden = !o;
+    if (!o) {
+      const inside = box.contains(this.shadowRoot!.activeElement);
+      this.#study = undefined;
+      this.#studyNow = "";
+      box.replaceChildren();
+      if (inside) this.#focus();
+      return;
+    }
+    const text = this.#fig.study(o.id) ?? "";
+    const pic = text && this.#fig.studySvg(o.id, "currentColor")!;
+    const s = text ? (JSON.parse(text) as Study) : undefined;
+    const f = s && this.#objects.find((k) => k.kind === "function" && `${k.name}(${k.var})` === s.label);
+    const now = [o.name, text, pic, f?.formula].join();
+    if (now === this.#studyNow) return;
+    this.#studyNow = now;
+    const title = `${t("k.study")} ${s ? s.label : o.def}`;
+    box.setAttribute("aria-label", title);
+    box.onkeydown = (e) => {
+      if (e.key === "Escape") e.preventDefault(), e.stopPropagation(), this.#closeStudy();
+    };
+    const save = (kind: string, about: string, run: () => unknown) => h("button", { type: "button", class: "btn", title: about, "aria-label": about, click: run }, kind);
+    const name = `geopen-${o.name}`;
+    const paper = () => this.studySvg(o.name, "#000", "#fff")!;
+    const focus = box.contains(this.shadowRoot!.activeElement) && this.shadowRoot!.activeElement !== box;
+    const scroll = box.querySelector(".wide")?.scrollLeft ?? 0;
+    const wide = s && h("div", { class: "wide", tabindex: "0", role: "region", "aria-label": t("s.table") }, picture(pic), this.#spoken(s));
+    wide?.querySelector("svg")!.setAttribute("aria-hidden", "true");
+    box.replaceChildren(
+      h("div", { class: "head" }, h("span", {}, ...rich(f ? `${s.label} = ${f.formula}` : title)),
+        ...(s ? [
+          save("PNG", t("png"), () => pixels(picture(paper()), 3).toBlob((b) => b && saveFile(name + ".png", b))),
+          save("SVG", t("svg"), () => saveFile(name + ".svg", new Blob([paper()], { type: "image/svg+xml" }))),
+          save("LaTeX", t("s.tex"), () => void copy(this.studyTikz(o.name)!, box).then((ok) => ok && this.#say(t("copied")))),
+        ] : []),
+        h("button", { type: "button", class: "b", style: "width:28px;height:28px", "aria-label": t("close"), click: () => this.#closeStudy() }, icon("close"))),
+      ...(s ? [wide!, this.#found(s)] : [h("p", {}, t("s.undefined"))]));
+    if (wide) wide.scrollLeft = scroll;
+    if (focus) box.focus({ preventScroll: true });
+  }
+  /** The table for somebody who cannot see it */
+  #spoken(s: Study): HTMLElement {
+    const t = this.#t;
+    const beside = (c: Study["columns"][0]) =>
+      [c.left !== undefined && (c.slope === "far" ? c.left : t("s.before", { d: c.left })), c.y, c.right !== undefined && (c.slope === "far" ? c.right : t("s.after", { d: c.right }))].filter(Boolean).join(", ") || t("s.gap");
+    const mark = { "0": "0", any: "", far: "", none: t("s.noslope"), gap: t("s.gap") };
+    const sign = { up: "+", down: "−", flat: "0", none: t("s.gap") };
+    const way = { up: t("s.up"), down: t("s.down"), flat: t("s.flat"), none: t("s.gap") };
+    const row = (head: string, on: (c: Study["columns"][0]) => string, between: (k: Study["spans"][0]) => string) =>
+      h("tr", {}, h("th", { scope: "row" }, head), ...s.columns.flatMap((c, i) => [h("td", {}, on(c)), ...(i < s.spans.length ? [h("td", {}, between(s.spans[i]!))] : [])]));
+    return h("div", { class: "sr" }, h("table", {}, row(s.var, (c) => c.x, () => "…"), row(s.slope, (c) => mark[c.slope], (k) => sign[k]), row(s.label, beside, (k) => way[k])));
+  }
+  /** Everything else that was found, in words */
+  #found(s: Study): HTMLElement {
+    const t = this.#t;
+    const is = (x: string, v: string) => (v.startsWith("≈") ? `${x} ${v}` : `${x} = ${v}`);
+    const at = (y: string, xs: string[]) => t("s.at", { y: is("y", y), x: is(s.var, xs[0]!) + xs.slice(1).map((x, i) => (i === xs.length - 2 ? ` ${t("and")} ` : ", ") + is(s.var, x)).join("") });
+    const parts = (v: [string, string][]) => v.map(([a, b]) => t("s.part", { a, b })).join(", ");
+    const most = (v?: string[] | "?") => (v === "?" ? t("unsure") : v ? at(v[0]!, v.slice(1)) : t("s.none"));
+    const side = (k?: string) => (k ? ` (${s.var} → ${k === "both" ? "±" : k === "left" ? "−" : "+"}∞)` : "");
+    const line = (l: Study["lines"][0]) => (l.kind === "unknown" ? t("unsure") : `${t("s." + l.kind)}: ${l.text}`) + side(l.side);
+    const zero = (v: string) => v.endsWith("= 0");
+    const symmetry = s.axis ? t("s.axis", { d: s.axis }) + (zero(s.axis) ? `, ${t("s.even")}` : "") : s.center ? t("s.center", { d: s.center }) + (s.center === "(0, 0)" ? `, ${t("s.odd")}` : "") : "";
+    const fact = (key: string, ...v: (string | undefined)[]) => {
+      const list = v.filter((x) => x);
+      return list.length ? [h("dt", {}, t("s." + key)), h("dd", {}, ...list.flatMap((x, i) => (i ? [h("br"), x!] : [x!])))] : [];
+    };
+    const ends = [s.columns[0]!.x, s.columns[s.columns.length - 1]!.x] as const;
+    return h("dl", {},
+      ...(s.ranged ? [h("p", {}, t("s.only", { a: ends[0], b: ends[1] }))] : []),
+      ...fact("domain", s.domain === undefined ? t("everything") : this.#words(s.domain)),
+      ...fact("symmetry", symmetry),
+      ...fact("zeros", s.zeros === undefined ? t("unsure") : s.zeros === "∅" ? t("s.none") : this.#words(s.zeros)),
+      ...fact("start", s.start && is("y", s.start)),
+      ...fact("slope", `${s.slope} = ${s.derivative}`),
+      ...fact("period", s.period),
+      ...(s.period ? [h("p", {}, t("s.once"))] : []),
+      ...fact("rising", parts(s.rising)), ...fact("falling", parts(s.falling)), ...fact("constant", parts(s.constant)),
+      ...fact("max", ...s.max.map(([x, y]) => at(y, [x]))), ...fact("min", ...s.min.map(([x, y]) => at(y, [x]))),
+      ...fact("largest", most(s.largest)), ...fact("smallest", most(s.smallest)),
+      ...fact("limits", ...s.limits.map(([x, y]) => `${s.var} → ${x}: ${is("y", y).replace("=", "→")}`)),
+      ...fact("lines", ...(s.lines.length ? s.lines.map(line) : [t("s.none")])));
   }
 
   // ------------------------------------------------------------------ command line
@@ -2265,6 +2444,8 @@ const slide = (i: HTMLInputElement, o: ObjectInfo): void => {
 };
 /** Sliders and check boxes are not drawn, so most of the style means nothing for them. */
 const isInput = (o: ObjectInfo): boolean => o.num !== undefined || o.on !== undefined;
+/** There is nothing to be seen of these in the drawing. */
+const unseen = (o: ObjectInfo): boolean => o.kind === "formula" || o.kind === "study";
 const canTrace = (o: ObjectInfo): boolean => !isInput(o) && !["number", "text", "plane", "solid"].includes(o.kind);
 
 /** Lines and `;` separate commands, except inside brackets and quotes. `//` starts a comment. */

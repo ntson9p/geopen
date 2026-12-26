@@ -204,6 +204,7 @@ pub static TOOLS: &[Tool] = tools! {
     "extremum" Form !yes { (Fx) => "Extremum($1)"; }
     "inflection" Form !yes { (Fx) => "InflectionPoint($1)"; }
     "asymptote" Form !yes { (Fx) => "Asymptote($1)"; }
+    "study" Form !yes { (Fx) => "Study($1)"; }
     // The points are the limits. New ones move on the x-axis.
     "integral" Form { (Fx, P, P) => "Integral($1, x($2), x($3))"; }
     "areaBetween" Form !yes { (Fx, Fx) => "Area($1, $2)"; }

@@ -236,6 +236,18 @@ impl Figure {
     pub fn exact_key(&self, id: u32) -> String {
         self.e.exact_key(id)
     }
+    /// See [`Engine::study`]
+    pub fn study(&self, id: u32) -> Option<String> {
+        self.e.study(id)
+    }
+    #[wasm_bindgen(js_name = studySvg)]
+    pub fn study_svg(&self, id: u32, ink: &str, paper: Option<String>) -> Option<String> {
+        self.e.study_svg(id, ink, paper.as_deref())
+    }
+    #[wasm_bindgen(js_name = studyTikz)]
+    pub fn study_tikz(&self, id: u32) -> Option<String> {
+        self.e.study_tikz(id)
+    }
     pub fn unmet(&self) -> Vec<u32> {
         self.e.unmet()
     }

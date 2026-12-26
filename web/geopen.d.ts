@@ -2,11 +2,37 @@
 
 export type Layout = "2d" | "3d" | "split";
 
+/** What a function study has found. Numbers are texts, like everything that can be exact: `√2`, `≈ 1.53`. */
+export interface Study {
+  /** `f(x)`, `f′(x)`, `x`, and the formula of the derivative */
+  label: string; slope: string; var: string; derivative: string;
+  /** Is it only about the range that was asked for? */
+  ranged: boolean;
+  /** Where the function has values, if that is not everywhere */
+  domain?: string;
+  /** The columns of the table. `slope` is what stands in the row of the derivative: 0, any other number, none although there is
+   *  a value, a gap, or far out. `left` and `right` are the heights beside the column. */
+  columns: { x: string; slope: "0" | "any" | "none" | "gap" | "far"; y?: string; left?: string; right?: string }[];
+  /** What happens between two columns */
+  spans: ("up" | "down" | "flat" | "none")[];
+  rising: [string, string][];
+  falling: [string, string][];
+  constant: [string, string][];
+  /** x and y of the local extrema */
+  max: [string, string][]; min: [string, string][];
+  /** y and all x where it is, or `?` if it is not known. Missing if there is none. */
+  largest?: string[] | "?"; smallest?: string[] | "?";
+  /** Where x goes, and where the function goes */
+  limits: [string, string][];
+  lines: { kind: "vertical" | "horizontal" | "oblique" | "unknown"; text?: string; side?: "left" | "right" | "both" }[];
+  axis?: string; center?: string; period?: string; zeros?: string; start?: string;
+}
+
 export interface ObjectInfo {
   id: number;
   name: string;
   /** number, angle, boolean, text, point, vector, line, ray, segment, plane, circle, arc, conic, polygon, sphere, solid, curve, function,
-   *  formula (with letters that have no value, or the solutions of an equation) */
+   *  formula (with letters that have no value, or the solutions of an equation), study (a table of variation) */
   kind: string;
   /** Definition in the command language, for example `Circle(A, 3)`. */
   def: string;
@@ -106,6 +132,12 @@ export class GeoPen extends HTMLElement {
   /** The exact value of a number or a point, for example `√2` or `(π/6, 1/2)`. Undefined if there is no short formula for it,
    *  or if the decimal number is exact. */
   exact(name: string): string | undefined;
+  /** Everything that `Study(f)` has found, by the name of the study. Undefined if there is no table at the moment. */
+  study(name: string): Study | undefined;
+  /** The table of variation as an SVG picture. `ink` is the colour of the lines. Without `paper`, the picture is transparent. */
+  studySvg(name: string, ink?: string, paper?: string): string | undefined;
+  /** The table of variation for LaTeX documents that use the package `tkz-tab`. */
+  studyTikz(name: string): string | undefined;
   /** Moves a free point, or changes a free number or a check box. */
   set(name: string, value: number | boolean | readonly number[]): boolean;
   /** Changes the look. `when: "a > 2"` shows objects only under a condition, `when: ""` always. */

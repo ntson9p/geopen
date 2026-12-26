@@ -497,18 +497,6 @@ pub fn set(t: &str, size: f64) -> Set {
     Set::of(&read(t), size)
 }
 
-/// A formula alone as an SVG picture. Its baseline is `down` above the lower edge: the first number is that part of the height
-/// in thousandths of the size, so that a page can put it into a line of text.
-pub fn svg(t: &str, size: f64, color: &str) -> (f64, String) {
-    let s = set(t, size);
-    let (w, up, down) = (s.width + 2.0, s.up + 1.0, s.down + 1.0);
-    let mut o = String::new();
-    let _ = write!(o, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w:.1}\" height=\"{:.1}\" viewBox=\"0 0 {w:.1} {:.1}\" font-family=\"{FONT}\">", up + down, up + down);
-    s.svg(&mut o, 1.0, up, color);
-    o.push_str("</svg>");
-    (down / size, o)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
