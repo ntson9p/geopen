@@ -1741,7 +1741,7 @@ fn slant(t: &Tape, dir: i32, s: &Side) -> Option<Slant> {
     (grows || [1e4, 1e5, 1e6, 1e7].iter().all(|x| bend(*x) > 1e-3)).then_some((None, true))
 }
 /// A line is not its own asymptote.
-fn straight(t: &Tape, dir: i32, (m, b): (I, I)) -> bool {
+pub fn straight(t: &Tape, dir: i32, (m, b): (I, I)) -> bool {
     let d = Tape::new(vec![Op::X, Op::Call(std::sync::Arc::new(t.clone()), 1)]);
     if look(&d, Place::Far(dir)).flat {
         return true;

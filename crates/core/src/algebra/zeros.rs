@@ -142,7 +142,7 @@ pub fn numbers(p: &Poly) -> Option<Vec<Frac>> {
     }
     sorted(out)
 }
-fn sorted(mut v: Vec<Frac>) -> Option<Vec<Frac>> {
+pub(super) fn sorted(mut v: Vec<Frac>) -> Option<Vec<Frac>> {
     // A sort that can fail
     for i in 1..v.len() {
         for j in (1..=i).rev() {
@@ -1219,26 +1219,40 @@ impl Set {
             }
         }
         let at = sorted(at)?;
-        let look = |s: &Set| -> Option<(Vec<bool>, Vec<bool>)> {
-            let (mut on, mut open, mut i) = (vec![], vec![], 0);
-            for p in &at {
-                open.push(s.side(i));
-                if i < s.at.len() && order(&s.at[i], p)? == 0 {
-                    on.push(s.on[i]);
-                    i += 1;
-                } else {
-                    on.push(s.side(i));
-                }
-            }
-            if step.is_none() || at.is_empty() {
-                open.push(s.side(i));
-            }
-            Some((on, open))
-        };
-        let (a, b) = (look(self)?, look(o)?);
+        let (mut a, mut b) = (self.along(&at)?, o.along(&at)?);
+        if step.is_some() && !at.is_empty() {
+            (a.1.pop(), b.1.pop());
+        }
         let both = |a: &[bool], b: &[bool]| a.iter().zip(b).map(|(a, b)| f(*a, *b)).collect::<Vec<_>>();
         let mut s = Set { on: both(&a.0, &b.0), open: both(&a.1, &b.1), at, step };
         s.tidy();
+        Some(s)
+    }
+    /// The truth at sorted places, among them all of its own, and before, between and after them
+    pub fn along(&self, at: &[Frac]) -> Option<(Vec<bool>, Vec<bool>)> {
+        let (mut on, mut open, mut i) = (vec![], vec![], 0);
+        for p in at {
+            open.push(self.side(i));
+            if i < self.at.len() && order(&self.at[i], p)? == 0 {
+                on.push(self.on[i]);
+                i += 1;
+            } else {
+                on.push(self.side(i));
+            }
+        }
+        open.push(self.side(i));
+        Some((on, open))
+    }
+    /// Seen in a mirror that stands at a place. Not for sets with a step
+    pub fn mirrored(&self, c: &Frac) -> Option<Set> {
+        if self.step.is_some() {
+            return None;
+        }
+        let twice = c.scale(&Rat::int(2));
+        let mut s = Set { at: self.at.iter().map(|p| twice.sub(p)).collect::<Option<_>>()?, ..self.clone() };
+        s.at.reverse();
+        s.on.reverse();
+        s.open.reverse();
         Some(s)
     }
     /// Without the places at its edges

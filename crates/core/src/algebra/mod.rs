@@ -17,6 +17,7 @@ pub mod read;
 pub mod simplify;
 pub mod solve;
 pub mod system;
+pub mod variation;
 pub mod write;
 pub mod zeros;
 
